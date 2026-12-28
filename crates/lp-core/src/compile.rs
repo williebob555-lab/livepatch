@@ -70,6 +70,8 @@ pub fn compile(
     let mut wiring = Wiring::default();
     let mut endpoints = BTreeMap::new();
     let mut titles = BTreeMap::new();
+    // For each strip of a block, the node that its sound leaves its modules from.
+    let mut behind_modules = HashMap::new();
     let mut nodes_of: HashMap<&str, String> = HashMap::new();
     let mut in_use: BTreeSet<String> = BTreeSet::new();
     let own = own_names(patch);
@@ -130,6 +132,7 @@ pub fn compile(
                 wiring.edges.insert(format!("into {node}"), edge(&last, 0, &node, 0));
                 last = node;
             }
+            behind_modules.insert((id.as_str(), strip.id.as_str()), last.clone());
             let input = inputs(&kind.ports) + index * inputs(&strip_kind.ports);
             wiring.taps.insert(tap(id, &at), (last.clone(), 0));
             wiring.edges.insert(format!("out of {id}/{at}"), edge(&last, 0, &main, input));
@@ -150,7 +153,8 @@ pub fn compile(
         let Some(jack) = cable.from.jack().map(|jack| inner(patch, jack)) else { continue };
         let Some(from) = nodes_of.get(jack.0) else { continue };
         let Some((output, signal)) = port(patch, kinds, jack.0, jack.1) else { continue };
-        let from = (from.clone(), output);
+        let of_strip = path(jack.1).strip.and_then(|strip| behind_modules.get(&(jack.0, strip)));
+        let from = (of_strip.unwrap_or(from).clone(), output);
         let to = match &cable.to {
             Target::Loose(_) => {
                 // It leads nowhere, but shows what is in it.
@@ -345,12 +349,16 @@ fn port(patch: &Patch, kinds: &Kinds, id: &str, text: &str) -> Option<(usize, Si
     if let Some(strip) = place.strip {
         let strip = block.strips.iter().position(|s| s.id == strip)?;
         let (port, index) = find(of_strip)?;
+        if port.direction == Direction::Out {
+            return Some((index, port.signal));
+        }
         return Some((count(&kind.ports, &port) + strip * count(of_strip, &port) + index, port.signal));
     }
     if let Some(mix) = place.mix {
         let mix = block.mixes.iter().position(|m| m.id == mix)?;
         let (port, index) = find(of_mix)?;
-        let before = count(&kind.ports, &port) + block.strips.len() * count(of_strip, &port);
+        let of_strips = if port.direction == Direction::In { block.strips.len() * count(of_strip, &port) } else { 0 };
+        let before = count(&kind.ports, &port) + of_strips;
         return Some((before + mix * count(of_mix, &port) + index, port.signal));
     }
     find(&kind.ports).map(|(port, index)| (index, port.signal))

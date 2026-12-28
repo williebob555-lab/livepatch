@@ -40,7 +40,8 @@ impl KindOf for Mixer {
             as_block: true,
             as_module: false,
             strip: Some(StripKind {
-                ports: vec![jack("in", Direction::In)],
+                // Out: behind the modules, in front of everything that the mixes do.
+                ports: vec![jack("in", Direction::In), jack("out", Direction::Out)],
                 params: vec![
                     gain(),
                     linear("pan", "Pan", Unit::Percent, (-100.0, 100.0), 0.0),

@@ -338,6 +338,25 @@ fn levels_are_there_without_a_cable() {
 }
 
 #[test]
+fn a_strip_has_an_output_of_its_own() {
+    let mut desk = Desk::new();
+    let cable: Cable = serde_json::from_value(json!({
+        "from": { "block": "desk", "port": "strip.b/out" }, "to": { "block": "out3", "port": "in" },
+    }))
+    .unwrap();
+    desk.edit(&[Edit::RemoveCable { id: "out3".into() }, Edit::AddCable { id: "direct".into(), cable }]);
+    // Gain counts. What the mixes do does not.
+    desk.turn("strip.b/gain", 6.0);
+    for (param, value) in [("strip.b/mute", 1.0), ("strip.b/pan", 50.0), ("strip.b/mix.m1/level", -20.0), ("strip.a/solo", 1.0)] {
+        desk.turn(param, value);
+    }
+    desk.settle();
+    let gain = 10f32.powf(0.3);
+    assert!((desk.last[4] - B[0] * gain).abs() < 1e-4 && (desk.last[5] - B[1] * gain).abs() < 1e-4, "{:?}", desk.last);
+    assert!((desk.last[0] - A).abs() < 1e-4 && (desk.last[1] - A).abs() < 1e-4, "{:?}", desk.last);
+}
+
+#[test]
 fn removing_a_mix_can_be_taken_back() {
     let mut desk = Desk::new();
     desk.turn("strip.a/mix.m1/level", -12.0);

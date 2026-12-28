@@ -16,7 +16,18 @@ pub enum Command {
     /// The first request of every connection. Answered with [`Answer::Welcome`].
     Hello { protocol: u32 },
     /// All or nothing. Answered with [`Answer::Edited`].
-    Edit { edits: Vec<Edit> },
+    ///
+    /// With `seconds`, up to 10, every parameter that is set takes that long to
+    /// get there, all together: `from + (to - from) * u * u * (3 - 2 * u)` of its
+    /// travel, where `u` goes from 0 to 1. Switches switch at the start. Setting
+    /// one of them again meanwhile takes that one over from where it is. If an
+    /// edit among them adds or removes something, nothing takes time.
+    Edit {
+        edits: Vec<Edit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        seconds: Option<f32>,
+    },
     /// Another patch in place of this one, also one from an older version.
     /// Answered with [`Answer::Loaded`].
     Load { patch: Patch },
@@ -103,6 +114,10 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         patch: Option<Patch>,
+        /// How long the parameters are on their way, see [`Command::Edit`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        seconds: Option<f32>,
     },
     Loaded { revision: u32, patch: Patch },
     Settings { settings: Settings },
@@ -211,6 +226,7 @@ pub struct CableChannels {
 pub struct Meter {
     pub block: BlockId,
     /// `strip.<id>`: behind the strip's modules, in front of its pan and levels.
+    /// The strip's jack `out` has the same sound.
     /// `mix.<id>`: what leaves the mix.
     pub path: String,
     pub channels: u32,

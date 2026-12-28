@@ -266,6 +266,41 @@ fn a_knob_glides_and_the_effect_rests_again() {
 }
 
 #[test]
+fn a_knob_takes_its_time_and_can_be_taken_over() {
+    let mut bench = Bench::new(1);
+    let patch = wiring(
+        &[("in", capture(0, 1)), ("fx", What::Effect(gain())), ("out", playback(0, 1))],
+        &[("in", "fx"), ("fx", "out")],
+    );
+    bench.graph.set(patch.clone()).unwrap();
+    bench.graph.set_param("fx", 0, 0.0);
+    bench.run(100);
+    let cycle = bench.run(1)[0].len() as f32 / bench.graph.rate() as f32;
+    let whole = 100.0 * cycle;
+    let at = |u: f32| 0.5 * u * u * (3.0 - 2.0 * u);
+    bench.graph.move_param("fx", 0, 1.0, whole);
+    let mut played = bench.run(25).remove(0);
+    assert!((played.last().unwrap() - at(0.25)).abs() < 1e-3, "{:?} {}", played.last(), at(0.25));
+    // A change somewhere else does not hurry it.
+    let mut other = patch;
+    other.nodes.get_mut("fx").unwrap().params = vec![1.0];
+    other.edges.insert("more".into(), edge("in", "out"));
+    bench.graph.set(other.clone()).unwrap();
+    bench.graph.poll();
+    other.edges.remove("more");
+    bench.graph.set(other).unwrap();
+    played.extend(bench.run(25).remove(0));
+    assert!((bench.graph.shown("fx", 0) - 0.5).abs() < 0.02, "{}", bench.graph.shown("fx", 0));
+    // Somebody holds it, and it stays there.
+    bench.graph.set_param("fx", 0, 0.5);
+    let held = bench.run(100).remove(0);
+    assert!((held.last().unwrap() - 0.25).abs() < 1e-4);
+    bench.graph.move_param("fx", 0, 0.0, whole);
+    assert!(bench.run(50)[0].last().unwrap() > &0.1);
+    assert!(bench.run(60)[0].last().unwrap().abs() < 1e-6);
+}
+
+#[test]
 fn cv_moves_a_parameter_and_shows_it() {
     let mut bench = Bench::new(2);
     let mut patch = wiring(

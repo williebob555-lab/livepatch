@@ -153,7 +153,11 @@ export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit":
 /**
  * Sent to every connected interface without being asked for.
  */
-export type Event = { "event": "edited", revision: number, edits: Array<Edit>, patch?: Patch, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "cards", cards: Array<Card>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
+export type Event = { "event": "edited", revision: number, edits: Array<Edit>, patch?: Patch, 
+/**
+ * How long the parameters are on their way, see [`Command::Edit`].
+ */
+seconds?: number, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "cards", cards: Array<Card>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
 
 export type Jack = { block: string, 
 /**
@@ -210,6 +214,7 @@ within?: string, };
 export type Meter = { block: string, 
 /**
  * `strip.<id>`: behind the strip's modules, in front of its pan and levels.
+ * The strip's jack `out` has the same sound.
  * `mix.<id>`: what leaves the mix.
  */
 path: string, channels: number, };
@@ -279,7 +284,7 @@ export type Reply = { id: number, ok: Answer, } | { id: number, error: Problem, 
 /**
  * From the interface. The core answers every request with one [`Reply`].
  */
-export type Request = { id: number, } & ({ "command": "hello", protocol: number, } | { "command": "edit", edits: Array<Edit>, } | { "command": "load", patch: Patch, } | { "command": "setSettings", settings: Settings, } | { "command": "levels" } | { "command": "quit" });
+export type Request = { id: number, } & ({ "command": "hello", protocol: number, } | { "command": "edit", edits: Array<Edit>, seconds?: number, } | { "command": "load", patch: Patch, } | { "command": "setSettings", settings: Settings, } | { "command": "levels" } | { "command": "quit" });
 
 export type Settings = { 
 /**

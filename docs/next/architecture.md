@@ -111,6 +111,13 @@ generates its controls from it. Values travel in the parameter's own unit, and
   (`strip.a/mix.m1/level`). Whether a mix follows the solo buttons is a parameter
   of the mix. The core has no main mix: which one is, is decided by who adds it.
 
+- An edit with `seconds` lets its parameters travel, for the presets of a mixer.
+  The audio thread moves them (`Way` in `lp-graph/src/params.rs`), so it goes on
+  without a window, and a knob that is grabbed meanwhile leaves the others alone.
+- `strip.<id>/out` is a direct output: behind the gain and the modules, in front of
+  pan, mute, solo and all levels. It is the strip's last node, so without a cable
+  it does not exist for the audio thread.
+
 ## Rules of the core
 
 1. The audio callback allocates nothing, locks nothing and waits for nothing.

@@ -1,6 +1,6 @@
 use crate::graph::Sway;
 use lp_protocol::{Curve, Param};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 #[derive(Debug, Default)]
 pub struct AtomicF32(AtomicU32);
@@ -20,10 +20,54 @@ impl AtomicF32 {
     }
 }
 
+/// Where a parameter goes, and how many seconds it takes. With 0 it goes there
+/// as fast as it can without a click. Both are in one number, so that the audio
+/// thread never sees one without the other.
+#[derive(Debug)]
+pub struct Target(AtomicU64);
+
+impl Target {
+    pub fn new(travel: f32) -> Self {
+        Self(AtomicU64::new(travel.to_bits().into()))
+    }
+    pub fn load(&self) -> (f32, f32) {
+        let both = self.0.load(Relaxed);
+        (f32::from_bits(both as u32), f32::from_bits((both >> 32) as u32))
+    }
+    pub fn store(&self, travel: f32, seconds: f32) {
+        self.0.store(u64::from(seconds.to_bits()) << 32 | u64::from(travel.to_bits()), Relaxed);
+    }
+}
+
+/// A slow way to a target, from where the parameter was: it starts and ends gently.
+#[derive(Debug, Clone, Copy)]
+pub struct Way {
+    from: f32,
+    pub to: (f32, f32),
+    passed: f32,
+}
+
+impl Way {
+    pub fn at_its_end(to: (f32, f32)) -> Self {
+        Self { from: to.0, to, passed: f32::INFINITY }
+    }
+    pub fn begin(from: f32, to: (f32, f32)) -> Self {
+        Self { from, to, passed: 0.0 }
+    }
+    /// Where the parameter is after another `seconds`, or `None` when the way is over.
+    pub fn after(&mut self, seconds: f32) -> Option<f32> {
+        self.passed += seconds;
+        let (to, whole) = self.to;
+        let part = self.passed / whole;
+        // Also for a way of no length.
+        (part < 1.0).then_some(self.from + (to - self.from) * part * part * (3.0 - 2.0 * part))
+    }
+}
+
 /// What both threads know of a parameter, as travel from 0 to 1.
 #[derive(Debug)]
 pub struct Shared {
-    pub target: AtomicF32,
+    pub target: Target,
     /// With CV, for the interface.
     pub shown: AtomicF32,
 }

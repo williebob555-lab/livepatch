@@ -1,4 +1,4 @@
-use crate::params::{AtomicF32, Range, Shared, SharedSway};
+use crate::params::{AtomicF32, Range, Shared, SharedSway, Target, Way};
 use crate::plan::{Amount, Late, Plan, PlanEdge, PlanMidi, PlanNode, PlanParam, PlanTap, Work};
 use crate::processor::{Effect, MOST_MIDI, Place, Value};
 use crate::render::{self, Renderer};
@@ -229,11 +229,14 @@ impl Graph {
                 *shared = node
                     .params
                     .iter()
-                    .map(|&t| Arc::new(Shared { target: AtomicF32::new(t), shown: AtomicF32::new(t) }))
+                    .map(|&t| Arc::new(Shared { target: Target::new(t), shown: AtomicF32::new(t) }))
                     .collect();
             }
             for (shared, &travel) in shared.iter().zip(&node.params) {
-                shared.target.store(travel);
+                // One that is on a slow way there goes on with it.
+                if shared.target.load().0 != travel {
+                    shared.target.store(travel, 0.0);
+                }
             }
         }
         for edge in resolved.edges.values() {
@@ -260,12 +263,18 @@ impl Graph {
 
     /// A knob is turned. Takes effect at once, without a new plan.
     pub fn set_param(&mut self, node: &str, param: usize, travel: f32) {
+        self.move_param(node, param, travel, 0.0);
+    }
+
+    /// As [`Graph::set_param`], but the knob takes its time. Turning it again
+    /// meanwhile takes it over from where it is.
+    pub fn move_param(&mut self, node: &str, param: usize, travel: f32, seconds: f32) {
         if let Some(node) = self.wiring.nodes.get_mut(node)
             && let Some(place) = node.params.get_mut(param) {
                 *place = travel;
             }
         if let Some(shared) = self.params.get(node).and_then(|p| p.get(param)) {
-            shared.target.store(travel);
+            shared.target.store(travel, seconds);
         }
     }
 
@@ -487,8 +496,9 @@ impl Graph {
             for (index, range) in ranges.into_iter().enumerate() {
                 let edges = add(&mut plan, &|to| matches!(to, End::Param { param, .. } if *param == index));
                 let shared = self.params[&node.name][index].clone();
-                let travel = shared.target.load();
-                params.push(PlanParam { shared, range, travel, moved: travel, edges });
+                let to = shared.target.load();
+                let way = Way::at_its_end(to);
+                params.push(PlanParam { shared, range, travel: to.0, way, moved: to.0, edges });
             }
             let work = match &node.what {
                 What::Capture { first, .. } => Work::Capture { first: *first, open: 0.0 },
