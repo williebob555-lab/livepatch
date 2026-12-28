@@ -11,7 +11,7 @@ import * as shapes from './shapes.ts';
 export const CHEEK = 20;
 export const STRIP = 80;
 /** Width of the section at the right with the mixes. */
-export const MAIN = 180;
+export const MAIN = 280;
 /** Travel of its faders. */
 export const THROW = 150;
 /** From the back to the front. Rows of modules go in between `KNOBS` and `NAMES` and push the rest to the front. */
@@ -210,11 +210,13 @@ function scales(g: Gear): THREE.Object3D[] {
         };
         for (const c of own) {
           if (c.type === 'knob') {
-            for (let i = 0; i <= 10; i++) {
-              const a = (i / 5 - 1) * shapes.TURN;
+            // A knob with values around it has a long mark at each of them.
+            const [steps, long] = c.marks ? [8, 2] : [10, 5];
+            for (let i = 0; i <= steps; i++) {
+              const a = ((2 * i) / steps - 1) * shapes.TURN;
               const r = c.r + 4;
-              const out = r + (i % 5 ? 2.5 : 5);
-              line(c.x + Math.sin(a) * r, c.y - Math.cos(a) * r, c.x + Math.sin(a) * out, c.y - Math.cos(a) * out, i % 5 ? 1.1 : 1.8, strong);
+              const out = r + (i % long ? 2.5 : 5);
+              line(c.x + Math.sin(a) * r, c.y - Math.cos(a) * r, c.x + Math.sin(a) * out, c.y - Math.cos(a) * out, i % long ? 1.1 : 1.8, strong);
             }
           } else if (c.type === 'fader') {
             for (const mark of c.marks ?? []) {
@@ -330,13 +332,16 @@ export function plate(): Moving {
   all.add(mesh(shapes.slab(37, 17, 1.2, 1.6, 0.4), m.recess), mesh(shapes.slab(35, 15, 2, 1.2, 0.5), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.42 })));
   return all;
 }
-/** A wide key for a mix. */
-export function wideKey(): Moving {
+/** A rubber key with a name on it, so wide and so high in units. */
+const wideKey = (w: number, h: number) => (): Moving => {
   const all: Moving = new THREE.Group();
   const m = shapes.materials();
-  all.add(mesh(shapes.slab(37, 13.4, 1, 2, 0.4), m.recess), mesh(shapes.slab(34.6, 11, 3.4, 1.8, 0.9), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 })));
+  all.add(mesh(shapes.slab(w * MM + 2, h * MM + 2, 1, 2, 0.4), m.recess), mesh(shapes.slab(w * MM, h * MM, 3.4, 1.8, 0.9), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 })));
   return all;
-}
+};
+/** Width and height of the keys for the mixes and for the scenes. */
+export const MIX_KEY = [60, 22] as const;
+export const SCENE_KEY = [100, 17] as const;
 
 /** The whole form, for the stage. `most` is how many of a part there can be on the bench. */
 export const CONSOLE: Form = {
@@ -348,6 +353,7 @@ export const CONSOLE: Form = {
     dial: { make: dial, most: 200, tinted: true },
     cap: { make: cap, most: 200, tinted: true },
     plate: { make: plate, most: 200, tinted: true },
-    wideKey: { make: wideKey, most: 60, tinted: true },
+    mixKey: { make: wideKey(...MIX_KEY), most: 100, tinted: true },
+    sceneKey: { make: wideKey(...SCENE_KEY), most: 120, tinted: true },
   },
 };

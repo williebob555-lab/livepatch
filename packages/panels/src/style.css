@@ -1008,6 +1008,12 @@
 .pn-block-settings .lp-channels {
   background: var(--panel-sunken);
 }
+.pn-block-settings .lp-named button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0 var(--space-2);
+}
 
 .pn-settings .pn-news {
   margin-top: var(--space-3);

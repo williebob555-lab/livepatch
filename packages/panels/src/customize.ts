@@ -1,6 +1,6 @@
 /* How the picked block looks: its shape, its colour, its lettering and where its controls are. */
 import { fitPoints, formOf, Paint, rgb, SHAPES, simplify, Stage, trace, type Mark, type ShapePoint } from '@livepatch/gear';
-import { el, fits, KINDS, lookOf, pieces, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
+import { el, fits, KINDS, lookOf, nameOf, pieces, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
 import type { Edit } from '@livepatch/protocol';
 import { keep, recall } from './store.ts';
 
@@ -349,7 +349,10 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
       ...(mirror.kind(p.kind)?.params ?? []).filter((q) => q.unit !== 'switch').map((q): [string, string] => [q.id, q.title]),
       ...p.sockets.map((s): [string, string] => (s.output ? ['jack out', 'OUT'] : ['jack in', 'IN'])),
     ];
-    const names = p.blocks.length > 1 ? [] : [field('Name', block.name, kind.title, (name) => name && void bench.mirror?.edit([{ edit: 'renameBlock', id: blocks[0]!, name }]))];
+    const { now: called, usual: standard, edits: renamed } = nameOf(bench.mirror!, p, p.names.get('title') ?? { block: blocks[0]! });
+    const names = [field('Name', called, standard ?? kind.title, (name) => (name || standard !== null) && void bench.mirror?.edit(renamed(name)))];
+    // A rack with one jack has two names: its own and that of the jack.
+    if (p.names.has('title') && p.blocks.length === 1) names.push(field('Jack', block.name, block.name, (name) => name && void bench.mirror?.edit([{ edit: 'renameBlock', id: blocks[0]!, name }])));
     const labels = titles.map(([id, usual]) => field(usual, style.labels?.[id] ?? '', usual, (text) => {
       const { [id]: _, ...rest } = p!.style.labels ?? {};
       change({ labels: text && text !== usual ? { ...rest, [id]: text } : rest });

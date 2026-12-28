@@ -131,9 +131,9 @@ export class Chrome {
     this.show(el('div', { className: 'lp-pop lp-jack' }, ...children), x, y);
     this.closed = closed;
   }
-  /** Lets a name be typed where it stands. */
-  rename(name: string, box: { x: number; y: number; w: number; h: number }, done: (name: string) => void): void {
-    const field = el('input', { className: 'lp-name', value: name, maxLength: 60, ariaLabel: 'Name', spellcheck: false });
+  /** Lets a name be typed where it stands. Without a name it goes back to the `usual` one, if there is one. */
+  rename(name: string, box: { x: number; y: number; w: number; h: number }, usual: string | null, done: (name: string) => void): void {
+    const field = el('input', { className: 'lp-name', value: name, maxLength: 60, ariaLabel: 'Name', placeholder: usual ?? '', spellcheck: false });
     Object.assign(field.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
     this.show(field);
     let over = false;
@@ -143,7 +143,7 @@ export class Chrome {
       if (this.pop === field) this.hide();
       this.canvas.focus();
       const now = field.value.trim();
-      if (keep && now && now !== name) done(now);
+      if (keep && (now || usual !== null) && now !== name) done(now);
     };
     field.onkeydown = (e) => {
       e.stopPropagation();

@@ -178,14 +178,14 @@ export class Stage {
     for (const lot of [...Object.values(this.controls), ...this.own.values(), ...this.plugged.flatMap((q) => Object.values(q))]) this.scene.add(lot.group);
   }
 
-  /** `lifted` is in the hand, and hangs above the others. */
-  gear(list: Gear[], lifted?: string): void {
+  /** What is `lifted` is in the hand, and hangs above the others. */
+  gear(list: Gear[], lifted: ReadonlySet<string> = new Set()): void {
     const lots = [...Object.values(this.controls), ...this.own.values()];
     for (const lot of lots) lot.begin();
     const seen = new Set<string>();
     for (const g of list) {
       seen.add(g.id);
-      const up = g.id === lifted ? 14 : 0;
+      const up = lifted.has(g.id) ? 14 : 0;
       this.body(g).position.set(g.x * MM, up, g.y * MM);
       const at = (x: number, y: number) => {
         const { high, tilt } = seatOf(g, x, y);
@@ -199,7 +199,7 @@ export class Stage {
         if (c.type === 'knob') {
           (own ?? this.controls.black).add({ ...at(c.x, c.y), size: (c.r * MM) / 10, color: tint(line), coat, move: motion.makeRotationY(-(c.value * 2 - 1) * shapes.TURN) });
         } else if (c.type === 'fader') {
-          if (own) own.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.5 - c.value) * c.length * MM), coat, ...(c.lit ? { color: tint(c.lit) } : {}) });
+          if (own) own.add({ ...at(c.x, c.y), move: motion.makeRotationX(c.rock ?? 0).setPosition(0, 0, (0.5 - c.value) * c.length * MM), coat, ...(c.lit ? { color: tint(c.lit) } : {}) });
           else this.controls.fader.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.75 - c.value) * FADER * MM) });
         } else if (c.type === 'key') {
           (own ?? this.controls.key).add({ ...at(c.x, c.y), size: own ? 1 : (c.r * 2 * MM) / 9.8, color: c.value && c.lit ? tint(c.lit) : RUBBER });
