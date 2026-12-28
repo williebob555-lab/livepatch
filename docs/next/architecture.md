@@ -59,6 +59,9 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
    is turned, send an edit per frame and keep only the first undo.
 3. `levels` is answered with one binary frame. Ask again after drawing it. A
    slow window skips frames, and a hidden one that stops asking costs nothing.
+   The numbers are the cables, then the meters (strips and mixes), then the
+   readings (how much a compressor turns down, whether a gate is open, NaN while
+   an effect rests), then where every parameter stands with its CV.
 4. Events arrive without being asked for: `edited`, `loaded`, `devices`,
    `status`, `settings`, `layout`.
 
@@ -79,7 +82,12 @@ generates its controls from it. Values travel in the parameter's own unit, and
   added and removed. A module dropped into it appears in every strip with its own
   values: `strip.a/mod.eq1/low`. The order of `modules` is the order of the sound.
 - **One effect, two forms.** A pedal on the canvas and a module in a strip are
-  the same kind, with the same code (`asBlock`, `asModule`).
+  the same kind, with the same code (`asBlock`, `asModule`). Its parameter `on`
+  switches it off, in a mixer for each channel.
+- **Mixes.** A kind with `mix` has any number of them, each with an own jack
+  (`mix.m1/out`), its own parameters (`mix.m1/level`), and a send in every strip
+  (`strip.a/mix.m1/level`). Whether a mix follows the solo buttons is a parameter
+  of the mix. The core has no main mix: which one is, is decided by who adds it.
 
 ## Rules of the core
 
@@ -87,7 +95,8 @@ generates its controls from it. Values travel in the parameter's own unit, and
 2. **No change may click.** Cables fade, values glide, and an effect is faded in
    and out when it starts or stops being needed.
 3. **An effect at neutral settings does nothing**, not even a multiplication, and
-   says so itself (`Processor::is_neutral`). A parameter under CV is never neutral.
+   says so itself (`Processor::is_neutral`). With a parameter under CV it is never
+   neutral, but it can still be switched off (`Processor::is_off`).
 4. **An effect adds no delay.** Strips would otherwise drift apart. One that can
    not do without needs delay compensation in the graph first.
 5. Clocks are bridged by PipeWire, which resamples every device but the one that
@@ -113,7 +122,18 @@ as through a direct link.
 - **Our own devices are never the "default device"** of a hardware block. Making
   an app-in the system's default must not feed the patch into itself.
 
-What was expensive to find, with PipeWire 1.0.5:
+- **The clock** is set for the whole system, through PipeWire's `settings`
+  metadata, and given back when the core ends. `Status` says when PipeWire was
+  told to take a number of samples of its own (`forcedQuantum`, `leastQuantum`).
+
+What was expensive to find:
+
+- `node.force-rate` on our own node is a trap with 1.4.7. Changing the rate
+  suspends the node that asked for it, which takes the wish back, so the rate
+  flips for ever and no sound comes. The metadata does not have that problem.
+- When a device or an app joins, PipeWire now and then (2 to 5 in 1000 changes)
+  leaves our node out of a single cycle, also of the paths that nobody touched.
+  The clock shows it, and `Status.skipped` counts it. Nothing on our side helps.
 
 - Removing a link while another one to the same device is still being set up
   leaves that one silent for good, although it says "active". Links are therefore
@@ -132,7 +152,9 @@ Still open:
 ## Testing
 
 `cargo test --workspace` needs no audio system. `crates/lp-core/tests/system.py`
-runs the core against a real PipeWire with a simulated 828.
+runs the core against a real PipeWire with a simulated 828, and `stress.py` next
+to it makes random edits there for as long as it is told to, while it checks that
+every output plays what it should.
 
 `packaging/rpm.sh` builds the Fedora package. As long as there is no interface it
 contains `livepatch-test`, which loads a test patch and shows levels. The package

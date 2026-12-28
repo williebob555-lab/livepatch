@@ -22,6 +22,7 @@ fn gain() -> Arc<dyn Effect> {
         max: 2.0,
         default: 1.0,
         curve: Curve::Linear,
+        lowest: None,
     }]))
 }
 

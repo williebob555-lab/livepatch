@@ -25,6 +25,7 @@ pub struct PlanNode {
     pub params: Vec<PlanParam>,
     /// The same parameters as the effect sees them.
     pub values: Vec<Value>,
+    pub reading: Arc<AtomicF32>,
 }
 
 pub enum Work {

@@ -122,10 +122,10 @@ mix: MixKind | null, };
 
 /**
  * The order of the numbers in a frame of levels: a peak for every channel of
- * every cable and of every meter, then for every parameter where it stands now
+ * every cable and of every meter, then the readings, then for every parameter where it stands now
  * with its CV, as travel from 0 to 1.
  */
-export type LevelsLayout = { id: number, cables: Array<CableChannels>, meters: Array<Meter>, 
+export type LevelsLayout = { id: number, cables: Array<CableChannels>, meters: Array<Meter>, readings: Array<Reading>, 
 /**
  * Only parameters that a CV cable moves.
  */
@@ -155,7 +155,12 @@ export type Module = { id: string,
  */
 kind: string, };
 
-export type Param = { id: string, title: string, unit: Unit, min: number, max: number, default: number, curve: Curve, };
+export type Param = { id: string, title: string, unit: Unit, min: number, max: number, default: number, curve: Curve, 
+/**
+ * What stands there in place of the number when it is all the way down, such
+ * as `Off`.
+ */
+lowest: string | null, };
 
 export type ParamPlace = { block: string, param: string, };
 
@@ -180,6 +185,17 @@ message: string,
 block?: string, };
 
 export type ProblemCode = "badRequest" | "protocolMismatch" | "notFound" | "alreadyExists" | "invalid" | "loop" | "deviceMissing" | "tooManyChannels" | "noAudio";
+
+/**
+ * What an effect says about its work. NaN while it has nothing to do, because
+ * it is off or at settings that change nothing. Otherwise for a compressor how
+ * many decibels it turns down, for a noise gate 1 open and 0 closed, else 0.
+ */
+export type Reading = { block: string, 
+/**
+ * `strip.<id>/mod.<id>`, or empty for a block of its own.
+ */
+path: string, };
 
 export type Reply = { id: number, ok: Answer, } | { id: number, error: Problem, };
 
@@ -209,6 +225,14 @@ export type Status = { connected: boolean,
  * False while nothing plays or records. The core then uses no processor time.
  */
 running: boolean, rate: number, quantum: number, 
+/**
+ * PipeWire uses no smaller buffer than this. 0: unknown.
+ */
+leastQuantum: number, 
+/**
+ * What it was told to use, by us or by somebody else. 0: nothing.
+ */
+forcedQuantum: number, 
 /**
  * Cycles since the start that were not finished in time.
  */

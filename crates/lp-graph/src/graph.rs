@@ -83,6 +83,7 @@ pub struct Graph {
     params: HashMap<String, Vec<Arc<Shared>>>,
     amounts: HashMap<String, Arc<AtomicF32>>,
     meters: HashMap<String, Arc<[AtomicF32]>>,
+    readings: HashMap<String, Arc<AtomicF32>>,
     seen: (u64, Instant),
     wiring: Wiring,
 }
@@ -161,6 +162,7 @@ impl Graph {
             params: HashMap::new(),
             amounts: HashMap::new(),
             meters: HashMap::new(),
+            readings: HashMap::new(),
             seen: (0, Instant::now()),
             wiring: Wiring::default(),
         };
@@ -172,6 +174,7 @@ impl Graph {
     pub fn set(&mut self, wiring: Wiring) -> Result<Layout, GraphError> {
         let resolved = resolve(&wiring, self.rate)?;
         for node in resolved.nodes.values() {
+            self.readings.entry(node.name.clone()).or_insert_with(|| Arc::new(AtomicF32::new(f32::NAN)));
             let shared = self.params.entry(node.name.clone()).or_default();
             if shared.len() != node.params.len() {
                 *shared = node
@@ -231,6 +234,11 @@ impl Graph {
     /// Highest level since the last call, per channel.
     pub fn take_peaks(&self, name: &str) -> impl Iterator<Item = f32> + '_ {
         self.meters.get(name).into_iter().flat_map(|m| m.iter().map(AtomicF32::take))
+    }
+
+    /// What an effect says of its work, or NaN while it rests.
+    pub fn reading(&self, node: &str) -> f32 {
+        self.readings.get(node).map_or(f32::NAN, |r| r.load())
     }
 
     /// Where a parameter stands, with CV.
@@ -296,6 +304,7 @@ impl Graph {
             self.send(rest);
             let names: BTreeSet<_> = self.now.nodes.values().map(|n| n.name.clone()).collect();
             self.params.retain(|name, _| names.contains(name));
+            self.readings.retain(|name, _| names.contains(name));
             let mut names: BTreeSet<_> = self.now.edges.values().map(|e| e.name.clone()).collect();
             self.amounts.retain(|name, _| names.contains(name));
             names.extend(self.now.taps.keys().cloned());
@@ -408,7 +417,7 @@ impl Graph {
                 .iter()
                 .map(|p| Value { from: p.range.value(p.travel), to: p.range.value(p.travel) })
                 .collect();
-            plan.nodes.push(PlanNode { work, inputs, outputs, input_edges, params, values });
+            plan.nodes.push(PlanNode { work, inputs, outputs, input_edges, params, values, reading: self.readings[&node.name].clone() });
         }
         for (name, (node, output)) in &next.taps {
             if let Some(meter) = self.meters.get(name) {

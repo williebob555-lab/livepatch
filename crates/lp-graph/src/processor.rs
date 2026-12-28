@@ -25,6 +25,16 @@ pub trait Processor: Send {
         false
     }
 
+    /// True while it is switched off. It then rests also under CV.
+    fn is_off(&self, _values: &Values) -> bool {
+        false
+    }
+
+    /// What there is to show of its work besides the sound.
+    fn reading(&self) -> f32 {
+        0.0
+    }
+
     /// Forget the past.
     fn reset(&mut self) {}
 }

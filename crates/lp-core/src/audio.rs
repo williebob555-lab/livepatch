@@ -39,6 +39,9 @@ pub enum Event {
     Gone(u32),
     /// From PipeWire's metadata: the node name of a default device.
     Default(DeviceDirection, String),
+    /// From PipeWire's settings: the smallest buffer it allows, or the one it is
+    /// told to use.
+    Quantum { forced: bool, value: u32 },
     /// An object that we made is gone or was refused. The number is ours.
     Lost(u32, Option<String>),
     /// A link that we made can carry sound now.
@@ -163,8 +166,10 @@ pub struct Audio {
     awake: bool,
     settings: Settings,
     /// PipeWire's settings for the whole system, and what we have set there.
-    clock: Option<(u32, pw::metadata::Metadata)>,
+    clock: Option<(u32, pw::metadata::MetadataListener, pw::metadata::Metadata)>,
     clock_set: Settings,
+    pub least_quantum: u32,
+    pub forced_quantum: u32,
     // The rest goes in this order.
     metadata: BTreeMap<u32, (pw::metadata::MetadataListener, pw::metadata::Metadata)>,
     filter: Option<Filter>,
@@ -228,6 +233,8 @@ impl Audio {
             settings,
             clock: None,
             clock_set: Settings::default(),
+            least_quantum: 0,
+            forced_quantum: 0,
             metadata: BTreeMap::new(),
             filter: None,
             sound,
@@ -272,11 +279,13 @@ impl Audio {
             Event::Global(global) => return self.global(global),
             Event::Gone(id) => {
                 self.metadata.remove(&id);
-                self.clock.take_if(|(of, _)| *of == id);
+                self.clock.take_if(|(of, ..)| *of == id);
                 return self.nodes.remove(&id).is_some() || self.ports.remove(&id).is_some();
             }
             Event::Default(DeviceDirection::Input, name) => self.default_in = name,
             Event::Default(DeviceDirection::Output, name) => self.default_out = name,
+            Event::Quantum { forced: true, value } => self.forced_quantum = value,
+            Event::Quantum { forced: false, value } => self.least_quantum = value,
             Event::Lost(number, refusal) => {
                 self.links.retain(|_, link| link.made.number != number);
                 self.devices.retain(|_, made| made.number != number);
@@ -303,7 +312,18 @@ impl Audio {
             }
             let Ok(metadata) = self.registry.bind::<pw::metadata::Metadata, _>(&global) else { return false };
             if name == Some("settings") {
-                self.clock = Some((id, metadata));
+                let tell = self.tell.clone();
+                let listener = metadata
+                    .add_listener_local()
+                    .property(move |_, key, _, value| {
+                        if let Some(key @ ("clock.min-quantum" | "clock.force-quantum")) = key {
+                            let value = value.and_then(|v| v.parse().ok()).unwrap_or(0);
+                            tell(Event::Quantum { forced: key == "clock.force-quantum", value });
+                        }
+                        0
+                    })
+                    .register();
+                self.clock = Some((id, listener, metadata));
                 self.clock_set = Settings::default();
                 self.set_clock(self.settings);
                 return false;
@@ -456,7 +476,7 @@ impl Audio {
                 let name = ["node.description", "node.nick", "node.name"].map(|key| self.prop(id, key));
                 list.push(Device {
                     id: self.prop(id, "node.name").into(),
-                    name: name.into_iter().find(|n| !n.is_empty()).unwrap_or_default().into(),
+                    name: tidy(name.into_iter().find(|n| !n.is_empty()).unwrap_or_default()),
                     direction,
                     channels,
                     is_default: default == Some(id),
@@ -508,7 +528,7 @@ impl Audio {
     /// node has no say, the rate goes back, and that suspends them all again,
     /// for ever and without a sound (seen with PipeWire 1.4.7).
     fn set_clock(&mut self, settings: Settings) {
-        let Some((_, clock)) = &self.clock else { return };
+        let Some((_, _, clock)) = &self.clock else { return };
         for (key, value, had) in [
             ("clock.force-rate", settings.rate, self.clock_set.rate),
             ("clock.force-quantum", settings.quantum, self.clock_set.quantum),
@@ -646,6 +666,12 @@ impl ObjectOf for pw::link::Link {
     fn proxy(&self) -> &pw::proxy::Proxy {
         self.upcast_ref()
     }
+}
+
+/// PipeWire writes into the name of a card that its usual channels do not fit
+/// the rate it runs at. All of its channels work here, so that is no error.
+fn tidy(name: &str) -> String {
+    name.replace("[ALSA UCM error]", " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The node name of one of our devices. Made from the block's name only, so that

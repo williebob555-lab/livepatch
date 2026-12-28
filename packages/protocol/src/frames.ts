@@ -59,14 +59,16 @@ export class FrameReader {
 }
 
 /** Where in `Levels.values` the numbers of each cable, meter and parameter begin.
- * Meters are called `<block> strip.<id>` and `<block> mix.<id>`. */
+ * A reading is called `<block>` or `<block> strip.<id>/mod.<id>`. Meters are called `<block> strip.<id>` and `<block> mix.<id>`. */
 export function indexLayout(layout: LevelsLayout): {
   cables: Map<string, { start: number; channels: number }>;
   meters: Map<string, { start: number; channels: number }>;
+  readings: Map<string, number>;
   params: Map<string, number>;
 } {
   const cables = new Map<string, { start: number; channels: number }>();
   const meters = new Map<string, { start: number; channels: number }>();
+  const readings = new Map<string, number>();
   const params = new Map<string, number>();
   let at = 0;
   for (const { cable, channels } of layout.cables) {
@@ -77,6 +79,7 @@ export function indexLayout(layout: LevelsLayout): {
     meters.set(`${block} ${path}`, { start: at, channels });
     at += channels;
   }
+  for (const { block, path } of layout.readings) readings.set(`${block} ${path}`.trim(), at++);
   for (const { block, param } of layout.params) params.set(`${block} ${param}`, at++);
-  return { cables, meters, params };
+  return { cables, meters, readings, params };
 }

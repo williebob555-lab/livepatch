@@ -135,6 +135,10 @@ pub struct Status {
     pub running: bool,
     pub rate: u32,
     pub quantum: u32,
+    /// PipeWire uses no smaller buffer than this. 0: unknown.
+    pub least_quantum: u32,
+    /// What it was told to use, by us or by somebody else. 0: nothing.
+    pub forced_quantum: u32,
     /// Cycles since the start that were not finished in time.
     pub overloads: u32,
     /// Cycles that PipeWire ran without us while there was sound: a gap each.
@@ -144,13 +148,14 @@ pub struct Status {
 }
 
 /// The order of the numbers in a frame of levels: a peak for every channel of
-/// every cable and of every meter, then for every parameter where it stands now
+/// every cable and of every meter, then the readings, then for every parameter where it stands now
 /// with its CV, as travel from 0 to 1.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 pub struct LevelsLayout {
     pub id: u32,
     pub cables: Vec<CableChannels>,
     pub meters: Vec<Meter>,
+    pub readings: Vec<Reading>,
     /// Only parameters that a CV cable moves.
     pub params: Vec<ParamPlace>,
 }
@@ -169,6 +174,16 @@ pub struct Meter {
     /// `mix.<id>`: what leaves the mix.
     pub path: String,
     pub channels: u32,
+}
+
+/// What an effect says about its work. NaN while it has nothing to do, because
+/// it is off or at settings that change nothing. Otherwise for a compressor how
+/// many decibels it turns down, for a noise gate 1 open and 0 closed, else 0.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Reading {
+    pub block: BlockId,
+    /// `strip.<id>/mod.<id>`, or empty for a block of its own.
+    pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

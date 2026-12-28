@@ -36,7 +36,7 @@ impl Processor for Nothing {
 }
 
 fn param(id: &str) -> Param {
-    Param { id: id.into(), title: id.into(), unit: Unit::Ratio, min: 0.0, max: 2.0, default: 1.0, curve: Curve::Linear }
+    Param { id: id.into(), title: id.into(), unit: Unit::Ratio, min: 0.0, max: 2.0, default: 1.0, curve: Curve::Linear, lowest: None }
 }
 
 fn port(id: &str, direction: Direction) -> Port {

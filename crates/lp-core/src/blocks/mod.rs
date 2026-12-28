@@ -1,0 +1,108 @@
+//! The blocks that do something with sound. Every range, default and fixed
+//! value of a block is at the top of its file.
+
+pub mod compressor;
+pub mod eq;
+pub mod gate;
+pub mod mixer;
+
+use crate::kinds::KindOf;
+use lp_graph::{Effect, Processor, Value};
+use lp_protocol::*;
+use std::sync::Arc;
+
+pub fn all() -> Vec<Box<dyn KindOf>> {
+    vec![Box::new(mixer::Mixer), Box::new(eq::Eq), Box::new(compressor::Compressor), Box::new(gate::Gate)]
+}
+
+/// An effect with one input and one output, that is a block of its own and a
+/// module in a mixer. The parameters are followed by a switch, which is on.
+fn effect(id: &str, title: &str, mut params: Vec<Param>) -> Kind {
+    params.push(Param { default: 1.0, ..switch("on", "On") });
+    Kind {
+        id: id.into(),
+        title: title.into(),
+        ports: vec![jack("in", Direction::In), jack("out", Direction::Out)],
+        params,
+        names_device: false,
+        as_block: true,
+        as_module: true,
+        strip: None,
+        mix: None,
+    }
+}
+
+fn jack(id: &str, direction: Direction) -> Port {
+    Port { id: id.into(), title: String::new(), direction, signal: Signal::Audio }
+}
+
+fn switch(id: &str, title: &str) -> Param {
+    linear(id, title, Unit::Switch, (0.0, 1.0), 0.0)
+}
+
+fn linear(id: &str, title: &str, unit: Unit, (min, max): (f64, f64), default: f64) -> Param {
+    Param { id: id.into(), title: title.into(), unit, min, max, default, curve: Curve::Linear, lowest: None }
+}
+
+fn log(id: &str, title: &str, unit: Unit, range: (f64, f64), default: f64) -> Param {
+    Param { curve: Curve::Log, ..linear(id, title, unit, range, default) }
+}
+
+/// All the way down it is not a number any more, but this.
+fn lowest(param: Param, text: &str) -> Param {
+    Param { lowest: Some(text.into()), ..param }
+}
+
+fn is_on(value: Value) -> bool {
+    value.to >= 0.5
+}
+
+/// The same all through this chunk.
+fn rests_at(value: Value, at: f64) -> bool {
+    value.from == at as f32 && value.to == at as f32
+}
+
+fn both(value: Value, f: impl Fn(f32) -> f32) -> Value {
+    let from = f(value.from);
+    Value { from, to: if value.to == value.from { from } else { f(value.to) } }
+}
+
+fn amplitude(decibels: f32) -> f32 {
+    10f32.powf(decibels / 20.0)
+}
+
+/// What is left of a value after one sample if it falls to a third in `seconds`.
+fn fall(seconds: f32, rate: f32) -> f32 {
+    (-1.0 / (seconds * rate)).exp()
+}
+
+/// The loudest of all channels, so that they are turned down together and the
+/// sound does not move to the side.
+fn loudest(inputs: &lp_graph::Inputs, i: usize) -> f32 {
+    (0..inputs.channels(0)).fold(0.0f32, |peak, channel| peak.max(inputs.get(0, channel)[i].abs()))
+}
+
+/// The code of an [`effect`]. `build` gets the rate and the number of channels.
+fn one_in_one_out(kind: Kind, build: fn(f32, usize) -> Box<dyn Processor>) -> Arc<dyn Effect> {
+    Arc::new(Through { params: kind.params, build })
+}
+
+struct Through {
+    params: Vec<Param>,
+    build: fn(f32, usize) -> Box<dyn Processor>,
+}
+
+impl Effect for Through {
+    fn params(&self) -> &[Param] {
+        &self.params
+    }
+    fn inputs(&self) -> usize {
+        1
+    }
+    fn outputs(&self) -> usize {
+        1
+    }
+    fn build(&self, rate: f32, inputs: &[usize]) -> Box<dyn Processor> {
+        (self.build)(rate, inputs[0])
+    }
+}

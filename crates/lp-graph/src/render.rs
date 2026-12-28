@@ -164,7 +164,10 @@ unsafe fn chunk(
             }
             Work::Effect { processor: Some(processor), engaged } => {
                 let steered = node.params.iter().any(|p| !p.edges.is_empty());
-                let rests = !steered && processor.is_neutral(&node.values);
+                let rests = processor.is_off(&node.values) || !steered && processor.is_neutral(&node.values);
+                if metering {
+                    node.reading.store(if rests { f32::NAN } else { processor.reading() });
+                }
                 // What is new begins at once as it should be. The cables behind
                 // it fade it in.
                 let from = engaged.unwrap_or(if rests { 0.0 } else { 1.0 });

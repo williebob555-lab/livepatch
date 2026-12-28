@@ -3,7 +3,7 @@
 use crate::document::{find_param, path};
 use crate::kinds::{APP_IN, APP_OUT, HARDWARE_IN, HARDWARE_OUT, Kinds};
 use lp_graph::{Edge, Effect, End, Io, Node, Processor, Values, What, Wiring};
-use lp_protocol::{Block, BlockId, DeviceDirection, Direction, Kind, Param, Patch, Port, Target};
+use lp_protocol::{Block, BlockId, DeviceDirection, Direction, Kind, Param, Patch, Port, Reading, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -168,6 +168,23 @@ pub fn cable_edge(cable: &str) -> String {
 /// What the level of a strip or a mix is called in the wiring.
 pub fn tap(block: &str, path: &str) -> String {
     format!("level {block}/{path}")
+}
+
+/// Every effect that can say something about its work, with its node.
+pub fn readings(patch: &Patch, kinds: &Kinds) -> Vec<(Reading, String)> {
+    let mut all = Vec::new();
+    for (id, block) in &patch.blocks {
+        if kinds.get(&block.kind).is_some_and(|k| k.as_module) {
+            all.push((Reading { block: id.clone(), path: String::new() }, main_node(id, block)));
+        }
+        for strip in &block.strips {
+            for module in &block.modules {
+                let path = format!("strip.{}/mod.{}", strip.id, module.id);
+                all.push((Reading { block: id.clone(), path: path.clone() }, format!("{id}/{path}")));
+            }
+        }
+    }
+    all
 }
 
 /// The node that computes a block, apart from what its strips have of their own.

@@ -5,6 +5,7 @@
 //! itself (level) follows the console that is being designed with Wilson. To
 //! give every mix its own pan, move that parameter from `strip` to `sends`.
 
+use super::{amplitude, both, is_on, jack, linear, lowest, rests_at, switch};
 use crate::kinds::KindOf;
 use lp_graph::{Effect, Io, Processor, Value, Values};
 use lp_protocol::*;
@@ -16,27 +17,16 @@ pub struct Mixer;
 const SILENT: f64 = -90.0;
 const FADE_SECONDS: f32 = lp_graph::FADE_SECONDS;
 
-fn switch(id: &str, title: &str) -> Param {
-    param(id, title, Unit::Switch, (0.0, 1.0), Curve::Linear)
-}
-
-fn param(id: &str, title: &str, unit: Unit, (min, max): (f64, f64), curve: Curve) -> Param {
-    Param { id: id.into(), title: title.into(), unit, min, max, default: 0.0, curve }
-}
-
 /// A fader: 0 dB at three quarters of the way, and fine steps around it.
 fn level() -> Param {
     let max = 10.0;
     let exponent = (-SILENT / (max - SILENT)).ln() / 0.75f64.ln();
-    param("level", "Level", Unit::Decibels, (SILENT, max), Curve::Power { exponent })
+    let level = linear("level", "Level", Unit::Decibels, (SILENT, max), 0.0);
+    lowest(Param { curve: Curve::Power { exponent }, ..level }, "−∞")
 }
 
 fn gain() -> Param {
-    param("gain", "Gain", Unit::Decibels, (-24.0, 24.0), Curve::Linear)
-}
-
-fn jack(id: &str, direction: Direction) -> Port {
-    Port { id: id.into(), title: String::new(), direction, signal: Signal::Audio }
+    linear("gain", "Gain", Unit::Decibels, (-24.0, 24.0), 0.0)
 }
 
 impl KindOf for Mixer {
@@ -53,7 +43,7 @@ impl KindOf for Mixer {
                 ports: vec![jack("in", Direction::In)],
                 params: vec![
                     gain(),
-                    param("pan", "Pan", Unit::Percent, (-100.0, 100.0), Curve::Linear),
+                    linear("pan", "Pan", Unit::Percent, (-100.0, 100.0), 0.0),
                     switch("mute", "Mute"),
                     switch("solo", "Solo"),
                 ],
@@ -83,17 +73,8 @@ impl KindOf for Mixer {
     }
 }
 
-fn amplitude(decibels: f32) -> f32 {
-    if decibels <= SILENT as f32 { 0.0 } else { 10f32.powf(decibels / 20.0) }
-}
-
-fn both(value: Value, f: impl Fn(f32) -> f32) -> Value {
-    let from = f(value.from);
-    Value { from, to: if value.to == value.from { from } else { f(value.to) } }
-}
-
-fn is_on(value: Value) -> bool {
-    value.to >= 0.5
+fn level_of(decibels: f32) -> f32 {
+    if decibels <= SILENT as f32 { 0.0 } else { amplitude(decibels) }
 }
 
 /// Left and right. The same as in Ableton Live: nothing changes in the middle,
@@ -138,7 +119,7 @@ impl Processor for Gaining {
         }
     }
     fn is_neutral(&self, values: &Values) -> bool {
-        values[0] == Value { from: 0.0, to: 0.0 }
+        rests_at(values[0], 0.0)
     }
 }
 
@@ -203,7 +184,7 @@ impl Processor for Mixing {
         let any_solo = (0..self.strips).any(|s| is_on(strips[s * of_strip + SOLO]));
         for mix in 0..self.mixes {
             let own = &mixes[mix * OF_MIX..][..OF_MIX];
-            let master = both(own[MIX_LEVEL], amplitude);
+            let master = both(own[MIX_LEVEL], level_of);
             let solo_counts = any_solo && is_on(own[FOLLOWS_SOLO]);
             for side in 0..2 {
                 outputs.get(mix, side).fill(0.0);
@@ -216,7 +197,7 @@ impl Processor for Mixing {
                 let from = if self.begun { *heard } else { target };
                 let most = self.step * frames as f32;
                 *heard = from + (target - from).clamp(-most, most);
-                let level = both(own[OF_STRIP + mix], amplitude);
+                let level = both(own[OF_STRIP + mix], level_of);
                 let (start, end) = (level.from * master.from * from, level.to * master.to * *heard);
                 if start == 0.0 && end == 0.0 {
                     continue;

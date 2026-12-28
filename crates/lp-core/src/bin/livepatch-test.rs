@@ -183,6 +183,12 @@ fn status() -> Done {
     } else {
         println!("Asleep: no app plays or records through it.");
     }
+    let (least, forced) = (&status["leastQuantum"], &status["forcedQuantum"]);
+    if *forced != 0 {
+        println!("PipeWire was told to always take {forced} samples at a time.");
+    } else {
+        println!("PipeWire is allowed to go down to {least} samples at a time.");
+    }
     println!("Too slow since the start: {} times.", status["overloads"]);
     println!("Gaps since the start: {}.", status["skipped"]);
     for problem in status["problems"].as_array().into_iter().flatten() {

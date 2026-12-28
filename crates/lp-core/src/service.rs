@@ -2,7 +2,7 @@
 //! and the graph should be. Runs on the main thread.
 
 use crate::audio::{self, Audio, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
-use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, tap};
+use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap};
 use crate::document::{self, find_param, problem};
 use crate::kinds::Kinds;
 use crate::server::{Client, FromClient};
@@ -62,6 +62,8 @@ pub struct Service {
     /// Endpoints that stay until their sound has faded out.
     leaving: BTreeMap<String, Place>,
     layout: LevelsLayout,
+    /// The nodes that the layout's readings come from.
+    readings: Vec<String>,
     sound: Sound,
     meter: Arc<Meter>,
     audio: Option<Audio>,
@@ -102,6 +104,7 @@ impl Service {
             places: BTreeMap::new(),
             leaving: BTreeMap::new(),
             layout: LevelsLayout::default(),
+            readings: Vec::new(),
             sound,
             meter,
             audio: None,
@@ -267,6 +270,7 @@ impl Service {
         }
         let Some(window) = self.windows.get_mut(&from) else { return };
         let mut numbers = std::mem::take(&mut window.peaks);
+        numbers.extend(self.readings.iter().map(|node| self.graph.reading(node)));
         numbers.extend(self.layout.params.iter().map(|place| {
             param_place(&self.patch, &self.kinds, &place.block, &place.param)
                 .map_or(0.0, |(node, param)| self.graph.shown(&node, param))
@@ -376,6 +380,7 @@ impl Service {
                 }
             }
         }
+        (layout.readings, self.readings) = readings(&self.patch, &self.kinds).into_iter().unzip();
         if layout != self.layout {
             layout.id += 1;
             self.layout = layout.clone();
@@ -513,6 +518,8 @@ impl Service {
             running: self.running,
             rate: self.meter.rate(),
             quantum: self.meter.quantum(),
+            least_quantum: self.audio.as_ref().map_or(0, |a| a.least_quantum),
+            forced_quantum: self.audio.as_ref().map_or(0, |a| a.forced_quantum),
             overloads: self.meter.overloads(),
             skipped: self.meter.skipped(),
             problems,

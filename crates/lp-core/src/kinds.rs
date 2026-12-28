@@ -1,6 +1,6 @@
 //! The kinds of blocks, with the code behind them.
 
-use crate::mixer::Mixer;
+use crate::blocks;
 use lp_graph::Effect;
 use lp_protocol::{Catalog, Direction, Kind, Port, Signal};
 use std::sync::Arc;
@@ -37,7 +37,7 @@ impl Kinds {
     /// Everything that the core can do. Blocks are added here one at a time,
     /// each after it was agreed on.
     pub fn standard() -> Self {
-        Self::new(vec![Box::new(Mixer)])
+        Self::new(blocks::all())
     }
 
     pub fn new(effects: Vec<Box<dyn KindOf>>) -> Self {

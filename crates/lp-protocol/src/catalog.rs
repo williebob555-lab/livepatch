@@ -81,13 +81,15 @@ pub struct Param {
     pub max: f64,
     pub default: f64,
     pub curve: Curve,
+    /// What stands there in place of the number when it is all the way down, such
+    /// as `Off`.
+    pub lowest: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Unit {
     None,
-    /// If the lowest value is -90 or less, it is silence and shown as such.
     Decibels,
     Hertz,
     Seconds,
