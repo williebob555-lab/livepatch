@@ -23,6 +23,7 @@ fn invalid(message: impl Into<String>) -> Problem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Path<'a> {
     pub strip: Option<&'a str>,
+    pub mix: Option<&'a str>,
     pub module: Option<&'a str>,
     /// Of a parameter or a port.
     pub name: &'a str,
@@ -30,8 +31,9 @@ pub struct Path<'a> {
 
 pub fn path(text: &str) -> Path<'_> {
     let (strip, rest) = part(text, "strip.");
+    let (mix, rest) = part(rest, "mix.");
     let (module, name) = part(rest, "mod.");
-    Path { strip, module, name }
+    Path { strip, mix, module, name }
 }
 
 fn part<'a>(text: &'a str, prefix: &str) -> (Option<&'a str>, &'a str) {
@@ -45,31 +47,39 @@ fn part<'a>(text: &'a str, prefix: &str) -> (Option<&'a str>, &'a str) {
 pub fn find_param<'a>(kinds: &'a Kinds, block: &Block, text: &str) -> Option<&'a Param> {
     let path = path(text);
     let kind = kinds.get(&block.kind)?;
-    let params = match (path.strip, path.module) {
-        (None, None) => &kind.params,
-        (Some(strip), module) => {
-            block.strips.iter().find(|s| s.id == strip)?;
-            match module {
-                None => &kind.strip.as_ref()?.params,
-                Some(module) => {
-                    let module = block.modules.iter().find(|m| m.id == module)?;
-                    &kinds.get(&module.kind)?.params
-                }
-            }
+    if let Some(strip) = path.strip {
+        block.strips.iter().find(|s| s.id == strip)?;
+    }
+    if let Some(mix) = path.mix {
+        block.mixes.iter().find(|m| m.id == mix)?;
+    }
+    let params = match (path.strip, path.mix, path.module) {
+        (None, None, None) => &kind.params,
+        (Some(_), None, None) => &kind.strip.as_ref()?.params,
+        (None, Some(_), None) => &kind.mix.as_ref()?.params,
+        (Some(_), Some(_), None) => &kind.mix.as_ref()?.sends,
+        (Some(_), None, Some(module)) => {
+            let module = block.modules.iter().find(|m| m.id == module)?;
+            &kinds.get(&module.kind)?.params
         }
-        (None, Some(_)) => return None,
+        _ => return None,
     };
     params.iter().find(|p| p.id == path.name)
 }
 
 pub fn find_port<'a>(kind: &'a Kind, block: &Block, text: &str) -> Option<&'a Port> {
     let path = path(text);
-    let ports = match path.strip {
-        None => &kind.ports,
-        Some(strip) => {
+    let ports = match (path.strip, path.mix, path.module) {
+        (None, None, None) => &kind.ports,
+        (Some(strip), None, None) => {
             block.strips.iter().find(|s| s.id == strip)?;
             &kind.strip.as_ref()?.ports
         }
+        (None, Some(mix), None) => {
+            block.mixes.iter().find(|m| m.id == mix)?;
+            &kind.mix.as_ref()?.ports
+        }
+        _ => return None,
     };
     ports.iter().find(|p| p.id == path.name)
 }
@@ -193,6 +203,45 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             strips.insert((*index).min(strips.len()), moved);
             vec![Edit::MoveStrip { id: id.clone(), strip: strip.clone(), index: from }]
         }
+        Edit::AddMix { id, mix, index } => {
+            let block = block(patch, id)?;
+            if kinds.get(&block.kind).is_none_or(|k| k.mix.is_none()) {
+                return Err(invalid(format!("\"{}\" has no mixes.", block.name)));
+            }
+            check_id(&mix.id)?;
+            if block.mixes.iter().any(|m| m.id == mix.id) {
+                return Err(taken("mix", &mix.id));
+            }
+            block.mixes.insert((*index).min(block.mixes.len()), mix.clone());
+            vec![Edit::RemoveMix { id: id.clone(), mix: mix.id.clone() }]
+        }
+        Edit::RemoveMix { id, mix } => {
+            let place = block(patch, id)?;
+            let index = place.mixes.iter().position(|m| m.id == *mix).ok_or_else(|| no_such("mix", mix))?;
+            let removed = place.mixes.remove(index);
+            let mut undo = vec![Edit::AddMix { id: id.clone(), mix: removed, index }];
+            let inside = |text: &str| path(text).mix == Some(mix);
+            undo.extend(forget_params(id, place, inside));
+            undo.extend(unplug(
+                patch,
+                |jack| jack.block == *id && inside(&jack.port),
+                |block, param| block == id && inside(param),
+            ));
+            undo
+        }
+        Edit::RenameMix { id, mix, name } => {
+            let place = block(patch, id)?;
+            let found = place.mixes.iter_mut().find(|m| m.id == *mix).ok_or_else(|| no_such("mix", mix))?;
+            let name = std::mem::replace(&mut found.name, name.clone());
+            vec![Edit::RenameMix { id: id.clone(), mix: mix.clone(), name }]
+        }
+        Edit::MoveMix { id, mix, index } => {
+            let mixes = &mut block(patch, id)?.mixes;
+            let from = mixes.iter().position(|m| m.id == *mix).ok_or_else(|| no_such("mix", mix))?;
+            let moved = mixes.remove(from);
+            mixes.insert((*index).min(mixes.len()), moved);
+            vec![Edit::MoveMix { id: id.clone(), mix: mix.clone(), index: from }]
+        }
         Edit::AddModule { id, module, index } => {
             let block = block(patch, id)?;
             if kinds.get(&block.kind).is_none_or(|k| k.strip.is_none()) {
@@ -294,6 +343,15 @@ fn check_block(kinds: &Kinds, block: &Block) -> Result<(), Problem> {
     }
     if block.name.trim().is_empty() {
         return Err(invalid("A block needs a name."));
+    }
+    if kind.mix.is_none() && !block.mixes.is_empty() {
+        return Err(invalid(format!("\"{}\" has no mixes.", kind.title)));
+    }
+    for (i, mix) in block.mixes.iter().enumerate() {
+        check_id(&mix.id)?;
+        if block.mixes[..i].iter().any(|m| m.id == mix.id) {
+            return Err(taken("mix", &mix.id));
+        }
     }
     if kind.strip.is_none() && !(block.strips.is_empty() && block.modules.is_empty()) {
         return Err(invalid(format!("\"{}\" has no channel strips.", kind.title)));

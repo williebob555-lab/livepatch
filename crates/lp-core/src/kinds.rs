@@ -1,5 +1,6 @@
 //! The kinds of blocks, with the code behind them.
 
+use crate::mixer::Mixer;
 use lp_graph::Effect;
 use lp_protocol::{Catalog, Direction, Kind, Port, Signal};
 use std::sync::Arc;
@@ -12,11 +13,18 @@ pub const HARDWARE_OUT: &str = "hardware-out";
 pub trait KindOf: Send + Sync {
     fn kind(&self) -> Kind;
 
-    /// The code for a block with this many strips, 0 for a kind without any.
+    /// The code for a block with this many strips and mixes, 0 for a kind without any.
     ///
-    /// Inputs, outputs and parameters are those of the kind, followed by those
-    /// of each strip. The first input of a strip arrives after its modules.
-    fn effect(&self, strips: usize) -> Arc<dyn Effect>;
+    /// Inputs, outputs and parameters are those of the kind, then those of each
+    /// strip, then those of each mix. A strip's own parameters are followed by
+    /// its sends to each mix. The first input of a strip arrives after its modules.
+    fn effect(&self, strips: usize, mixes: usize) -> Arc<dyn Effect>;
+
+    /// What a strip does in front of its modules. The parameters that this has
+    /// are among those of the strip, and are not given to `effect` again.
+    fn entry(&self) -> Option<Arc<dyn Effect>> {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -29,7 +37,7 @@ impl Kinds {
     /// Everything that the core can do. Blocks are added here one at a time,
     /// each after it was agreed on.
     pub fn standard() -> Self {
-        Self::new(vec![])
+        Self::new(vec![Box::new(Mixer)])
     }
 
     pub fn new(effects: Vec<Box<dyn KindOf>>) -> Self {
@@ -69,5 +77,6 @@ fn endpoint(id: &str, title: &str, direction: Direction, names_device: bool) -> 
         as_block: true,
         as_module: false,
         strip: None,
+        mix: None,
     }
 }

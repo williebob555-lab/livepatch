@@ -9,8 +9,8 @@ use ts_rs::TS;
 pub type BlockId = String;
 pub type CableId = String;
 
-/// Where a parameter lives inside its block: `level`, `mod.eq1/low`,
-/// `strip.a/pan` or `strip.a/mod.eq1/low`.
+/// Where a parameter lives inside its block: `level`, `mix.m1/level`,
+/// `strip.a/pan`, `strip.a/mix.m1/level` or `strip.a/mod.eq1/low`.
 ///
 /// A module dropped on a mixer gives every strip its own values, so the strip
 /// comes first and the module second.
@@ -64,6 +64,9 @@ pub struct Block {
     /// Channel strips, from left to right. Only for kinds that have them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strips: Vec<Strip>,
+    /// What the strips are mixed into. Only for kinds that have them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mixes: Vec<Mix>,
     /// Effects dropped into the block. Every strip gets each of them, and the
     /// order is the order that the sound goes through.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -85,6 +88,13 @@ pub struct Point {
 pub struct Strip {
     pub id: String,
     /// Empty: named after what is plugged in.
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Mix {
+    pub id: String,
     #[serde(default)]
     pub name: String,
 }
@@ -115,7 +125,7 @@ pub struct Cable {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub struct Jack {
     pub block: BlockId,
-    /// A port of the block's kind, or `strip.<id>/<port>`.
+    /// A port of the block's kind, `strip.<id>/<port>` or `mix.<id>/<port>`.
     pub port: String,
 }
 
@@ -207,6 +217,26 @@ pub enum Edit {
     MoveStrip {
         id: BlockId,
         strip: String,
+        index: usize,
+    },
+    AddMix {
+        id: BlockId,
+        mix: Mix,
+        index: usize,
+    },
+    /// Takes its settings and cables along, also those of the strips.
+    RemoveMix {
+        id: BlockId,
+        mix: String,
+    },
+    RenameMix {
+        id: BlockId,
+        mix: String,
+        name: String,
+    },
+    MoveMix {
+        id: BlockId,
+        mix: String,
         index: usize,
     },
     AddModule {

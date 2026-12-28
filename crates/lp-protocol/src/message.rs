@@ -137,16 +137,20 @@ pub struct Status {
     pub quantum: u32,
     /// Cycles since the start that were not finished in time.
     pub overloads: u32,
+    /// Cycles that PipeWire ran without us while there was sound: a gap each.
+    /// One can happen when a device is added to a running patch.
+    pub skipped: u32,
     pub problems: Vec<Problem>,
 }
 
 /// The order of the numbers in a frame of levels: a peak for every channel of
-/// every cable, then for every parameter where it stands now with its CV, as
-/// travel from 0 to 1.
+/// every cable and of every meter, then for every parameter where it stands now
+/// with its CV, as travel from 0 to 1.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 pub struct LevelsLayout {
     pub id: u32,
     pub cables: Vec<CableChannels>,
+    pub meters: Vec<Meter>,
     /// Only parameters that a CV cable moves.
     pub params: Vec<ParamPlace>,
 }
@@ -154,6 +158,16 @@ pub struct LevelsLayout {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct CableChannels {
     pub cable: CableId,
+    pub channels: u32,
+}
+
+/// A level inside a block, there with or without a cable.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Meter {
+    pub block: BlockId,
+    /// `strip.<id>`: behind the strip's modules, in front of its pan and levels.
+    /// `mix.<id>`: what leaves the mix.
+    pub path: String,
     pub channels: u32,
 }
 

@@ -105,7 +105,7 @@ unsafe fn chunk(
 ) {
     let fade = n as f32 / (FADE_SECONDS * rate);
     let glide = 1.0 - (-(n as f32) / (GLIDE_SECONDS * rate)).exp();
-    let Plan { nodes, edges, memory, .. } = plan;
+    let Plan { nodes, edges, memory, taps, .. } = plan;
     for node in nodes {
         for (place, range) in node.inputs.iter().zip(&node.input_edges) {
             for channel in 0..place.width {
@@ -165,23 +165,32 @@ unsafe fn chunk(
             Work::Effect { processor: Some(processor), engaged } => {
                 let steered = node.params.iter().any(|p| !p.edges.is_empty());
                 let rests = !steered && processor.is_neutral(&node.values);
-                if rests && *engaged == 0.0 {
+                // What is new begins at once as it should be. The cables behind
+                // it fade it in.
+                let from = engaged.unwrap_or(if rests { 0.0 } else { 1.0 });
+                if rests && from == 0.0 {
+                    *engaged = Some(0.0);
                     copy(memory, node.inputs[0], node.outputs[0], n);
                     continue;
                 }
-                if *engaged == 0.0 {
+                if from == 0.0 {
                     processor.reset();
                 }
                 let mut io =
                     Io { memory: memory.as_mut_ptr(), inputs: &node.inputs, outputs: &node.outputs, frames: n };
                 processor.process(&mut io, &node.values);
-                let from = *engaged;
-                *engaged = if rests { (from - fade).max(0.0) } else { (from + fade).min(1.0) };
-                if from < 1.0 || *engaged < 1.0 {
-                    blend(memory, node.inputs[0], node.outputs[0], n, from, *engaged);
+                let to = if rests { (from - fade).max(0.0) } else { (from + fade).min(1.0) };
+                *engaged = Some(to);
+                if from < 1.0 || to < 1.0 {
+                    blend(memory, node.inputs[0], node.outputs[0], n, from, to);
                 }
             }
             Work::Effect { processor: None, .. } => {}
+        }
+    }
+    if metering {
+        for tap in taps {
+            measure(memory, tap.from, &tap.meter, n);
         }
     }
 }
@@ -190,7 +199,7 @@ unsafe fn chunk(
 fn mix(memory: &mut [f32], edge: &mut PlanEdge, to: Place, n: usize, fade: f32, metering: bool) {
     let from = edge.from;
     if metering {
-        measure(memory, edge, n);
+        measure(memory, edge.from, &edge.meter, n);
     }
     let start = edge.gain;
     edge.gain = approach(start, edge.gain_to, fade);
@@ -236,7 +245,7 @@ fn params(
         let mut moved = param.travel;
         for edge in &mut edges[param.edges.clone()] {
             if metering {
-                measure(memory, edge, n);
+                measure(memory, edge.from, &edge.meter, n);
             }
             edge.gain = approach(edge.gain, edge.gain_to, fade);
             // A wide CV cable steers with its first channel.
@@ -258,9 +267,9 @@ fn params(
     }
 }
 
-fn measure(memory: &[f32], edge: &PlanEdge, n: usize) {
-    for (channel, meter) in edge.meter.iter().enumerate().take(edge.from.width) {
-        let samples = &memory[edge.from.at + channel * CHUNK..][..n];
+fn measure(memory: &[f32], from: Place, meters: &[AtomicF32], n: usize) {
+    for (channel, meter) in meters.iter().enumerate().take(from.width) {
+        let samples = &memory[from.at + channel * CHUNK..][..n];
         let peak = samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
         if peak > meter.load() {
             AtomicF32::store(meter, peak);

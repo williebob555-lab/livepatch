@@ -22,8 +22,9 @@ export function fromTravel(param: Param, travel: number): number {
 }
 
 /** The path of a parameter inside its block. */
-export function paramPath(param: string, place: { strip?: string; module?: string } = {}): string {
+export function paramPath(param: string, place: { strip?: string; mix?: string; module?: string } = {}): string {
   const strip = place.strip === undefined ? '' : `strip.${place.strip}/`;
+  const mix = place.mix === undefined ? '' : `mix.${place.mix}/`;
   const module = place.module === undefined ? '' : `mod.${place.module}/`;
-  return strip + module + param;
+  return strip + mix + module + param;
 }

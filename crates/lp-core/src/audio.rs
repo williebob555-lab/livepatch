@@ -57,6 +57,7 @@ pub struct Meter {
     /// Share of the last cycle that was needed, as the bits of an f32.
     load: AtomicU32,
     overloads: AtomicU32,
+    skipped: AtomicU32,
     cycles: AtomicU32,
     rate: AtomicU32,
     quantum: AtomicU32,
@@ -68,6 +69,9 @@ impl Meter {
     }
     pub fn overloads(&self) -> u32 {
         self.overloads.load(Relaxed)
+    }
+    pub fn skipped(&self) -> u32 {
+        self.skipped.load(Relaxed)
     }
     pub fn rate(&self) -> u32 {
         self.rate.load(Relaxed)
@@ -85,6 +89,8 @@ struct Engine {
     inputs: Vec<*const f32>,
     outputs: Vec<*mut f32>,
     meter: Arc<Meter>,
+    /// The clock of the cycle before, and where it should be in the next one.
+    clock: (u32, u64),
 }
 
 /// The graph's side that computes, to be handed to one connection after another.
@@ -101,6 +107,7 @@ impl Sound {
             inputs: Vec::new(),
             outputs: Vec::new(),
             meter: meter.clone(),
+            clock: (0, 0),
         };
         (Self(Rc::new(UnsafeCell::new(engine))), meter)
     }
@@ -807,6 +814,13 @@ unsafe extern "C" fn process(data: *mut c_void, position: *mut libspa_sys::spa_i
     if load > 1.0 {
         meter.overloads.fetch_add(1, Relaxed);
     }
+    // After a sleep the clock is further on, or another one.
+    let (clock, was) = (&position.clock, engine.clock);
+    let missing = clock.position.wrapping_sub(was.1);
+    if clock.id == was.0 && missing > 0 && missing <= 8 * clock.duration {
+        meter.skipped.fetch_add((missing / clock.duration) as u32, Relaxed);
+    }
+    engine.clock = (clock.id, clock.position.wrapping_add(clock.duration));
     meter.rate.store(rate, Relaxed);
     meter.quantum.store(frames, Relaxed);
     meter.cycles.fetch_add(1, Relaxed);

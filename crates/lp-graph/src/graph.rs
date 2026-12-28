@@ -1,5 +1,5 @@
 use crate::params::{AtomicF32, Range, Shared};
-use crate::plan::{Amount, Plan, PlanEdge, PlanNode, PlanParam, Work};
+use crate::plan::{Amount, Plan, PlanEdge, PlanNode, PlanParam, PlanTap, Work};
 use crate::processor::{Effect, Place, Value};
 use crate::render::{self, Renderer};
 use crate::{CHUNK, MAX_CHANNELS};
@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 pub struct Wiring {
     pub nodes: BTreeMap<String, Node>,
     pub edges: BTreeMap<String, Edge>,
+    /// Outputs whose level is measured without a cable. The names must differ
+    /// from those of the edges.
+    pub taps: BTreeMap<String, (String, usize)>,
 }
 
 #[derive(Clone)]
@@ -62,7 +65,7 @@ pub enum GraphError {
     Unknown(String),
 }
 
-/// Channels of every edge, by its name.
+/// Channels of every edge and tap, by its name.
 pub type Layout = BTreeMap<String, usize>;
 
 /// After this long without a cycle, the audio thread is not running.
@@ -91,6 +94,7 @@ pub struct Graph {
 struct Resolved {
     nodes: BTreeMap<String, ResolvedNode>,
     edges: BTreeMap<String, ResolvedEdge>,
+    taps: BTreeMap<String, (String, usize)>,
     /// Edges on their way out.
     leaving: BTreeSet<String>,
     /// Nodes on their way out, with the edges that end at them.
@@ -107,6 +111,7 @@ impl Resolved {
         for node in std::mem::take(&mut rest.fading) {
             rest.nodes.remove(&node);
         }
+        rest.taps.retain(|_, (node, _)| rest.nodes.contains_key(node));
         rest
     }
 }
@@ -139,6 +144,7 @@ impl Graph {
             serial: 0,
             nodes: Vec::new(),
             edges: Vec::new(),
+            taps: Vec::new(),
             memory: Vec::new(),
             kept_nodes: Vec::new(),
             kept_edges: Vec::new(),
@@ -162,7 +168,7 @@ impl Graph {
     }
 
     /// Checks the wiring and makes it the one to have. Nothing changes if it is refused.
-    /// Returns the channels of every edge.
+    /// Returns the channels of every edge and tap.
     pub fn set(&mut self, wiring: Wiring) -> Result<Layout, GraphError> {
         let resolved = resolve(&wiring, self.rate)?;
         for node in resolved.nodes.values() {
@@ -182,12 +188,16 @@ impl Graph {
             if let End::Param { amount, .. } = edge.to {
                 self.amounts.entry(edge.name.clone()).or_default().store(amount);
             }
-            let meter = self.meters.entry(edge.name.clone()).or_insert_with(|| Arc::new([]));
-            if meter.len() != edge.channels {
-                *meter = (0..edge.channels).map(|_| AtomicF32::default()).collect();
+        }
+        let edges = resolved.edges.values().map(|e| (e.name.clone(), e.channels));
+        let taps = resolved.taps.iter().map(|(name, (node, port))| (name.clone(), resolved.nodes[node].outputs[*port]));
+        let layout: Layout = edges.chain(taps).collect();
+        for (name, &channels) in &layout {
+            let meter = self.meters.entry(name.clone()).or_insert_with(|| Arc::new([]));
+            if meter.len() != channels {
+                *meter = (0..channels).map(|_| AtomicF32::default()).collect();
             }
         }
-        let layout = resolved.edges.values().map(|e| (e.name.clone(), e.channels)).collect();
         self.wiring = wiring;
         self.wanted = Some(resolved);
         self.poll();
@@ -219,8 +229,8 @@ impl Graph {
     }
 
     /// Highest level since the last call, per channel.
-    pub fn take_peaks(&self, edge: &str) -> impl Iterator<Item = f32> + '_ {
-        self.meters.get(edge).into_iter().flat_map(|m| m.iter().map(AtomicF32::take))
+    pub fn take_peaks(&self, name: &str) -> impl Iterator<Item = f32> + '_ {
+        self.meters.get(name).into_iter().flat_map(|m| m.iter().map(AtomicF32::take))
     }
 
     /// Where a parameter stands, with CV.
@@ -269,6 +279,7 @@ impl Graph {
             let fading_out_first = both.clone();
             both.nodes.extend(wanted.nodes.clone());
             both.edges.extend(wanted.edges.clone());
+            both.taps = wanted.taps.clone();
             if order(&both).is_ok() {
                 // Old and new sound at the same time, one fading into the other.
                 self.send(both);
@@ -285,8 +296,9 @@ impl Graph {
             self.send(rest);
             let names: BTreeSet<_> = self.now.nodes.values().map(|n| n.name.clone()).collect();
             self.params.retain(|name, _| names.contains(name));
-            let names: BTreeSet<_> = self.now.edges.values().map(|e| e.name.clone()).collect();
+            let mut names: BTreeSet<_> = self.now.edges.values().map(|e| e.name.clone()).collect();
             self.amounts.retain(|name, _| names.contains(name));
+            names.extend(self.now.taps.keys().cloned());
             self.meters.retain(|name, _| names.contains(name));
         }
         false
@@ -321,6 +333,7 @@ impl Graph {
             serial: self.serial,
             nodes: Vec::with_capacity(order.len()),
             edges: Vec::with_capacity(next.edges.len()),
+            taps: Vec::new(),
             memory: Vec::new(),
             kept_nodes: Vec::new(),
             kept_edges: Vec::new(),
@@ -381,10 +394,10 @@ impl Graph {
                 What::Capture { first, .. } => Work::Capture { first: *first, open: 0.0 },
                 What::Playback { first, .. } => Work::Playback { first: *first, open: 0.0 },
                 // What stays brings its own state along.
-                What::Effect(_) if stays.is_some() => Work::Effect { processor: None, engaged: 0.0 },
+                What::Effect(_) if stays.is_some() => Work::Effect { processor: None, engaged: None },
                 What::Effect(effect) => Work::Effect {
                     processor: Some(effect.build(self.rate as f32, &node.inputs)),
-                    engaged: 0.0,
+                    engaged: None,
                 },
             };
             if let Some(&old) = stays {
@@ -396,6 +409,11 @@ impl Graph {
                 .map(|p| Value { from: p.range.value(p.travel), to: p.range.value(p.travel) })
                 .collect();
             plan.nodes.push(PlanNode { work, inputs, outputs, input_edges, params, values });
+        }
+        for (name, (node, output)) in &next.taps {
+            if let Some(meter) = self.meters.get(name) {
+                plan.taps.push(PlanTap { from: places[node.as_str()].1[*output], meter: meter.clone() });
+            }
         }
         plan.memory = vec![0.0; size];
         plan
@@ -508,6 +526,10 @@ fn resolve(wiring: &Wiring, rate: u32) -> Result<Resolved, GraphError> {
             id,
             ResolvedNode { name: name.into(), what: node.what.clone(), params: node.params.clone(), inputs, outputs },
         );
+    }
+    for (name, (node, output)) in &wiring.taps {
+        let id = ids.get(node.as_str()).ok_or_else(|| GraphError::Unknown(node.clone()))?;
+        resolved.taps.insert(name.clone(), (id.clone(), *output));
     }
     for (name, edge) in &wiring.edges {
         let from = (ids[edge.from.0.as_str()].clone(), edge.from.1);

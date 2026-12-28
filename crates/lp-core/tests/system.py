@@ -45,7 +45,7 @@ class Core:
         self.process = subprocess.Popen([BIN], env=ENV) if start else None
         self.socket = socket.socket(socket.AF_UNIX)
         until(lambda: self.socket.connect_ex(ENV['LIVEPATCH_SOCKET']) == 0)
-        self.welcome = self.ask('hello', protocol=1)['ok']
+        self.welcome = self.ask('hello', protocol=2)['ok']
 
     def read(self, count):
         data = b''
@@ -77,9 +77,9 @@ def block(id, kind, name, **config):
     return {'edit': 'addBlock', 'id': id, 'block': {'kind': kind, 'name': name, 'config': config}}
 
 
-def cable(id, a, b):
+def cable(id, a, b, out='out', to='in'):
     return {'edit': 'addCable', 'id': id,
-            'cable': {'from': {'block': a, 'port': 'out'}, 'to': {'block': b, 'port': 'in'}}}
+            'cable': {'from': {'block': a, 'port': out}, 'to': {'block': b, 'port': to}}}
 
 
 def aux(count):
@@ -177,6 +177,17 @@ try:
     player = play(constant, 22, 'test_828_in')
     microphone = [f'livepatch.microphone.discord_20mic:capture_{c}' for c in ('FL', 'FR')]
     check('one channel reaches both sides of the microphone', levels(microphone), [steps[4]] * 2)
+    # Two microphones into a mixer, one mix for the room and one for Discord.
+    desk = block('desk', 'mixer', 'Mixer')
+    desk['block'] |= {'strips': [{'id': 'a'}, {'id': 'b'}], 'mixes': [{'id': 'room'}, {'id': 'voice'}],
+                      'params': {'strip.a/mix.room/level': -90, 'strip.b/mix.voice/level': -90}}
+    core.edit({'edit': 'removeCable', 'id': '3'}, desk, block('mic2', 'hardware-in', 'Mic 2', device='test_828_in', channels=[9]),
+              block('room', 'hardware-out', 'Room', device='test_828_out', channels=[1, 2]),
+              cable('m1', 'mic', 'desk', to='strip.a/in'), cable('m2', 'mic2', 'desk', to='strip.b/in'),
+              cable('m3', 'desk', 'd', out='mix.voice/out'), cable('m4', 'desk', 'room', out='mix.room/out'))
+    time.sleep(0.3)
+    check('the mixer sends each mix its own way', levels(outputs[:3] + microphone), [steps[8]] * 2 + [0] + [steps[4]] * 2)
+    core.edit(*({'edit': 'removeBlock', 'id': id} for id in ('desk', 'mic2', 'room')), cable('3', 'mic', 'd'))
     player.kill()
     check('it sleeps when nobody records', until(lambda: not core.status()['running']), True)
     core.edit({'edit': 'renameBlock', 'id': 'd', 'name': 'Stream Mic'})

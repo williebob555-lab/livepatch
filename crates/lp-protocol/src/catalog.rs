@@ -30,12 +30,22 @@ pub struct Kind {
     pub as_module: bool,
     /// What each channel strip of this kind has. `null`: it has no strips.
     pub strip: Option<StripKind>,
+    /// What each mix of this kind has. `null`: it has no mixes.
+    pub mix: Option<MixKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct StripKind {
     pub ports: Vec<Port>,
     pub params: Vec<Param>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct MixKind {
+    pub ports: Vec<Port>,
+    pub params: Vec<Param>,
+    /// What every strip has once for each mix, such as its level in it.
+    pub sends: Vec<Param>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -77,6 +87,7 @@ pub struct Param {
 #[serde(rename_all = "camelCase")]
 pub enum Unit {
     None,
+    /// If the lowest value is -90 or less, it is silence and shown as such.
     Decibels,
     Hertz,
     Seconds,

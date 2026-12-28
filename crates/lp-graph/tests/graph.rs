@@ -114,6 +114,7 @@ fn wiring(nodes: &[(&str, What)], edges: &[(&str, &str)]) -> Wiring {
     Wiring {
         nodes: nodes.iter().map(|(name, what)| (name.to_string(), node(what.clone()))).collect(),
         edges: edges.iter().map(|(from, to)| (format!("{from}-{to}"), edge(from, to))).collect(),
+        taps: Default::default(),
     }
 }
 

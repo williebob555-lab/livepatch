@@ -2,7 +2,7 @@
 //! and the graph should be. Runs on the main thread.
 
 use crate::audio::{self, Audio, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
-use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place};
+use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, tap};
 use crate::document::{self, find_param, problem};
 use crate::kinds::Kinds;
 use crate::server::{Client, FromClient};
@@ -253,6 +253,11 @@ impl Service {
             peaks.extend(self.graph.take_peaks(&cable_edge(&cable.cable)));
             peaks.resize(before + cable.channels as usize, 0.0);
         }
+        for meter in &self.layout.meters {
+            let before = peaks.len();
+            peaks.extend(self.graph.take_peaks(&tap(&meter.block, &meter.path)));
+            peaks.resize(before + meter.channels as usize, 0.0);
+        }
         for window in self.windows.values_mut() {
             window.peaks.resize(peaks.len(), 0.0);
             window.peaks.iter_mut().zip(&peaks).for_each(|(had, new)| *had = had.max(*new));
@@ -357,6 +362,14 @@ impl Service {
                 let place = ParamPlace { block: block.clone(), param: param.clone() };
                 if !layout.params.contains(&place) {
                     layout.params.push(place);
+                }
+            }
+        }
+        for (id, block) in &self.patch.blocks {
+            let strips = block.strips.iter().map(|s| format!("strip.{}", s.id));
+            for path in strips.chain(block.mixes.iter().map(|m| format!("mix.{}", m.id))) {
+                if let Some(&channels) = channels.get(&tap(id, &path)) {
+                    layout.meters.push(lp_protocol::Meter { block: id.clone(), path, channels: channels as u32 });
                 }
             }
         }
@@ -498,6 +511,7 @@ impl Service {
             rate: self.meter.rate(),
             quantum: self.meter.quantum(),
             overloads: self.meter.overloads(),
+            skipped: self.meter.skipped(),
             problems,
         };
         if status != self.status {
@@ -543,6 +557,7 @@ fn changes_structure(edit: &Edit) -> bool {
             | Edit::MoveBlock { .. }
             | Edit::SetLook { .. }
             | Edit::RenameStrip { .. }
+            | Edit::RenameMix { .. }
     )
 }
 

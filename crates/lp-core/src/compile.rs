@@ -3,7 +3,7 @@
 use crate::document::{find_param, path};
 use crate::kinds::{APP_IN, APP_OUT, HARDWARE_IN, HARDWARE_OUT, Kinds};
 use lp_graph::{Edge, Effect, End, Io, Node, Processor, Values, What, Wiring};
-use lp_protocol::{Block, BlockId, DeviceDirection, Direction, Param, Patch, Port, Target};
+use lp_protocol::{Block, BlockId, DeviceDirection, Direction, Kind, Param, Patch, Port, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ impl Endpoint {
 /// The effects in use. Each block and module keeps its own as long as it is there.
 #[derive(Clone)]
 pub struct Effects {
-    used: HashMap<(String, usize), Arc<dyn Effect>>,
+    used: HashMap<String, Arc<dyn Effect>>,
     through: Arc<dyn Effect>,
 }
 
@@ -64,7 +64,7 @@ pub fn compile(
     let mut wiring = Wiring::default();
     let mut endpoints = BTreeMap::new();
     let mut nodes_of: HashMap<&str, String> = HashMap::new();
-    let mut in_use: BTreeSet<(String, usize)> = BTreeSet::new();
+    let mut in_use: BTreeSet<String> = BTreeSet::new();
     let own = own_names(patch);
     let through = effects.through.clone();
     for (id, block) in &patch.blocks {
@@ -84,35 +84,51 @@ pub fn compile(
             continue;
         }
         let (Some(kind), Some(code)) = (kinds.get(&block.kind), kinds.effect(&block.kind)) else { continue };
-        let mut effect = |node: &str, strips: usize, code: &dyn crate::kinds::KindOf| {
-            let key = (node.to_string(), strips);
-            in_use.insert(key.clone());
-            effects.used.entry(key).or_insert_with(|| code.effect(strips)).clone()
+        let mut effect = |node: &str, new: &dyn Fn() -> Arc<dyn Effect>| {
+            in_use.insert(node.to_string());
+            effects.used.entry(node.to_string()).or_insert_with(new).clone()
         };
-        let mut params: Vec<f32> = kind.params.iter().map(|p| travel(block, &p.id, p)).collect();
-        nodes_of.insert(id, id.clone());
+        let main = main_node(id, block);
+        let entry = code.entry();
+        nodes_of.insert(id, main.clone());
         for (index, strip) in block.strips.iter().enumerate() {
             let Some(strip_kind) = &kind.strip else { break };
             let at = format!("strip.{}", strip.id);
-            params.extend(strip_kind.params.iter().map(|p| travel(block, &format!("{at}/{}", p.id), p)));
             // Cables end at a node of the strip's own, then come the modules.
             let mut last = format!("{id}/{at}");
-            wiring.nodes.insert(last.clone(), Node { what: What::Effect(through.clone()), params: vec![] });
+            let first = match &entry {
+                Some(entry) => Node {
+                    params: entry.params().iter().map(|p| travel(block, &format!("{at}/{}", p.id), p)).collect(),
+                    what: What::Effect(effect(&last, &|| entry.clone())),
+                },
+                None => Node { what: What::Effect(through.clone()), params: vec![] },
+            };
+            wiring.nodes.insert(last.clone(), first);
             for module in &block.modules {
                 let Some(code) = kinds.effect(&module.kind) else { continue };
                 let at = format!("{at}/mod.{}", module.id);
                 let node = format!("{id}/{at}");
                 let kind = code.kind();
                 let params = kind.params.iter().map(|p| travel(block, &format!("{at}/{}", p.id), p)).collect();
-                wiring.nodes.insert(node.clone(), Node { what: What::Effect(effect(&node, 0, code)), params });
+                wiring.nodes.insert(node.clone(), Node { what: What::Effect(effect(&node, &|| code.effect(0, 0))), params });
                 wiring.edges.insert(format!("into {node}"), edge(&last, 0, &node, 0));
                 last = node;
             }
             let input = inputs(&kind.ports) + index * inputs(&strip_kind.ports);
-            wiring.edges.insert(format!("out of {id}/{at}"), edge(&last, 0, id, input));
+            wiring.taps.insert(tap(id, &at), (last.clone(), 0));
+            wiring.edges.insert(format!("out of {id}/{at}"), edge(&last, 0, &main, input));
         }
-        let what = What::Effect(effect(id, block.strips.len(), code));
-        wiring.nodes.insert(id.clone(), Node { what, params });
+        for mix in &block.mixes {
+            let at = format!("mix.{}", mix.id);
+            let first = kind.mix.as_ref().and_then(|m| m.ports.iter().find(|p| p.direction == Direction::Out));
+            if let Some(output) = first.and_then(|p| port(patch, kinds, id, &format!("{at}/{}", p.id))) {
+                wiring.taps.insert(tap(id, &at), (main.clone(), output));
+            }
+        }
+        let params = main_params(kind, block, entry.as_deref());
+        let params = params.iter().map(|(text, spec)| travel(block, text, spec)).collect();
+        let what = What::Effect(effect(&main, &|| code.effect(block.strips.len(), block.mixes.len())));
+        wiring.nodes.insert(main, Node { what, params });
     }
     for (id, cable) in &patch.cables {
         let (Some(from), Some(to)) =
@@ -127,7 +143,7 @@ pub fn compile(
                 let Some(input) = port(patch, kinds, &jack.block, &jack.port) else { continue };
                 match place.strip {
                     Some(strip) if is_first(patch, kinds, &jack.block, place.name) => {
-                        End::Input(format!("{to}/strip.{strip}"), 0)
+                        End::Input(format!("{}/strip.{strip}", jack.block), 0)
                     }
                     _ => End::Input(to.clone(), input),
                 }
@@ -149,6 +165,45 @@ pub fn cable_edge(cable: &str) -> String {
     format!("cable {cable}")
 }
 
+/// What the level of a strip or a mix is called in the wiring.
+pub fn tap(block: &str, path: &str) -> String {
+    format!("level {block}/{path}")
+}
+
+/// The node that computes a block, apart from what its strips have of their own.
+///
+/// Strips and mixes are part of the name. With another strip, or in another
+/// order, it is another node with parameters of its own, and the graph fades
+/// between the two. A muted microphone then stays muted all the way.
+fn main_node(id: &str, block: &Block) -> String {
+    if block.strips.is_empty() && block.mixes.is_empty() {
+        return id.into();
+    }
+    let strips: Vec<_> = block.strips.iter().map(|s| s.id.as_str()).collect();
+    let mixes: Vec<_> = block.mixes.iter().map(|m| m.id.as_str()).collect();
+    format!("{id} [{}][{}]", strips.join(" "), mixes.join(" "))
+}
+
+/// The path of every parameter of a block's main node, in the order of
+/// [`crate::kinds::KindOf::effect`].
+fn main_params<'a>(kind: &'a Kind, block: &Block, entry: Option<&dyn Effect>) -> Vec<(String, &'a Param)> {
+    let at_entry = |p: &Param| entry.is_some_and(|e| e.params().iter().any(|q| q.id == p.id));
+    let mut all: Vec<_> = kind.params.iter().map(|p| (p.id.clone(), p)).collect();
+    for strip in &block.strips {
+        let own = kind.strip.iter().flat_map(|s| &s.params).filter(|p| !at_entry(p));
+        all.extend(own.map(|p| (format!("strip.{}/{}", strip.id, p.id), p)));
+        for mix in &block.mixes {
+            let sends = kind.mix.iter().flat_map(|m| &m.sends);
+            all.extend(sends.map(|p| (format!("strip.{}/mix.{}/{}", strip.id, mix.id, p.id), p)));
+        }
+    }
+    for mix in &block.mixes {
+        let own = kind.mix.iter().flat_map(|m| &m.params);
+        all.extend(own.map(|p| (format!("mix.{}/{}", mix.id, p.id), p)));
+    }
+    all
+}
+
 /// The node and the place of a parameter in the wiring.
 pub fn param_place(patch: &Patch, kinds: &Kinds, id: &str, text: &str) -> Option<(String, usize)> {
     let block = patch.blocks.get(id)?;
@@ -156,18 +211,16 @@ pub fn param_place(patch: &Patch, kinds: &Kinds, id: &str, text: &str) -> Option
     let place = path(text);
     let kind = kinds.get(&block.kind)?;
     let of = |params: &[Param]| params.iter().position(|p| p.id == place.name);
-    Some(match (place.strip, place.module) {
-        (Some(strip), Some(module)) => {
-            let kind = &block.modules.iter().find(|m| m.id == module)?.kind;
-            (format!("{id}/strip.{strip}/mod.{module}"), of(&kinds.get(kind)?.params)?)
-        }
-        (Some(strip), None) => {
-            let index = block.strips.iter().position(|s| s.id == strip)?;
-            let params = &kind.strip.as_ref()?.params;
-            (id.into(), kind.params.len() + index * params.len() + of(params)?)
-        }
-        _ => (id.into(), of(&kind.params)?),
-    })
+    if let (Some(strip), Some(module)) = (place.strip, place.module) {
+        let kind = &block.modules.iter().find(|m| m.id == module)?.kind;
+        return Some((format!("{id}/strip.{strip}/mod.{module}"), of(&kinds.get(kind)?.params)?));
+    }
+    let entry = kinds.effect(&block.kind).and_then(|code| code.entry());
+    if let (Some(strip), None, Some(index)) = (place.strip, place.mix, entry.as_ref().and_then(|e| of(e.params()))) {
+        return Some((format!("{id}/strip.{strip}"), index));
+    }
+    let index = main_params(kind, block, entry.as_deref()).iter().position(|(path, _)| path == text)?;
+    Some((main_node(id, block), index))
 }
 
 /// How far a parameter is turned.
@@ -194,15 +247,21 @@ fn port(patch: &Patch, kinds: &Kinds, id: &str, text: &str) -> Option<usize> {
         let index = ports.iter().filter(|p| p.direction == port.direction).position(|p| p.id == port.id)?;
         Some((port.direction, index))
     };
-    match place.strip {
-        None => find(&kind.ports).map(|(_, index)| index),
-        Some(strip) => {
-            let strip = block.strips.iter().position(|s| s.id == strip)?;
-            let ports = &kind.strip.as_ref()?.ports;
-            let (direction, index) = find(ports)?;
-            Some(count(&kind.ports, direction) + strip * count(ports, direction) + index)
-        }
+    let no_ports = Vec::new();
+    let of_strip = kind.strip.as_ref().map_or(&no_ports, |s| &s.ports);
+    let of_mix = kind.mix.as_ref().map_or(&no_ports, |m| &m.ports);
+    if let Some(strip) = place.strip {
+        let strip = block.strips.iter().position(|s| s.id == strip)?;
+        let (direction, index) = find(of_strip)?;
+        return Some(count(&kind.ports, direction) + strip * count(of_strip, direction) + index);
     }
+    if let Some(mix) = place.mix {
+        let mix = block.mixes.iter().position(|m| m.id == mix)?;
+        let (direction, index) = find(of_mix)?;
+        let before = count(&kind.ports, direction) + block.strips.len() * count(of_strip, direction);
+        return Some(before + mix * count(of_mix, direction) + index);
+    }
+    find(&kind.ports).map(|(_, index)| index)
 }
 
 /// Whether a port of a strip is the one in front of the modules.

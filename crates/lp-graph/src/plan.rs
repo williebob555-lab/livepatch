@@ -9,6 +9,7 @@ pub struct Plan {
     /// In the order of computing.
     pub nodes: Vec<PlanNode>,
     pub edges: Vec<PlanEdge>,
+    pub taps: Vec<PlanTap>,
     pub memory: Vec<f32>,
     /// (place here, place in the plan before) of everything that stays.
     pub kept_nodes: Vec<(usize, usize)>,
@@ -35,8 +36,8 @@ pub enum Work {
     Effect {
         /// `None` only after its state has moved on into a newer plan.
         processor: Option<Box<dyn Processor>>,
-        /// 0: resting because it is neutral, 1: working.
-        engaged: f32,
+        /// 0: resting because it is neutral, 1: working. `None`: has not begun.
+        engaged: Option<f32>,
     },
 }
 
@@ -54,6 +55,12 @@ pub struct PlanEdge {
     pub gain: f32,
     pub gain_to: f32,
     pub amount: Option<Amount>,
+    pub meter: Arc<[AtomicF32]>,
+}
+
+/// Where a level is measured.
+pub struct PlanTap {
+    pub from: Place,
     pub meter: Arc<[AtomicF32]>,
 }
 

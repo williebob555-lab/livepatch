@@ -1,7 +1,7 @@
 // Written by `cargo run -p lp-protocol --example typescript`. Do not edit.
 // The explanations are in crates/lp-protocol.
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "done" };
 
@@ -27,6 +27,10 @@ config?: Record<string, unknown>,
  * Channel strips, from left to right. Only for kinds that have them.
  */
 strips?: Array<Strip>, 
+/**
+ * What the strips are mixed into. Only for kinds that have them.
+ */
+mixes?: Array<Mix>, 
 /**
  * Effects dropped into the block. Every strip gets each of them, and the
  * order is the order that the sound goes through.
@@ -81,7 +85,7 @@ export type Direction = "in" | "out";
  * The only way a patch changes. Every edit has an inverse, which the core
  * returns, so the interface keeps an undo list without knowing the rules.
  */
-export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit": "removeBlock", id: string, } | { "edit": "renameBlock", id: string, name: string, } | { "edit": "moveBlock", id: string, at: Point, } | { "edit": "setLook", id: string, look: unknown, } | { "edit": "setConfig", id: string, key: string, value: unknown, } | { "edit": "setParam", id: string, param: string, value: number | null, } | { "edit": "addCable", id: string, cable: Cable, } | { "edit": "removeCable", id: string, } | { "edit": "setAmount", id: string, amount: number | null, } | { "edit": "addStrip", id: string, strip: Strip, index: number, } | { "edit": "removeStrip", id: string, strip: string, } | { "edit": "renameStrip", id: string, strip: string, name: string, } | { "edit": "moveStrip", id: string, strip: string, index: number, } | { "edit": "addModule", id: string, module: Module, index: number, } | { "edit": "removeModule", id: string, module: string, } | { "edit": "moveModule", id: string, module: string, index: number, };
+export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit": "removeBlock", id: string, } | { "edit": "renameBlock", id: string, name: string, } | { "edit": "moveBlock", id: string, at: Point, } | { "edit": "setLook", id: string, look: unknown, } | { "edit": "setConfig", id: string, key: string, value: unknown, } | { "edit": "setParam", id: string, param: string, value: number | null, } | { "edit": "addCable", id: string, cable: Cable, } | { "edit": "removeCable", id: string, } | { "edit": "setAmount", id: string, amount: number | null, } | { "edit": "addStrip", id: string, strip: Strip, index: number, } | { "edit": "removeStrip", id: string, strip: string, } | { "edit": "renameStrip", id: string, strip: string, name: string, } | { "edit": "moveStrip", id: string, strip: string, index: number, } | { "edit": "addMix", id: string, mix: Mix, index: number, } | { "edit": "removeMix", id: string, mix: string, } | { "edit": "renameMix", id: string, mix: string, name: string, } | { "edit": "moveMix", id: string, mix: string, index: number, } | { "edit": "addModule", id: string, module: Module, index: number, } | { "edit": "removeModule", id: string, module: string, } | { "edit": "moveModule", id: string, module: string, index: number, };
 
 /**
  * Sent to every connected interface without being asked for.
@@ -90,7 +94,7 @@ export type Event = { "event": "edited", revision: number, edits: Array<Edit>, }
 
 export type Jack = { block: string, 
 /**
- * A port of the block's kind, or `strip.<id>/<port>`.
+ * A port of the block's kind, `strip.<id>/<port>` or `mix.<id>/<port>`.
  */
 port: string, };
 
@@ -110,18 +114,40 @@ asModule: boolean,
 /**
  * What each channel strip of this kind has. `null`: it has no strips.
  */
-strip: StripKind | null, };
+strip: StripKind | null, 
+/**
+ * What each mix of this kind has. `null`: it has no mixes.
+ */
+mix: MixKind | null, };
 
 /**
  * The order of the numbers in a frame of levels: a peak for every channel of
- * every cable, then for every parameter where it stands now with its CV, as
- * travel from 0 to 1.
+ * every cable and of every meter, then for every parameter where it stands now
+ * with its CV, as travel from 0 to 1.
  */
-export type LevelsLayout = { id: number, cables: Array<CableChannels>, 
+export type LevelsLayout = { id: number, cables: Array<CableChannels>, meters: Array<Meter>, 
 /**
  * Only parameters that a CV cable moves.
  */
 params: Array<ParamPlace>, };
+
+/**
+ * A level inside a block, there with or without a cable.
+ */
+export type Meter = { block: string, 
+/**
+ * `strip.<id>`: behind the strip's modules, in front of its pan and levels.
+ * `mix.<id>`: what leaves the mix.
+ */
+path: string, channels: number, };
+
+export type Mix = { id: string, name: string, };
+
+export type MixKind = { ports: Array<Port>, params: Array<Param>, 
+/**
+ * What every strip has once for each mix, such as its level in it.
+ */
+sends: Array<Param>, };
 
 export type Module = { id: string, 
 /**
@@ -186,7 +212,12 @@ running: boolean, rate: number, quantum: number,
 /**
  * Cycles since the start that were not finished in time.
  */
-overloads: number, problems: Array<Problem>, };
+overloads: number, 
+/**
+ * Cycles that PipeWire ran without us while there was sound: a gap each.
+ * One can happen when a device is added to a running patch.
+ */
+skipped: number, problems: Array<Problem>, };
 
 export type Strip = { id: string, 
 /**

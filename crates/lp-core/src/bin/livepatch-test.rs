@@ -184,6 +184,7 @@ fn status() -> Done {
         println!("Asleep: no app plays or records through it.");
     }
     println!("Too slow since the start: {} times.", status["overloads"]);
+    println!("Gaps since the start: {}.", status["skipped"]);
     for problem in status["problems"].as_array().into_iter().flatten() {
         println!("Problem: {}", problem["message"].as_str().unwrap_or_default());
     }

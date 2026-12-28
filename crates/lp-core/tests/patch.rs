@@ -56,9 +56,10 @@ impl KindOf for Pedal {
             as_block: true,
             as_module: true,
             strip: None,
+            mix: None,
         }
     }
-    fn effect(&self, _: usize) -> Arc<dyn Effect> {
+    fn effect(&self, _: usize, _: usize) -> Arc<dyn Effect> {
         Arc::new(Silent { params: self.kind().params, inputs: 1, outputs: 1 })
     }
 }
@@ -76,9 +77,10 @@ impl KindOf for Desk {
             as_block: true,
             as_module: false,
             strip: Some(StripKind { ports: vec![port("in", Direction::In)], params: vec![param("level"), param("pan")] }),
+            mix: None,
         }
     }
-    fn effect(&self, strips: usize) -> Arc<dyn Effect> {
+    fn effect(&self, strips: usize, _: usize) -> Arc<dyn Effect> {
         let mut params = vec![param("master")];
         for _ in 0..strips {
             params.extend([param("level"), param("pan")]);
@@ -224,11 +226,11 @@ fn every_strip_gets_the_module() {
             assert!(wiring.edges.values().any(|e| e.from.0 == at && e.to == End::Input(next.clone(), 0)), "{next}");
             at = next;
         }
-        assert!(wiring.edges.values().any(|e| e.from.0 == at && e.to == End::Input("desk".into(), input)));
+        assert!(wiring.edges.values().any(|e| e.from.0 == at && e.to == End::Input("desk [a b][]".into(), input)));
     }
     assert_eq!(wiring.nodes["desk/strip.b/mod.eq"].params, [0.75, 0.5]);
     assert_eq!(wiring.nodes["desk/strip.a/mod.eq"].params, [0.5, 0.5]);
-    assert_eq!(wiring.nodes["desk"].params, [0.5, 0.5, 0.25, 0.5, 0.5]);
+    assert_eq!(wiring.nodes["desk [a b][]"].params, [0.5, 0.5, 0.25, 0.5, 0.5]);
     let End::Param { node, param, .. } = &wiring.edges["cable cv"].to else { panic!() };
     assert_eq!((node.as_str(), *param), ("desk/strip.b/mod.eq", 1));
     Graph::new(48_000).0.set(wiring).unwrap();
