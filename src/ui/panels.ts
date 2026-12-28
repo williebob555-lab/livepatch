@@ -66,8 +66,6 @@ import { Editor } from './editor';
 import { MenuItem, confirmModal, promptModal, showContextMenu } from './menus';
 import { blockAt } from './geometry';
 import { armPlacement, onPlacementChange, pendingPlacementIntent } from './placement';
-// MINIONS: one guarded import, for the Library-drop-onto-a-minion case only.
-import { giveToMinion, minionBodyAt } from './minions/layer';
 import { renderBlockThumbnail, renderCassetteThumbnail, renderRollThumbnail } from './thumbnail';
 import { SWAPPABLE_WIDGETS, autoFace, clampFaceItem, controlOf, faceItems, fitFaceLayout, linkTarget, syncBlockSize, widgetSize } from './layout';
 import { SHAPE_PRESETS, listSavedShapes, openShapeEditor } from './shapeeditor';
@@ -337,13 +335,6 @@ export function addBlockAt(type: string, pos: Vec2): void {
   b.pos.y -= b.size.h / 2;
   doc.clearSelection();
   b.selected = true;
-  // MINIONS: dropped from the Library straight onto a minion, it goes into the
-  // gripper rather than onto the canvas — and its origin is `library`, which is
-  // the one origin that is not a place. "Put it back" for a block that has
-  // never been anywhere means *back to stock*, not "set it down wherever the
-  // robot happens to be hovering". See `minions/payload.ts`.
-  const hand = minionBodyAt({ x: b.pos.x + b.size.w / 2, y: b.pos.y + b.size.h / 2 });
-  if (hand) giveToMinion(hand, { kind: 'block', blockId: b.id, origin: { kind: 'library' } });
   doc.touch('structure');
   pushRecent(type);
   // QUICK ADD: a canvas gesture was waiting for this block. Consumed here, at

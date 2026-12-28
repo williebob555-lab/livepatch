@@ -7,20 +7,6 @@
 // any block edge.
 // ============================================================================
 import { BlockClip, doc } from '../core/graph';
-import {
-  blockAllowed,
-  clearVirus,
-  clearVirusOn,
-  infectRefusal,
-  infectableParams,
-  seedVirus,
-  virusCount,
-  virusInfections,
-  virusOn,
-  virusSpare,
-  clearVirusParam,
-  seedVirusOn,
-} from '../core/virus';
 import { ParamSpec, WidgetKind, getDef, paramSpec } from '../core/registry';
 import { BYPASS_PARAM } from '../core/compile';
 import { Block, ControlStyle, FaceItem, Port, PortDir, SignalKind, Theme, Vec2, Wire } from '../core/types';
@@ -30,9 +16,6 @@ import { buoyAt, poolFractionAt } from '../core/ripplepool';
 
 import { type ArtCtx, type ArtDrag, artworkDown, artworkMove, artworkUp } from './artworkdrag';
 import { syncDynamic } from '../core/dynamic';
-// MINIONS (src/ui/minions) — user-write hook that shatters a work mark. One
-// call in setParamLive; deletable with the folder.
-import { noteUserParam } from './minions/marks';
 import { runtime } from '../engine/runtime';
 import { CassetteMeta, getCassette, getCassetteBuffer, importAudioFiles, importAudioFolder, saveAudioFileAs } from '../core/cassettes';
 import { pickImage } from './imagepicker';
@@ -124,11 +107,6 @@ import {
 // gesture that did it, neither of which can await a dynamic import. Only
 // revealing the panel goes through `panels.ts`, which is allowed to be late.
 import { END_SNAP, PlacementIntent, armPlacement, onPlacementChange, pendingPlacementIntent, snapsToEnd } from './placement';
-// MINIONS (src/ui/minions) — the carry seam, and the only reach this file has
-// into that folder. Deleting the feature is: delete the folder, delete this
-// import and the four blocks below marked `MINIONS`. See `minions/layer.ts`.
-import { giveToMinion, minionBodyAt, minionCarrying, minionGripAt, minionPutBack, takeFromMinion } from './minions/layer';
-import type { Origin, Payload } from './minions/payload';
 
 const BRANCH_DEADZONE = 28; // px of trunk arc kept clear near endpoints
 const BRANCH_DRAG_MIN = 8;
@@ -426,76 +404,9 @@ const dockable = (ref: string): boolean =>
 
 export class Editor {
   renderer: Renderer;
-  private readonly _overlay: Overlay = { mode: 'patch', editingBlockId: null };
+  readonly overlay: Overlay = { mode: 'patch', editingBlockId: null };
 
-  /**
-   * What the renderer needs to know about the pointer's state this frame.
-   *
-   * **`heldWireId` is DERIVED here rather than assigned at the drag sites**, and
-   * that is the whole reason this is a getter. `this.drag` is set in a dozen
-   * places — port grabs, endpoint grabs, branch pulls, the touch paths — and a
-   * flag written at each of them is a flag that will be missed at one of them.
-   * `overlay.draggingWireEnd` already demonstrates this: `branchRoot` sets the
-   * drag and does not set the flag. Reading the answer off the drag state
-   * cannot go stale and cannot be forgotten.
-   */
-  get overlay(): Overlay {
-    const d = this.drag;
-    this._overlay.heldWireId = d.kind === 'wireEnd' ? d.wire.id : d.kind === 'branchRoot' ? d.wire.id : null;
-    this._overlay.handDrag =
-      d.kind === 'wireEnd' || d.kind === 'branchRoot' ? 'wire' : d.kind === 'blocks' ? 'block' : null;
-    return this._overlay;
-  }
   private drag: DragState = { kind: 'none' };
-  /** MINIONS: the last press that landed on a minion, for double-tap put-back
-   *  on touch. See the `MINIONS` block in `pointerDown`. */
-  private lastMinionTap: { id: string; t: number; p: Vec2 } = { id: '', t: 0, p: { x: 0, y: 0 } };
-  /** MINIONS: a minion whose load this press MIGHT be taking, resolved on the
-   *  first real movement. See `pointerDown`. */
-  private pendingSnatch: string | null = null;
-  /** True when the press landed on the machine rather than on what it holds,
-   *  so the drag has to be opened for you. See `pullFromMinion`. */
-  private pendingSnatchPull = false;
-  private pendingSnatchAt: Vec2 = { x: 0, y: 0 };
-
-  /**
-   * MINIONS: put what a minion was holding **into your drag**, rather than
-   * setting it down where the machine happened to be.
-   *
-   * Reaching into a robot's gripper and coming away with nothing in your hand
-   * is the wrong outcome of the right gesture: you pulled it out, so you are
-   * holding it. The drag states built here are exactly the ones the ordinary
-   * hit order would have built if the thing had been lying on the canvas, which
-   * is what makes everything downstream — snapping, drop targets, the wire
-   * latch, undo — work with no further help.
-   */
-  private pullFromMinion(load: Payload, p: Vec2): void {
-    doc.pushHistory();
-    if (load.kind === 'block') {
-      const b = doc.block(load.blockId);
-      if (!b) return;
-      doc.clearSelection();
-      b.selected = true;
-      this.drag = { kind: 'blocks', start: { ...p }, orig: new Map([[b.id, { ...b.pos }]]), moved: true };
-      doc.touch('selection');
-      return;
-    }
-    // A fistful of cable ends: you can only pull one, so it is the last one it
-    // took — the one nearest the top of the pile, which is what a hand grabbing
-    // into a bundle gets.
-    const end = load.ends[load.ends.length - 1];
-    const w = doc.wire(end.wireId);
-    if (!w) return;
-    // Anything it was still holding stays held rather than being dropped.
-    if (load.ends.length > 1) {
-      const rest = load.ends.slice(0, -1);
-      const hand = minionBodyAt(p, 4) ?? '';
-      if (hand) giveToMinion(hand, { kind: 'wire', ends: rest });
-    }
-    this.drag = { kind: 'wireEnd', wire: w, end: end.end, created: false };
-    this.overlay.draggingWireEnd = true;
-    doc.touch('structure');
-  }
   /**
    * The three services every artwork gesture needs (`ui/artworkdrag.ts`).
    *
@@ -835,19 +746,8 @@ export class Editor {
   /** Write a param live: document + engine (+ portal port-kind side effects). */
   setParamLive(block: Block, spec: ParamSpec, v: number | string | boolean, child: Block | null): void {
     const target = child ?? block;
-    // MINIONS: every parameter write in the app funnels through here, so this is
-    // where a user taking a control back shatters the yellow work mark on it.
-    // A minion's own write is bracketed by `asMinion`, which `noteUserParam`
-    // ignores — otherwise he would shatter his own mark the instant he made it.
-    noteUserParam(target.id, spec.id);
     target.params[spec.id] = v;
     const nodeId = child ? runtime.nodeId(block.id, child.id) : runtime.nodeId(block.id);
-    // THE VIRUS: a widget you have your hand on is not available to be taken,
-    // and stays unavailable for a while afterwards. Here for the same reason
-    // `noteUserParam` is — this is the one funnel every parameter write in the
-    // app passes through, and a flag set at the individual drag sites is a
-    // flag that will be missed at one of them.
-    virusSpare(nodeId, spec.id);
     runtime.sendParam(nodeId, spec.id, v);
     // A dynamic block DERIVES the numbers its kernel actually runs on from the
     // ones you can turn: Mycelium's Growth/Spread/Seed decide which four
@@ -1113,8 +1013,6 @@ export class Editor {
    * a second finger turns a drag into a gesture, or a long-press interrupts it.
    */
   private abortDrag(): void {
-    this.pendingSnatch = null;
-    this.pendingSnatchPull = false;
     const d = this.drag;
     this.drag = { kind: 'none' };
     this.overlay.marquee = null;
@@ -1175,16 +1073,9 @@ export class Editor {
    * The pointer was taken away from us mid-press — the OS claimed it, the
    * touch stack gave up on the contact, a pen left range.
    *
-   * **This has to abort the drag, not just tidy the gesture bookkeeping.** It
-   * used to do neither, and the state it left behind was `pendingSnatch`: a
-   * press that lands on a minion arms the snatch and fires it on the first real
-   * *movement*, so a press that is cancelled instead of released leaves the arm
-   * set with no press behind it. The very next **hover** past the drag
-   * threshold then took the block out of the robot's gripper and opened a
-   * `blocks` drag on it — with no button down, so nothing would end it until
-   * you clicked. What you see is a block flying around glued to the cursor
-   * while the drone, which genuinely has let go, goes back to work: "it thinks
-   * my cursor is the drone".
+   * **This has to abort the drag, not just tidy the gesture bookkeeping.**
+   * Otherwise a press that is cancelled instead of released leaves a drag open
+   * with no button down, and nothing ends it until the next click.
    *
    * `abortDrag` is the right answer rather than clearing the one flag, because
    * a cancel means the same thing for every gesture — nothing was committed —
@@ -1327,64 +1218,6 @@ export class Editor {
     // aiming at. Every grab radius below this point widens for touch/pen, and
     // is unchanged for mouse.
     const grab = grabSlop(1, e);
-
-    // MINIONS: **double-TAP puts it back**, because `dblclick` is a mouse event
-    // and touch does not reliably produce one. Detected here rather than left
-    // to the browser so the gesture is identical on both: a second press on the
-    // same minion, soon enough and near enough to be one gesture.
-    const tapped = minionBodyAt(p, grab) ?? minionGripAt(p, grab);
-    const now = performance.now();
-    if (
-      tapped &&
-      minionCarrying(tapped) &&
-      tapped === this.lastMinionTap.id &&
-      now - this.lastMinionTap.t < 380 &&
-      Math.hypot(p.x - this.lastMinionTap.p.x, p.y - this.lastMinionTap.p.y) < 40 * grab
-    ) {
-      this.lastMinionTap = { id: '', t: 0, p };
-      doc.pushHistory();
-      minionPutBack(tapped);
-      return;
-    }
-    if (tapped) this.lastMinionTap = { id: tapped, t: now, p: { ...p } };
-
-    // MINIONS: **snatch — armed here, fired on the first real movement.**
-    //
-    // Pressing something is not taking it; dragging it is. Releasing on the
-    // press looked simpler and broke double-tap outright: the first tap of the
-    // two landed on the carried block, the drone let go, and by the time the
-    // second tap arrived there was nothing left to put back — so the block was
-    // abandoned wherever the machine happened to be hovering. Waiting for the
-    // drag threshold makes a tap a tap on both mouse and touch.
-    //
-    // Once it does fire it falls through to the ordinary hit order, which picks
-    // the block or the cable end up exactly as if it had been lying there —
-    // because a carried thing is genuinely where it is drawn (`payload.ts`).
-    //
-    // **Pressing the machine itself counts too**, not just the thing in its
-    // gripper. Grabbing at a robot to get what it is holding is the obvious
-    // gesture and it did nothing — you had to hit the payload, and if you
-    // missed you got a marquee. Which of the two you hit decides who starts the
-    // drag: on the payload the ordinary hit order below picks it up by itself,
-    // on the body there is nothing under your cursor to pick up, so the drag is
-    // opened explicitly in `pullFromMinion`.
-    const onLoad = minionGripAt(p, grab);
-    const onBody = onLoad ?? (minionCarrying(minionBodyAt(p, grab) ?? '') ? minionBodyAt(p, grab) : null);
-    this.pendingSnatch = onBody;
-    this.pendingSnatchPull = !onLoad && !!onBody;
-    this.pendingSnatchAt = { ...p };
-    // **And on the body it RETURNS**, where on the payload it falls through.
-    //
-    // "There is nothing under your cursor to pick up" was only true of an empty
-    // canvas. The machine flies over your patch, so the hit order underneath it
-    // is usually somebody's block — and falling through meant a press on the
-    // aircraft grabbed whatever was behind it. Measured on the stock scene: a
-    // press on its midriff started a `widget` drag on the block below, and one
-    // on the point it hovers over **unplugged a cable**, because the port branch
-    // detaches on the press itself. Reaching for a robot must not edit the patch
-    // behind it. The payload keeps falling through: there the thing under your
-    // cursor genuinely IS what you are reaching for.
-    if (this.pendingSnatchPull) return;
 
     // 1. Ports: grab existing wire end (single-link unbind) or start a new wire.
     const ph = portAt(doc.graph, p, this.portGrab(theme, 6, grab));
@@ -2523,25 +2356,6 @@ export class Editor {
     // towards it, not only when you are idle.
     this.overlay.pointer = p;
 
-    // MINIONS: the snatch fires here, once the press has become a drag. See the
-    // `MINIONS` block in `pointerDown`.
-    //
-    // **`e.buttons` is the second lock, and it is the one that cannot be
-    // forgotten.** The arm is cleared on pointerup and on abort, which covers
-    // every path anybody thought of — and a press that ends in neither (see
-    // `pointerCancel`) left it set, so a later hover snatched a block and glued
-    // it to the cursor. A drag that begins from a pointer with nothing pressed
-    // is a bug by definition, whatever cleared or failed to clear a flag, so it
-    // is asked directly rather than inferred from bookkeeping.
-    if (!e.buttons) this.pendingSnatch = null;
-    if (this.pendingSnatch && Math.hypot(p.x - this.pendingSnatchAt.x, p.y - this.pendingSnatchAt.y) > dragThreshold(e)) {
-      const id = this.pendingSnatch;
-      const pull = this.pendingSnatchPull;
-      this.pendingSnatch = null;
-      const load = takeFromMinion(id);
-      if (pull && load) this.pullFromMinion(load, p);
-    }
-
     if (d.kind === 'none') {
       // Hover feedback only.
       const ph = portAt(doc.graph, p, this.portGrab(theme, 6, grabSlop(1, e)));
@@ -2990,8 +2804,6 @@ export class Editor {
   // ---------- pointer up ----------
   private pointerUp(e: PointerEvent): void {
     this.clearLongPress();
-    // MINIONS: the press never became a drag, so nothing was snatched.
-    this.pendingSnatch = null;
     const wasGesture = this.gesture.active;
     if (this.drag.kind !== 'none' || wasGesture) this.dragEndedAt = performance.now();
     if (wasGesture) {
@@ -3086,23 +2898,6 @@ export class Editor {
     }
 
     if (d.kind === 'blocks' && d.moved) {
-      // MINIONS: **give.** One block dropped on a minion goes into its gripper,
-      // with where it came from remembered so a double-click can put it back.
-      // Only one — a fistful of cables is useful, an armful of blocks is a
-      // machine deciding your layout for you, which is the thing this character
-      // stopped doing.
-      const hand = d.orig.size === 1 ? minionBodyAt(p) : null;
-      if (hand) {
-        const [id, orig] = [...d.orig][0];
-        // The level travels with the position — see `Origin`. A block is the
-        // one payload that can cross a subpatch boundary, so its "back" is a
-        // place in a particular graph, not a bare coordinate.
-        const from = { kind: 'at' as const, pos: { ...orig }, level: doc.path.join('/') };
-        if (giveToMinion(hand, { kind: 'block', blockId: id, origin: from })) {
-          doc.touch('structure');
-          return;
-        }
-      }
       // Drop onto the Library panel to delete the dragged block(s).
       const overLib = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest(
         '.panel[data-panel="library"]',
@@ -3154,24 +2949,6 @@ export class Editor {
         this.selectWireEnd(d.wire, d.end);
         return;
       }
-      // **A port under the pointer outranks a minion standing over it.**
-      //
-      // This was the other way round, on the reasoning that a minion hovering
-      // over a port would otherwise lose the gesture to it. That reads well and
-      // is wrong in the hand, because the two targets are not the same size: a
-      // port is a `portRadius + 8` disc you have to actually hit, and
-      // `minionBodyAt` is a **48-unit radius** round the middle of the figure —
-      // a soft catchment more than three times wider. So a robot merely walking
-      // past a socket ate every cable aimed at it, and the precise gesture lost
-      // to the vague one. Aim beats proximity: hit the port and you meant the
-      // port; miss it and the robot standing right there is exactly what you
-      // meant instead.
-      //
-      // The drag PREVIEW already said so: `overlay.hoverPort` lights whenever a
-      // connectable port is under the pointer, and every other preview
-      // (modulate, latch, bundle) is suppressed while it is. So the port lit
-      // up, you let go, and the cable went into a gripper — the drop
-      // contradicting the promise the hover had just made.
       const ph = portAt(doc.graph, p, this.portGrab(theme, 8, grabSlop(1, e)));
       if (ph && this.canConnect(d.wire, d.end, ph.block, ph.port)) {
         end.port = { blockId: ph.block.id, portId: ph.port.id };
@@ -3179,18 +2956,6 @@ export class Editor {
         doc.syncRigPorts();
         doc.touch('structure');
         return;
-      }
-      // MINIONS: **give.** Dropped on a minion, the cable end goes into its
-      // gripper instead of onto the canvas.
-      const hand = minionBodyAt(p);
-      if (hand) {
-        const origin: Origin = end.port
-          ? { kind: 'port', blockId: end.port.blockId, portId: end.port.portId }
-          : { kind: 'float', pos: { ...(end.float ?? p) } };
-        if (giveToMinion(hand, { kind: 'wire', ends: [{ wireId: d.wire.id, end: d.end, origin }] })) {
-          doc.touch('structure');
-          return;
-        }
       }
       // Entanglement Field: a wire end released anywhere inside the field
       // latches where it landed, and the terminal is created there. There is no
@@ -3314,8 +3079,8 @@ export class Editor {
    *
    * The single gate, shared with the `Add CV input` menu item — modulation
    * eligibility must have exactly one answer in this app, the same way
-   * "can this parameter be modulated" does for the virus's habitat and for the
-   * Dock's *Add CV input* (docs/README rule 17, `core/virus.ts`). A second copy
+   * "can this parameter be modulated" does for the
+   * Dock's *Add CV input* (docs/README rule 17). A second copy
    * of this list is how a knob becomes modulatable by one route and not the
    * other.
    */
@@ -3747,15 +3512,6 @@ export class Editor {
   private doubleClick(e: MouseEvent): void {
     const p = this.pt(e);
     const theme = doc.scene.theme;
-    // MINIONS: **put it back.** Before `blockAt`, because a carried block is
-    // genuinely at the gripper — so without this a double-click on a robot
-    // holding a block would open the rename dialog for it.
-    const hand = minionBodyAt(p) ?? minionGripAt(p);
-    if (hand && minionCarrying(hand)) {
-      doc.pushHistory();
-      minionPutBack(hand);
-      return;
-    }
     const b = blockAt(doc.graph, p);
     if (b) {
       const item = this.tangibleItemAt(b, p);
@@ -3906,31 +3662,6 @@ export class Editor {
   private contextMenu(e: MouseEvent): void {
     const p = this.pt(e);
     const theme = doc.scene.theme;
-    // MINIONS: a minion carrying something owns the menu, before the block it
-    // is holding gets a chance to claim it. **This is the discoverable route**
-    // — double-tap is quick once you know it exists, and a long press is how
-    // you find out that it does.
-    // A long press arrives here as a synthesised `MouseEvent` with no
-    // `pointerType`, so ask the event and fall back to coarse — a menu opened
-    // by a finger wants the finger's slop.
-    const slop = grabSlop(1, e as { pointerType?: string });
-    const hand = minionBodyAt(p, slop) ?? minionGripAt(p, slop);
-    if (hand && minionCarrying(hand)) {
-      showContextMenu(e.clientX, e.clientY, [
-        {
-          label: 'Put it back',
-          action: () => {
-            doc.pushHistory();
-            minionPutBack(hand);
-          },
-        },
-        {
-          label: 'Take it',
-          action: () => takeFromMinion(hand),
-        },
-      ]);
-      return;
-    }
     // Same rule as the press: a wire painted in front of a block is what the
     // menu is about. A right-click that offered the block's menu where a left
     // click selects the wire would be two answers to one question.
@@ -4172,30 +3903,6 @@ export class Editor {
         if (fi) items.push({ label: 'Appearance ▸', action: () => sub(appearanceItems()) });
         if (hasXyRange) items.push({ label: 'Range ▸', action: () => sub(rangeItems()) });
         items.push({ sep: true });
-        // THE VIRUS, by hand. The card's switches govern where the simulation
-        // may wander; this is you naming one widget, so it overrules the
-        // category ban and the spare list — a switch that quietly refuses an
-        // explicit instruction is worse than not having the switch.
-        //
-        // What it does NOT overrule is whether the widget can show an
-        // infection at all: a toggle, an enum or a knob with a CV cable
-        // already on it accepted the gesture and then visibly did nothing.
-        // The refusal is named in the label, for the same reason the block
-        // menu names its own — a disabled item that does not say why sends you
-        // looking for the wrong problem.
-        if (w && !w.child) {
-          const vNode = runtime.nodeId(b.id);
-          const infected = !!virusOn(vNode, w.spec.id);
-          const no = infected ? null : infectRefusal(b, w.spec.id, doc.graph);
-          items.push({
-            label: infected ? `Cure ${wName}` : no ? `Infect ${wName} (${no})` : `Infect ${wName}`,
-            disabled: !!no,
-            action: () =>
-              infected
-                ? clearVirusParam(vNode, w!.spec.id, (n, p, v) => runtime.sendParam(n, p, v))
-                : void seedVirusOn(vNode, b, w!.spec.id, undefined, doc.graph),
-          });
-        }
         // CV: on the block itself, or (mirrored widget on a custom block) a
         // port that drives the child's param.
         if (cvable && !w!.child)
@@ -4508,41 +4215,6 @@ export class Editor {
       // ---- Block ▸ ---------------------------------------------------------
       const blockMenu = (): MenuItem[] => {
         const items: MenuItem[] = [{ label: 'Rename…', action: () => this.doubleClickRename(b) }];
-        // THE VIRUS (src/core/virus.ts). Seeding is deliberately a deliberate
-        // act — nothing starts an outbreak on its own, because a patch that
-        // begins modulating itself unbidden is a fault report, not a feature.
-        // Once seeded it spreads downstream on its own.
-        {
-          const nodeId = runtime.nodeId(b.id);
-          const infected = virusInfections().some((i) => i.nodeId === nodeId);
-          const allowed = blockAllowed(b);
-          const habitable = allowed && infectableParams(b, doc.graph).length > 0;
-          if (infected)
-            items.push({
-              label: 'Cure this block',
-              action: () => clearVirusOn(nodeId, (n, p, v) => runtime.sendParam(n, p, v)),
-            });
-          else
-            items.push({
-              // Say WHICH refusal it is. "Nothing takes CV" on a block you have
-              // simply fenced off by category sends you looking for the wrong
-              // problem — and the fence is the one you can actually undo.
-              label: habitable
-                ? 'Infect a widget'
-                : allowed
-                  ? 'Infect a widget (no widget here can hold one)'
-                  : `Infect a widget (${getDef(b.type).category} is off limits)`,
-              disabled: !habitable,
-              action: () => {
-                if (seedVirus(nodeId, b, doc.graph)) doc.touch('selection');
-              },
-            });
-          if (virusCount() > 1)
-            items.push({
-              label: `Cure everything (${virusCount()})`,
-              action: () => clearVirus((n, p, v) => runtime.sendParam(n, p, v)),
-            });
-        }
         if (def.isSubgraph) items.push({ label: 'Enter block', action: () => this.enterSubgraph(b.id) });
         items.push({
           label: b.autoSize ? 'Manual size' : 'Auto size',
