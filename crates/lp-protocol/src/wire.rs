@@ -3,6 +3,7 @@
 //! numbers are little-endian.
 
 use std::io::{self, Read, Write};
+use std::path::PathBuf;
 
 /// UTF-8 JSON: a request, a reply or an event.
 pub const JSON: u8 = 0;
@@ -12,6 +13,12 @@ pub const LEVELS: u8 = 1;
 
 /// Far above any real patch. More means that the other side is confused.
 pub const MAX_FRAME: u32 = 64 << 20;
+
+/// Where the core listens.
+pub fn socket() -> Option<PathBuf> {
+    let from = |variable| std::env::var_os(variable).filter(|v| !v.is_empty()).map(PathBuf::from);
+    from("LIVEPATCH_SOCKET").or_else(|| Some(from("XDG_RUNTIME_DIR")?.join("livepatch/core.sock")))
+}
 
 pub fn frame(kind: u8, content: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(5 + content.len());

@@ -40,7 +40,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         main.loop_().add_signal_local(signal, move || put(Message::End))
     });
 
-    let socket = files::socket().ok_or("neither LIVEPATCH_SOCKET nor XDG_RUNTIME_DIR is set")?;
+    let socket = lp_protocol::wire::socket().ok_or("neither LIVEPATCH_SOCKET nor XDG_RUNTIME_DIR is set")?;
     // The lock before the patch, so that no other core has the file.
     let _lock = server::listen(&socket, move |message| sender.send(message).is_ok())
         .map_err(|error| format!("{}: {error}", socket.display()))?;

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LivePatch
+Comment=Shows and controls the sound that goes through LivePatch
+Exec=livepatch-window
+Icon=livepatch
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+StartupWMClass=livepatch

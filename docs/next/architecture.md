@@ -18,6 +18,7 @@ crates/                 Rust. Everything that touches sound.
   lp-protocol/          the patch document and all messages. Types only.
   lp-graph/             the audio graph. No I/O, no PipeWire, no threads.
   lp-core/              the service: PipeWire, devices, the document, the socket.
+  lp-try/               a plain window and a command to try the core with. Temporary.
 packages/               TypeScript. Everything that can be seen.
   protocol/             generated from lp-protocol, and the framing.
   gear/                 draws blocks, controls, connectors and cables on the GPU.
@@ -120,7 +121,8 @@ as through a direct link.
   records. Only for sound from hardware to hardware does it set
   `node.always-process`. A client's `link.passive` is ignored (1.0.5).
 - **Our own devices are never the "default device"** of a hardware block. Making
-  an app-in the system's default must not feed the patch into itself.
+  an app-in the system's default must not feed the patch into itself. The real
+  device that was the default before is kept, also over a restart (`defaults.json`).
 
 - **The clock** is set for the whole system, through PipeWire's `settings`
   metadata, and given back when the core ends. `Status` says when PipeWire was
@@ -138,6 +140,10 @@ What was expensive to find:
 - Removing a link while another one to the same device is still being set up
   leaves that one silent for good, although it says "active". Links are therefore
   removed only when all others are ready (`Audio::ready`).
+- KDE's volume menu hides devices with `node.virtual`, so ours say `false`.
+- A card in a split ALSA profile (HiFi) has a whole device beside many small ones.
+  Playing into the whole one goes past the volume set on the small one, so it can
+  suddenly be louder (`not_louder` in `lp-try`).
 - `node.always-process` is not looked at again until something else changes as
   well, so the latency changes with it.
 - The first 64 channels in each direction are there from the start. More of them
@@ -147,7 +153,8 @@ Still open:
 
 - The node stops as soon as the last app stops, which would cut off the tail of
   a delay or reverb. To be solved with the first block that has one.
-- Tested only against simulated devices, with PipeWire 1.0.5, 1.4.7 and 1.6.2.
+- Tested against simulated devices, with PipeWire 1.0.5, 1.4.7 and 1.6.2, and in
+  short runs on a real MOTU 828 at 96 kHz with 1.6.9.
 
 ## Testing
 
@@ -163,5 +170,9 @@ seconds. PipeWire's own `pw-loopback` has as many there. Compare with it before
 looking for the reason in the core.
 
 `packaging/rpm.sh` builds the Fedora package. As long as there is no interface it
-contains `livepatch-test`, which loads a test patch and shows levels. The package
+also contains `livepatch-window` ("LivePatch" in the app menu) and `livepatch-test`
+for the terminal, both from `crates/lp-try`. They load a small patch and show its
+levels, as ordinary clients of the core. They go when the interface takes over that
+menu entry; the core and the protocol stay as they are. The window restarts a core
+whose file an update has replaced (`is_outdated`). The package
 does not start anything by itself.

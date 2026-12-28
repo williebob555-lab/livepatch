@@ -37,8 +37,9 @@ const OWN: &str = "livepatch.";
 pub enum Event {
     Global(GlobalObject<PropertiesBox>),
     Gone(u32),
-    /// From PipeWire's metadata: the node name of a default device.
-    Default(DeviceDirection, String),
+    /// From PipeWire's metadata: the node name of a default device. `chosen`: the
+    /// one that somebody picked, which may not be there. Else the one in use.
+    Default { direction: DeviceDirection, chosen: bool, name: String },
     /// From PipeWire's settings: the smallest buffer it allows, or the one it is
     /// told to use.
     Quantum { forced: bool, value: u32 },
@@ -152,8 +153,11 @@ struct Link {
 pub struct Audio {
     nodes: BTreeMap<u32, PropertiesBox>,
     ports: BTreeMap<u32, Port>,
-    default_in: String,
-    default_out: String,
+    /// The system's default devices, inputs and outputs: in use, and picked.
+    now: [String; 2],
+    chosen: [String; 2],
+    /// The last ones in use that were hardware.
+    pub real: [String; 2],
     /// By node name.
     devices: BTreeMap<String, Made<pw::node::Node>>,
     /// By the ports, from and to.
@@ -187,6 +191,7 @@ impl Audio {
         main: &pw::main_loop::MainLoopRc,
         sound: Sound,
         settings: Settings,
+        real: [String; 2],
         tell: Tell,
     ) -> Result<Self, pw::Error> {
         let mut props = PropertiesBox::new();
@@ -222,8 +227,9 @@ impl Audio {
         let mut audio = Self {
             nodes: BTreeMap::new(),
             ports: BTreeMap::new(),
-            default_in: String::new(),
-            default_out: String::new(),
+            now: Default::default(),
+            chosen: Default::default(),
+            real,
             devices: BTreeMap::new(),
             links: BTreeMap::new(),
             next_number: 1,
@@ -282,8 +288,8 @@ impl Audio {
                 self.clock.take_if(|(of, ..)| *of == id);
                 return self.nodes.remove(&id).is_some() || self.ports.remove(&id).is_some();
             }
-            Event::Default(DeviceDirection::Input, name) => self.default_in = name,
-            Event::Default(DeviceDirection::Output, name) => self.default_out = name,
+            Event::Default { direction, chosen: true, name } => self.chosen[direction as usize] = name,
+            Event::Default { direction, chosen: false, name } => self.now[direction as usize] = name,
             Event::Quantum { forced: true, value } => self.forced_quantum = value,
             Event::Quantum { forced: false, value } => self.least_quantum = value,
             Event::Lost(number, refusal) => {
@@ -335,14 +341,16 @@ impl Audio {
             let listener = metadata
                 .add_listener_local()
                 .property(move |_, key, _, value| {
-                    let direction = match key {
-                        Some("default.audio.source") => DeviceDirection::Input,
-                        Some("default.audio.sink") => DeviceDirection::Output,
+                    let (direction, chosen) = match key {
+                        Some("default.audio.source") => (DeviceDirection::Input, false),
+                        Some("default.audio.sink") => (DeviceDirection::Output, false),
+                        Some("default.configured.audio.source") => (DeviceDirection::Input, true),
+                        Some("default.configured.audio.sink") => (DeviceDirection::Output, true),
                         _ => return 0,
                     };
                     let value: Option<serde_json::Value> = value.and_then(|v| serde_json::from_str(v).ok());
                     let name = value.as_ref().and_then(|v| v.get("name")?.as_str()).unwrap_or_default();
-                    tell(Event::Default(direction, name.into()));
+                    tell(Event::Default { direction, chosen, name: name.into() });
                     0
                 })
                 .register();
@@ -426,15 +434,22 @@ impl Audio {
     ///
     /// Never one of our own: making an app-in the system's default is the way to
     /// send every app through the patch, and what comes out of the patch must
-    /// not go back into it.
+    /// not go back into it. It is then the device that was the default before,
+    /// and not whichever PipeWire takes while ours are not there yet.
     fn default(&self, direction: DeviceDirection) -> Option<u32> {
-        let name = if direction == DeviceDirection::Input { &self.default_in } else { &self.default_out };
+        let name = if self.is_ours(direction) { &self.real } else { &self.now };
+        let name = &name[direction as usize];
         if let Some(id) = self.hardware(direction).find(|&id| self.prop(id, "node.name") == name) {
             return Some(id);
         }
         self.hardware(direction)
             .filter(|&id| !self.prop(id, "media.class").ends_with("/Internal"))
             .max_by_key(|&id| self.prop(id, "priority.session").parse().unwrap_or(0))
+    }
+
+    /// Whether one of our devices is the system's default, or will be as soon as it is there.
+    fn is_ours(&self, direction: DeviceDirection) -> bool {
+        [&self.now, &self.chosen].iter().any(|names| names[direction as usize].starts_with(OWN))
     }
 
     fn find(&self, endpoint: &Endpoint) -> Option<u32> {
@@ -545,6 +560,12 @@ impl Audio {
 
     /// Makes devices and links what they should be.
     pub fn settle(&mut self) {
+        for direction in [DeviceDirection::Input, DeviceDirection::Output] {
+            let now = &self.now[direction as usize];
+            if !self.is_ours(direction) && !now.is_empty() {
+                self.real[direction as usize] = now.clone();
+            }
+        }
         let number = self.next_number;
         self.settle_devices();
         self.settle_links();
@@ -566,7 +587,8 @@ impl Audio {
                 ("media.class", if *direction == DeviceDirection::Input { "Audio/Sink" } else { "Audio/Source/Virtual" }.into()),
                 ("audio.channels", channels.to_string()),
                 ("audio.position", positions(*channels).into()),
-                ("node.virtual", "true".into()),
+                // What says "true" here, KDE hides from its lists of devices.
+                ("node.virtual", "false".into()),
                 // Makes the volume that an app or the desktop shows for it work.
                 ("monitor.channel-volumes", "true".into()),
                 // It goes with us. Apps then use the real device again, and do

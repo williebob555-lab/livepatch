@@ -10,10 +10,6 @@ description = "LivePatch's sound core: a service that owns the patch, the device
 name = "livepatch-core"
 path = "src/main.rs"
 
-[[bin]]
-name = "livepatch-test"
-path = "src/bin/livepatch-test.rs"
-
 [dependencies]
 lp-graph.workspace = true
 lp-protocol.workspace = true

@@ -81,6 +81,8 @@ pub struct Service {
     poll: Due,
     save: Due,
     unsaved: Option<String>,
+    /// The system's own default devices, for when ours take their place.
+    real: [String; 2],
     stop_metering: Due,
 }
 
@@ -122,6 +124,7 @@ impl Service {
             poll: Due::default(),
             save: Due::default(),
             unsaved: None,
+            real: Default::default(),
             stop_metering: Due::default(),
         };
         service.read_files();
@@ -408,7 +411,7 @@ impl Service {
     // ---- sound ---------------------------------------------------------------
 
     fn connect_audio(&mut self) {
-        match Audio::connect(&self.main, self.sound.clone(), self.settings, self.tell.clone()) {
+        match Audio::connect(&self.main, self.sound.clone(), self.settings, self.real.clone(), self.tell.clone()) {
             Ok(audio) => {
                 self.audio = Some(audio);
                 self.want_audio();
@@ -510,6 +513,10 @@ impl Service {
                         problems.push(Problem { block: Some(block.clone()), ..problem(ProblemCode::DeviceMissing, why) });
                     }
                 }
+                if audio.real != self.real {
+                    self.real = audio.real.clone();
+                    self.save.within(Duration::from_secs(1));
+                }
                 let devices = audio.list();
                 if devices != self.devices {
                     self.devices = devices.clone();
@@ -543,6 +550,7 @@ impl Service {
             // They go for the whole system, so nothing odd may come from a file.
             self.settings = if possible(settings) { settings } else { Settings::default() };
         }
+        self.real = files::load(&folder.join("defaults.json")).unwrap_or_default();
         let path = folder.join("patch.json");
         let Some(patch) = files::load::<Patch>(&path) else { return };
         let taken = document::fit(patch, &self.kinds).and_then(|(patch, left_out)| {
@@ -560,7 +568,8 @@ impl Service {
         self.save = Due::default();
         let Some(folder) = &self.folder else { return };
         let patch = files::save(&folder.join("patch.json"), &self.patch);
-        let result = patch.and_then(|()| files::save(&folder.join("settings.json"), &self.settings));
+        let result = patch.and_then(|()| files::save(&folder.join("settings.json"), &self.settings))
+            .and_then(|()| files::save(&folder.join("defaults.json"), &self.real));
         let why = result.err().map(|error| format!("The patch could not be saved in {}: {error}", folder.display()));
         if let Some(why) = &why {
             if self.unsaved.is_none() {

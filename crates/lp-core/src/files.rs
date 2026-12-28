@@ -9,10 +9,6 @@ fn from(variable: &str) -> Option<PathBuf> {
     std::env::var_os(variable).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-pub fn socket() -> Option<PathBuf> {
-    from("LIVEPATCH_SOCKET").or_else(|| Some(from("XDG_RUNTIME_DIR")?.join("livepatch/core.sock")))
-}
-
 /// The patch and the settings.
 pub fn state() -> Option<PathBuf> {
     from("LIVEPATCH_STATE")
