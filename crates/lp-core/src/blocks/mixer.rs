@@ -2,7 +2,7 @@
 //! every strip in every mix.
 //!
 //! What is shared by all mixes (gain, pan, mute, solo) and what each mix has for
-//! itself (level) follows the console that is being designed. To
+//! itself (level, mute) follows the console that is being designed. To
 //! give every mix its own pan, move that parameter from `strip` to `sends`.
 
 use super::{amplitude, both, is_on, jack, linear, lowest, rests_at, switch};
@@ -53,7 +53,8 @@ impl KindOf for Mixer {
                 ports: vec![jack("out", Direction::Out)],
                 // Whether a solo changes what this mix plays.
                 params: vec![level(), switch("solo", "Follows solo")],
-                sends: vec![level()],
+                // Muted in this mix only.
+                sends: vec![level(), switch("mute", "Mute")],
             }),
         }
     }
@@ -173,6 +174,9 @@ const PAN: usize = 0;
 const MUTE: usize = 1;
 const SOLO: usize = 2;
 const OF_STRIP: usize = 3;
+const SEND_LEVEL: usize = 0;
+const SEND_MUTE: usize = 1;
+const OF_SEND: usize = 2;
 const MIX_LEVEL: usize = 0;
 const FOLLOWS_SOLO: usize = 1;
 const OF_MIX: usize = 2;
@@ -222,7 +226,7 @@ impl Processor for Mixing {
     fn process(&mut self, io: &mut Io, values: &Values) {
         let frames = io.frames();
         let (inputs, mut outputs) = io.split();
-        let of_strip = OF_STRIP + self.mixes;
+        let of_strip = OF_STRIP + self.mixes * OF_SEND;
         let (strips, mixes) = values.split_at(self.strips * of_strip);
         let any_solo = (0..self.strips).any(|s| is_on(strips[s * of_strip + SOLO]));
         for mix in 0..self.mixes {
@@ -235,12 +239,13 @@ impl Processor for Mixing {
             for strip in 0..self.strips {
                 let own = &strips[strip * of_strip..][..of_strip];
                 let heard = &mut self.heard[strip * self.mixes + mix];
-                let wanted = !is_on(own[MUTE]) && (!solo_counts || is_on(own[SOLO]));
+                let send = &own[OF_STRIP + mix * OF_SEND..][..OF_SEND];
+                let wanted = !is_on(own[MUTE]) && !is_on(send[SEND_MUTE]) && (!solo_counts || is_on(own[SOLO]));
                 let target = if wanted { 1.0 } else { 0.0 };
                 let from = if self.begun { *heard } else { target };
                 let most = self.step * frames as f32;
                 *heard = from + (target - from).clamp(-most, most);
-                let level = both(own[OF_STRIP + mix], level_of);
+                let level = both(send[SEND_LEVEL], level_of);
                 let (start, end) = (level.from * master.from * from, level.to * master.to * *heard);
                 if start == 0.0 && end == 0.0 {
                     continue;

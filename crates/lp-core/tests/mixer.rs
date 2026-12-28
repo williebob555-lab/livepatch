@@ -338,6 +338,19 @@ fn levels_are_there_without_a_cable() {
 }
 
 #[test]
+fn a_strip_can_be_muted_in_one_mix() {
+    let mut desk = Desk::new();
+    desk.settle();
+    let before = desk.last;
+    desk.step = 0.0;
+    desk.turn("strip.b/mix.m2/mute", 1.0);
+    desk.is([before[0], before[1], A, A, before[4], before[5]]);
+    assert!(desk.step > 0.0 && desk.step < 0.004, "a step of {}", desk.step);
+    desk.turn("strip.b/mix.m2/mute", 0.0);
+    desk.is(before);
+}
+
+#[test]
 fn a_strip_has_an_output_of_its_own() {
     let mut desk = Desk::new();
     let cable: Cable = serde_json::from_value(json!({
