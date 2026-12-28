@@ -1,0 +1,233 @@
+use crate::{BlockId, CableId, Catalog, Edit, ParamPath, Patch};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// From the interface. The core answers every request with one [`Reply`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Request {
+    pub id: u32,
+    #[serde(flatten)]
+    pub command: Command,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "command", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Command {
+    /// The first request of every connection. Answered with [`Answer::Welcome`].
+    Hello { protocol: u32 },
+    /// All or nothing. Answered with [`Answer::Edited`].
+    Edit { edits: Vec<Edit> },
+    /// Another patch in place of this one, also one from an older version.
+    /// Answered with [`Answer::Loaded`].
+    Load { patch: Patch },
+    SetSettings { settings: Settings },
+    /// Answered with a binary frame of levels, not with a reply. Ask for the
+    /// next one when this one is drawn: a slow window then skips, and a hidden
+    /// one costs nothing.
+    Levels,
+    /// Ends the core, and with it the sound. Closing a window does not.
+    Quit,
+}
+
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum Reply {
+    Ok { id: u32, ok: Answer },
+    Error { id: u32, error: Problem },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[allow(clippy::large_enum_variant, reason = "made once per request and sent at once")]
+#[serde(tag = "answer", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Answer {
+    Welcome {
+        protocol: u32,
+        catalog: Catalog,
+        patch: Patch,
+        revision: u32,
+        settings: Settings,
+        devices: Vec<Device>,
+        cards: Vec<Card>,
+        status: Status,
+        layout: LevelsLayout,
+    },
+    /// Applying `undo` takes the edits back.
+    Edited { revision: u32, undo: Vec<Edit> },
+    /// What did not fit and was left out or changed, in words for people.
+    Loaded { revision: u32, left_out: Vec<String> },
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Problem {
+    pub code: ProblemCode,
+    /// For people, and it says what to do where that is known.
+    pub message: String,
+    /// The block that it is about, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub block: Option<BlockId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProblemCode {
+    BadRequest,
+    ProtocolMismatch,
+    NotFound,
+    AlreadyExists,
+    Invalid,
+    /// MIDI would go round in a circle for ever. Sound and CV may.
+    Loop,
+    /// The device of a block is unplugged or unknown. Its place is kept.
+    DeviceMissing,
+    TooManyChannels,
+    /// No connection to PipeWire. The core keeps trying.
+    NoAudio,
+}
+
+/// Sent to every connected interface without being asked for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "event", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Event {
+    /// Also sent to the interface that made the edits. Apply it only when
+    /// `revision` is newer than what is on the screen.
+    ///
+    /// `patch` is the whole patch afterwards. It is left out when all that has
+    /// changed are values and places ([`Edit::is_small`]), which can be applied
+    /// one by one while a knob is turned.
+    Edited {
+        revision: u32,
+        edits: Vec<Edit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        patch: Option<Patch>,
+    },
+    Loaded { revision: u32, patch: Patch },
+    Settings { settings: Settings },
+    Devices { devices: Vec<Device> },
+    /// The sound cards that are there, sorted by name.
+    Cards { cards: Vec<Card> },
+    Status { status: Status },
+    /// What the numbers in the next frames of levels mean.
+    Layout { layout: LevelsLayout },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct Settings {
+    /// Samples per second for the whole system. `null`: leave it to PipeWire.
+    pub rate: Option<u32>,
+    /// Samples per cycle, which is the delay. `null`: leave it to PipeWire.
+    pub quantum: Option<u32>,
+    /// The [`Card::id`] of each sound card that LivePatch leaves to the desktop and
+    /// other apps. It takes all others for itself.
+    pub leave: Vec<String>,
+}
+
+/// A sound card, with everything on it that plays or records.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Card {
+    /// The same after it was plugged in again. Goes into [`Settings::leave`].
+    pub id: String,
+    pub name: String,
+    /// Whether LivePatch has it for itself. It can take a moment to get one.
+    pub taken: bool,
+    /// Samples per second that it can do. Empty for one that LivePatch never had.
+    pub rates: Vec<u32>,
+}
+
+/// Hardware that PipeWire knows, with all its channels. Never our own devices.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    /// Goes into the `device` setting of a hardware block.
+    pub id: String,
+    pub name: String,
+    pub direction: DeviceDirection,
+    /// One name per channel.
+    pub channels: Vec<String>,
+    pub is_default: bool,
+}
+
+/// As seen from the patch: an `input` brings sound in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceDirection {
+    Input,
+    Output,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub connected: bool,
+    /// False while nothing plays or records. The core then uses no processor time.
+    pub running: bool,
+    pub rate: u32,
+    pub quantum: u32,
+    /// PipeWire uses no smaller buffer than this. 0: unknown.
+    pub least_quantum: u32,
+    /// What it was told to use, by us or by somebody else. 0: nothing.
+    pub forced_quantum: u32,
+    /// Cycles since the start that were not finished in time.
+    pub overloads: u32,
+    /// Cycles that PipeWire ran without us while there was sound: a gap each.
+    /// One can happen when a device is added to a running patch.
+    pub skipped: u32,
+    /// Why the patch could not be saved. The core goes on trying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unsaved: Option<String>,
+    pub problems: Vec<Problem>,
+}
+
+/// The order of the numbers in a frame of levels: a peak for every channel of
+/// every cable and of every meter, then the readings, then for every parameter
+/// where it stands now with its CV, as travel from 0 to 1.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct LevelsLayout {
+    pub id: u32,
+    pub cables: Vec<CableChannels>,
+    pub meters: Vec<Meter>,
+    pub readings: Vec<Reading>,
+    /// Only parameters that a CV cable moves.
+    pub params: Vec<ParamPlace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CableChannels {
+    pub cable: CableId,
+    /// 0 for MIDI.
+    pub channels: u32,
+    /// It closes a loop: what goes through it arrives 32 samples later.
+    pub closes_loop: bool,
+}
+
+/// A level inside a block, there with or without a cable.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Meter {
+    pub block: BlockId,
+    /// `strip.<id>`: behind the strip's modules, in front of its pan and levels.
+    /// `mix.<id>`: what leaves the mix.
+    pub path: String,
+    pub channels: u32,
+}
+
+/// What an effect says about its work. NaN while it has nothing to do, because
+/// it is off or at settings that change nothing. Otherwise for a compressor how
+/// many decibels it turns down, for a noise gate 1 open and 0 closed, else 0.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Reading {
+    pub block: BlockId,
+    /// `strip.<id>/mod.<id>`, or empty for a block of its own.
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ParamPlace {
+    pub block: BlockId,
+    pub param: ParamPath,
+}

@@ -1,0 +1,300 @@
+/* A mixing console as a solid thing: a raised meter bridge that leans to the front, a step down to a sloped surface with
+   the knobs, another step into the bed with the faders, and a rounded rest for the hands. Every channel is a body of its
+   own, so there is a real groove between two of them, and all stand between two cheeks. */
+import * as THREE from 'three';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Form, Gear } from './gear.ts';
+import { MM } from './looks.ts';
+import * as shapes from './shapes.ts';
+
+/** Width of a cheek, and of one channel. */
+export const CHEEK = 20;
+export const STRIP = 80;
+/** Width of the section at the right with the mixes. */
+export const MAIN = 180;
+/** Travel of its faders. */
+export const THROW = 150;
+/** From the back to the front. Rows of modules go in between `KNOBS` and `NAMES` and push the rest to the front. */
+export const DEPTH = 500;
+const LIP = 16;
+const BRIDGE = 124;
+const SURFACE = 274;
+const REST = 470;
+const STEP = 3;
+
+/** The face seen from the side: how far from the back in units, and how high in millimetres. */
+const FACE: [number, number][] = [
+  [0, 80],
+  [LIP, 80],
+  [BRIDGE - STEP, 56],
+  [BRIDGE, 45],
+  [SURFACE - STEP, 36],
+  [SURFACE, 28],
+  [REST - STEP, 25],
+  [REST, 33],
+  [DEPTH, 28],
+];
+/** Height of the face at a depth, and how far it leans to the front there. */
+export function consoleAt(y: number): { high: number; tilt: number } {
+  let i = 1;
+  while (i < FACE.length - 1 && y > FACE[i]![0]) i++;
+  const [y0, h0] = FACE[i - 1]!;
+  const [y1, h1] = FACE[i]!;
+  const t = Math.max(0, Math.min(1, (y - y0) / (y1 - y0)));
+  return { high: h0 + (h1 - h0) * t, tilt: Math.atan2(h0 - h1, (y1 - y0) * MM) };
+}
+
+const mesh = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh => {
+  const made = new THREE.Mesh(g, m);
+  made.position.set(x, y, z);
+  made.castShadow = made.receiveShadow = true;
+  return made;
+};
+/** A slice of the console: the outline of its side, pulled `wide` millimetres to the right, with a rounded edge. */
+function slice(line: [number, number][], wide: number, edge: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape(line.map(([y, high]) => new THREE.Vector2(-y * MM, high)));
+  const g = new THREE.ExtrudeGeometry(shape, { depth: wide - 2 * edge, bevelEnabled: true, bevelThickness: edge, bevelSize: edge, bevelOffset: -edge, bevelSegments: 3 });
+  g.translate(0, 0, edge);
+  g.rotateY(Math.PI / 2);
+  return toCreasedNormals(g, 0.45);
+}
+/** Lies on the face at this depth. */
+function seated<T extends THREE.Object3D>(one: T, x: number, y: number, up = 0): T {
+  const { high, tilt } = consoleAt(y);
+  one.position.set(x * MM, high + Math.cos(tilt) * up, y * MM + Math.sin(tilt) * up);
+  one.rotation.x = tilt;
+  return one;
+}
+
+const rubber = new THREE.MeshStandardMaterial({ color: '#15181c', roughness: 0.8 });
+const glass = new THREE.MeshStandardMaterial({ color: '#04060a', roughness: 0.12, metalness: 0.2 });
+const dark = new THREE.MeshStandardMaterial({ color: '#020304', roughness: 1 });
+let paint: THREE.MeshStandardMaterial | null = null;
+let deeper: THREE.MeshStandardMaterial | null = null;
+/** The lacquer of the channels, and a darker one for the mixes. */
+function lacquer(main: boolean): THREE.Material {
+  const grain = () => {
+    const map = shapes.grain(70);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(0.07, 0.07);
+    return { roughness: 0.46, metalness: 0.35, normalMap: map, normalScale: new THREE.Vector2(0.35, 0.35) };
+  };
+  if (main) return (deeper ??= new THREE.MeshStandardMaterial({ color: '#1a1f27', ...grain() }));
+  return (paint ??= new THREE.MeshStandardMaterial({ color: '#2b3038', ...grain() }));
+}
+
+/** The console without what moves. `skin` is the finish of the cheeks and the hand rest. */
+export function consoleBody(g: Gear, skin: THREE.Material): THREE.Object3D {
+  const m = shapes.materials();
+  const still = new THREE.Group();
+  const end = g.w - CHEEK - MAIN;
+  const count = Math.round((end - CHEEK) / STRIP);
+
+  // What is seen in the grooves and below everything.
+  const base = FACE.map(([y, high]): [number, number] => [Math.max(3, Math.min(DEPTH - 3, y)), high - 4]);
+  still.add(mesh(slice([[3, 3], ...base, [DEPTH - 3, 3]], (g.w - 2 * CHEEK) * MM + 2, 0.2), rubber, CHEEK * MM - 1));
+  for (const [x, z] of [[40, 40], [g.w - 40, 40], [40, DEPTH - 40], [g.w - 40, DEPTH - 40]] as const) still.add(mesh(new THREE.CylinderGeometry(9, 9, 3.4, 24), rubber, x * MM, 1.7, z * MM));
+
+  const upper = FACE.filter(([y]) => y <= REST - STEP);
+  const strip = (x: number, wide: number, main: boolean) => {
+    const gap = 1.7;
+    still.add(mesh(slice([[1, 5], [1, FACE[0]![1]], ...upper.slice(1), [REST - STEP, 5]], wide * MM - gap, 0.7), lacquer(main), x * MM + gap / 2));
+  };
+  for (let i = 0; i < count; i++) strip(CHEEK + STRIP * i, STRIP, false);
+  strip(end, MAIN, true);
+
+  // The rest for the hands: round, and over the whole width.
+  const rest: [number, number][] = [[REST, 5], [REST, 30]];
+  for (let i = 0; i <= 8; i++) rest.push([REST + 6 - 6 * Math.cos((i / 8) * (Math.PI / 2)), 30 + 3 * Math.sin((i / 8) * (Math.PI / 2))]);
+  for (let i = 0; i <= 10; i++) rest.push([DEPTH - 16 + 16 * Math.sin((i / 10) * (Math.PI / 2)), 10 + 23 * Math.cos((i / 10) * (Math.PI / 2))]);
+  rest.push([DEPTH, 5]);
+  still.add(mesh(slice(rest, (g.w - 2 * CHEEK) * MM + 1, 0.2), skin, CHEEK * MM - 0.5));
+
+  // The cheeks stand above the face all along, and follow it in one line.
+  const top = new THREE.SplineCurve([[-3, 78], [2, 86], [LIP + 8, 87], [BRIDGE - 20, 73], [BRIDGE + 40, 57], [SURFACE - 10, 47], [SURFACE + 80, 41], [REST - 20, 37.5], [DEPTH - 14, 34.5], [DEPTH, 27], [DEPTH + 4, 14]].map(([y, high]) => new THREE.Vector2(y, high)));
+  const cheek: [number, number][] = [[-1, 3], [-3, 6], ...top.getPoints(90).map((q): [number, number] => [q.x, q.y]), [DEPTH + 3, 3]];
+  for (const x of [0, g.w - CHEEK]) still.add(mesh(slice(cheek, CHEEK * MM, 1.6), skin, x * MM));
+
+  // Glass on the bridge in a frame, a plate for each name, and a slot below each fader.
+  for (const q of g.panes ?? []) {
+    const [w, h] = [q.w * MM, q.h * MM];
+    const [x, y] = [q.x + q.w / 2, q.y + q.h / 2];
+    still.add(seated(mesh(shapes.slab(w, h, 1.7, 2, 0.7, [shapes.hole(0, 0, w - 4, h - 4, 1)] as never[]), m.gloss), x, y), seated(mesh(shapes.slab(w - 3.4, h - 3.4, 0.4, 1, 0.1), glass), x, y));
+  }
+  for (const c of g.controls) {
+    if (c.type !== 'fader') continue;
+    const long = (c.length + 22) * MM;
+    still.add(
+      seated(mesh(shapes.slab(7, long + 3, 0.9, 3, 0.4, [shapes.hole(0, 0, 3, long, 1.5)] as never[]), m.gloss), c.x, c.y),
+      seated(mesh(new THREE.PlaneGeometry(3.4, long).rotateX(-Math.PI / 2), dark), c.x, c.y, 0.12),
+    );
+  }
+  const all = new THREE.Group();
+  all.add(...shapes.merged(still).children.slice());
+  all.add(...scales(g));
+
+  const ground = shapes.dim(g.w * MM + 90, DEPTH * MM + 90, (pen: CanvasRenderingContext2D) => shapes.halo(pen, g.w * MM - 4, DEPTH * MM - 4, 16, 0.85));
+  ground.position.set((g.w * MM) / 2, 0.05, (DEPTH * MM) / 2);
+  all.add(ground);
+  return all;
+}
+
+/** The printed marks around knobs and beside faders, each on the part of the face that it belongs to, and dimness at the feet. */
+function scales(g: Gear): THREE.Object3D[] {
+  const made: THREE.Object3D[] = [];
+  for (const [from, to] of [[BRIDGE, SURFACE - STEP], [SURFACE, REST - STEP]] as const) {
+    const middle = (from + to) / 2;
+    const { tilt } = consoleAt(middle);
+    const [w, h] = [g.w * MM, (to - from) * MM];
+    const sharp = Math.min(9, 4000 / w);
+    const own = g.controls.filter((c) => c.y > from && c.y < to);
+    const begin = (pen: CanvasRenderingContext2D) => {
+      pen.scale(MM, MM);
+      pen.translate(-g.w / 2, -middle);
+    };
+    const under = shapes.dim(w, h, (pen: CanvasRenderingContext2D) => {
+      begin(pen);
+      for (const c of own) if (c.type === 'knob') shapes.blob(pen, c.x + 1, c.y + 2, c.r * 1.4, 0.7);
+      // Dimness below the step.
+      const shade = pen.createLinearGradient(0, from, 0, from + 26);
+      shade.addColorStop(0, 'rgb(0 0 0 / 0.55)');
+      shade.addColorStop(1, 'rgb(0 0 0 / 0)');
+      pen.fillStyle = shade;
+      pen.fillRect(CHEEK, from, g.w - 2 * CHEEK, 26);
+    });
+    const print = shapes.print(
+      w,
+      h,
+      (pen: CanvasRenderingContext2D) => {
+        begin(pen);
+        pen.lineCap = 'round';
+        const line = (x0: number, y0: number, x1: number, y1: number, wide: number, color: string) => {
+          pen.lineWidth = wide;
+          pen.strokeStyle = color;
+          pen.beginPath();
+          pen.moveTo(x0, y0);
+          pen.lineTo(x1, y1);
+          pen.stroke();
+        };
+        for (const c of own) {
+          if (c.type === 'knob') {
+            for (let i = 0; i <= 10; i++) {
+              const a = (i / 5 - 1) * shapes.TURN;
+              const r = c.r + 4;
+              const out = r + (i % 5 ? 2.5 : 5);
+              line(c.x + Math.sin(a) * r, c.y - Math.cos(a) * r, c.x + Math.sin(a) * out, c.y - Math.cos(a) * out, i % 5 ? 1.1 : 1.8, '#e8ecf0');
+            }
+          } else if (c.type === 'fader') {
+            for (const mark of c.marks ?? []) {
+              const y = c.y + (0.5 - mark) * c.length;
+              const zero = Math.abs(mark - 0.75) < 0.001;
+              line(c.x + 9, y, c.x + (zero ? 17 : 14), y, zero ? 2 : 1.1, zero ? '#ffffff' : '#b9c1ca');
+            }
+          }
+        }
+      },
+      { sharp },
+    );
+    for (const [one, up] of [[under, 0.05], [print, 0.1]] as const) {
+      one.scale.z = 1 / Math.cos(tilt);
+      made.push(seated(one, g.w / 2, middle, up));
+    }
+  }
+  return made;
+}
+
+/** `moving` is what a hand moves. */
+type Moving = THREE.Group & { moving?: THREE.Object3D };
+const lathe = (points: [number, number][], steps = 48) => new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(Math.max(r, 1e-3), y)), steps);
+/** A tall ribbed black knob on a skirt, with a white line. Radius 10. */
+export function dial(): Moving {
+  const m = shapes.materials();
+  const all: Moving = new THREE.Group();
+  all.add(mesh(lathe([[0, 0.1], [7, 0.1], [7, 1], [0, 1]]), m.recess));
+  const black = new THREE.MeshStandardMaterial({ color: '#25282d', roughness: 0.42, metalness: 0.1 });
+  const cap = new THREE.Group();
+  cap.position.y = 0.8;
+  const side = new THREE.CylinderGeometry(8.1, 8.7, 12.5, 96, 1, true);
+  const at = side.getAttribute('position') as THREE.BufferAttribute;
+  // Fine ribs for the fingers.
+  for (let i = 0; i < at.count; i++) {
+    const x = at.getX(i);
+    const z = at.getZ(i);
+    const k = i % 2 ? 1 : 0.955;
+    at.setXYZ(i, x * k, at.getY(i) + 8.2, z * k);
+  }
+  const ribs = side.toNonIndexed();
+  ribs.computeVertexNormals();
+  cap.add(
+    mesh(lathe([[0, 0], [9.6, 0], [10, 0.5], [9.9, 1.4], [8.9, 2.2], [0, 2.4]]), m.gloss),
+    mesh(ribs, black),
+    mesh(lathe([[8.1, 14.3], [8, 15], [7.5, 15.5], [6.8, 15.6], [6.5, 15.3], [0, 15.1]]), black),
+    mesh(new THREE.BoxGeometry(1.5, 0.5, 6.4), m.white, 0, 15.35, -4.6),
+    mesh(new THREE.BoxGeometry(1.5, 13, 0.6), m.white, 0, 8.4, -8.35),
+  );
+  all.add(cap);
+  all.moving = cap;
+  return all;
+}
+/** A tall ribbed black fader cap, hollow for a finger. The line across takes the colour of the mix that it stands for. */
+export function cap(): Moving {
+  const m = shapes.materials();
+  const all: Moving = new THREE.Group();
+  const top = new THREE.Group();
+  const [half, high] = [10.2, 15];
+  const side = new THREE.Shape();
+  side.moveTo(-half, 0);
+  side.lineTo(-half + 1, high - 1.2);
+  side.quadraticCurveTo(-half + 1.2, high, -half + 2.2, high);
+  // Ribs run down into the hollow and up again.
+  const y = (x: number) => high - 4.6 * Math.cos((x / (half - 2)) * (Math.PI / 2)) ** 0.8;
+  const steps = 14;
+  for (let i = 1; i < steps; i++) {
+    const x = -half + 2.2 + ((2 * half - 4.4) * i) / steps;
+    if (Math.abs(x) < 1.2) continue;
+    side.lineTo(x - 0.4, y(x) + 0.25);
+    side.lineTo(x, y(x) - 0.45);
+    side.lineTo(x + 0.35, y(x) + 0.25);
+  }
+  side.lineTo(half - 2.2, high);
+  side.quadraticCurveTo(half - 1.2, high, half - 1, high - 1.2);
+  side.lineTo(half, 0);
+  side.closePath();
+  const body = new THREE.ExtrudeGeometry(side, { depth: 9.4, bevelEnabled: true, bevelThickness: 0.7, bevelSize: 0.5, bevelSegments: 2 });
+  body.translate(0, 0, -4.7);
+  body.rotateY(Math.PI / 2);
+  const black = new THREE.MeshStandardMaterial({ color: '#30343a', roughness: 0.38, metalness: 0.1 });
+  const line = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5 });
+  top.add(mesh(new THREE.BoxGeometry(1.6, 6, 5), m.nickel, 0, 2, 0), mesh(body, black, 0, 3.6, 0), mesh(new THREE.BoxGeometry(11.5, 1.6, 2.6), line, 0, 3.6 + y(0) + 0.6, 0));
+  all.add(top);
+  all.moving = top;
+  return all;
+}
+/** A lit plate for a name. White takes a colour. */
+export function plate(): Moving {
+  const all: Moving = new THREE.Group();
+  const m = shapes.materials();
+  all.add(mesh(shapes.slab(37, 17, 1.2, 1.6, 0.4), m.recess), mesh(shapes.slab(35, 15, 2, 1.2, 0.5), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.42 })));
+  return all;
+}
+/** A wide key for a mix. */
+export function wideKey(): Moving {
+  const all: Moving = new THREE.Group();
+  const m = shapes.materials();
+  all.add(mesh(shapes.slab(37, 13.4, 1, 2, 0.4), m.recess), mesh(shapes.slab(34.6, 11, 3.4, 1.8, 0.9), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 })));
+  return all;
+}
+
+/** The whole form, for the stage. `most` is how many of a part there can be on the bench. */
+export const CONSOLE: Form = {
+  high: 45,
+  tall: FACE[0]![1],
+  body: consoleBody,
+  at: (_, __, y) => consoleAt(y),
+  parts: {
+    dial: { make: dial, most: 200, tinted: false },
+    cap: { make: cap, most: 200, tinted: true },
+    plate: { make: plate, most: 200, tinted: true },
+    wideKey: { make: wideKey, most: 60, tinted: true },
+  },
+};

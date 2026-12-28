@@ -1,0 +1,143 @@
+/* What can be set about a block besides its controls. The jacks of the 828 are here, and other kinds bring their own. */
+import type { Block, Edit } from '@livepatch/protocol';
+import { nextJack, unused } from './blocks.ts';
+import { el } from './chrome.ts';
+import { newId, type Mirror } from './core.ts';
+import { channelsOf, deviceOf, isHardware, KINDS, lookOf, unitOf } from './gear.ts';
+
+export interface Settings {
+  element: HTMLElement;
+  /** Shows what is in the patch now. */
+  refresh(): void;
+}
+/** Edits that make room for a block with more on it, from what the block will be. */
+export type Room = (id: string, blocks: [string, Block][]) => Edit[];
+
+export const hasSettings = (b: Block | undefined) => !!b && (isHardware(b.kind) || !!KINDS[b.kind]?.settings);
+
+/** The settings of a block, or null if it has none. For the 828 any of its jacks will do, and `jack` is one whose
+    channels are to be chosen. */
+export function blockSettings(m: Mirror, id: string, room: Room = () => [], jack?: string): Settings | null {
+  const first = m.patch.blocks[id];
+  if (!first || !hasSettings(first)) return null;
+  const element = el('div', { className: 'lp-set' });
+  const show = isHardware(first.kind) ? hardware(m, unitOf(id, first), first.kind, room, jack) : KINDS[first.kind]!.settings!(m, id, room);
+  const refresh = () => {
+    // A name that is being typed stays as it is.
+    if (element.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement && document.activeElement.type === 'text') return;
+    fill(element, show());
+  };
+  refresh();
+  return { element, refresh };
+}
+
+/** The keyboard stays with what it was on, or goes to the nearest thing left. */
+function fill(element: Element, children: HTMLElement[]): void {
+  const all = () => [...element.querySelectorAll<HTMLElement>('button, select, input')].filter((e) => !(e as HTMLButtonElement).disabled);
+  const old = all();
+  const at = old.indexOf(document.activeElement as HTMLElement);
+  const name = document.activeElement?.ariaLabel;
+  element.replaceChildren(...children);
+  if (at < 0) return;
+  const now = all();
+  (now.find((e) => name && e.ariaLabel === name) ?? now[Math.min(at, now.length - 1)])?.focus();
+}
+/** One line: a name to type, and a way to take it out. */
+function line(name: string, hint: string, called: string, rename: (name: string) => void, remove: (() => void) | null, ...more: HTMLElement[]): HTMLElement {
+  const field = el('input', { value: name, placeholder: hint, maxLength: 60, ariaLabel: `Name of ${called}`, spellcheck: false });
+  field.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') field.blur();
+    if (e.key !== 'Escape') return;
+    field.value = name;
+    field.blur();
+  };
+  field.onblur = () => {
+    const now = field.value.trim();
+    if (now !== name) rename(now);
+  };
+  const out = el('button', { textContent: 'Remove', ariaLabel: `Remove ${called}`, disabled: !remove });
+  out.onclick = () => remove?.();
+  return el('div', { className: 'lp-line' }, field, ...more, out);
+}
+/** How many there are, with less and more. */
+function count(title: string, n: number, less: (() => void) | null, more: () => void): HTMLElement {
+  const [minus, plus] = [el('button', { textContent: '−', ariaLabel: `One less: ${title}`, disabled: !less }), el('button', { textContent: '+', ariaLabel: `One more: ${title}` })];
+  minus.onclick = () => less?.();
+  plus.onclick = more;
+  return el('div', { className: 'lp-count' }, el('span', { textContent: title }), minus, el('output', { textContent: String(n) }), plus);
+}
+
+/** The jacks that are in use, each with its channels. */
+const hardware = (m: Mirror, unit: string, kind: string, room: Room, jack?: string) => {
+  const input = kind === 'hardware-in';
+  /** The jack whose channels are being chosen. */
+  let chosen = jack ?? null;
+  const show = (): HTMLElement[] => {
+    const all = Object.entries(m.patch.blocks)
+      .filter(([id, b]) => b.kind === kind && unitOf(id, b) === unit)
+      .sort((a, b) => (lookOf(a[1]).row ?? 0) - (lookOf(b[1]).row ?? 0));
+    const last = all[all.length - 1];
+    if (!last) return [];
+    const [, b] = last;
+    const device = deviceOf(b, m.devices);
+    const own = (b.config?.['device'] as string) ?? '';
+    const devices = el('select', {}, el('option', { value: '', textContent: 'The computer’s own choice' }), ...m.devices.filter((d) => d.direction === (input ? 'input' : 'output')).map((d) => el('option', { value: d.id, textContent: `${d.name} (${d.channels.length})` })));
+    if (own && !m.devices.some((d) => d.id === own)) devices.append(el('option', { value: own, textContent: 'Not connected' }));
+    devices.value = own;
+    devices.onchange = () => void m.edit(all.map(([id]) => ({ edit: 'setConfig', id, key: 'device', value: devices.value })));
+    const add = () => {
+      const id = newId('b');
+      const next = nextJack(m, kind, { ...lookOf(b), unit, row: (lookOf(b).row ?? 0) + 1 }, own, b.at);
+      const move = room(unit, [...all, [id, next]]);
+      if (move[0]?.edit === 'moveBlock') next.at = move[0].at;
+      void m.edit([{ edit: 'addBlock', id, block: next }, ...move]);
+    };
+    const remove = (id: string) => void m.edit([{ edit: 'removeBlock', id }]);
+    const rows = all.flatMap(([id, jack]) => {
+      const now = channelsOf(jack);
+      const which = el('button', { className: 'lp-which', textContent: now.join('+') || 'Pick', ariaLabel: `Channels of ${jack.name}`, ariaExpanded: String(chosen === id) });
+      which.onclick = () => {
+        chosen = chosen === id ? null : id;
+        fill(which.closest('.lp-set')!, show());
+      };
+      const row = line(jack.name, jack.name, jack.name, (name) => name && void m.edit([{ edit: 'renameBlock', id, name }]), all.length > 1 ? () => remove(id) : null, which);
+      return chosen === id ? [row, channels(m, id, jack, device?.channels ?? [], input)] : [row];
+    });
+    return [el('label', {}, 'Device', devices), count(input ? 'Inputs in use' : 'Outputs in use', all.length, all.length > 1 ? () => remove(last[0]) : null, add), ...rows];
+  };
+  return show;
+};
+
+/** Mono or stereo, and which channels of the device. */
+export function channels(m: Mirror, id: string, b: Block, names: string[], input: boolean): HTMLElement {
+  const now = channelsOf(b);
+  const wide = now.length > 1;
+  const choose = (list: number[]) => {
+    const edits: Edit[] = [{ edit: 'setConfig', id, key: 'channels', value: list }];
+    // A name that only says the channels goes along with them.
+    if (/^(In|Out) \d+(\+\d+)?( \d+)?$/.test(b.name)) edits.push({ edit: 'renameBlock', id, name: unused(m, `${input ? 'In' : 'Out'} ${list.join('+')}`, id) });
+    void m.edit(edits);
+  };
+  const mode = (text: string, stereo: boolean) => {
+    const button = el('button', { textContent: text, ariaPressed: String(wide === stereo) });
+    button.onclick = () => {
+      const first = now[0] ?? 1;
+      const low = first % 2 ? first : first - 1;
+      if (wide !== stereo) choose(stereo ? [low, low + 1] : [first]);
+    };
+    return button;
+  };
+  const label = (c: number) => {
+    const name = names[c - 1] ?? '';
+    return !name || /^AUX\d+$/i.test(name) ? String(c) : `${c} ${name}`;
+  };
+  const list = el('div', { className: 'lp-list' });
+  for (let c = 1; c <= names.length; c += wide ? 2 : 1) {
+    const those = wide && c < names.length ? [c, c + 1] : [c];
+    const button = el('button', { textContent: those.length > 1 ? `${c}+${c + 1}` : label(c), ariaPressed: String(now[0] === c) });
+    button.onclick = () => choose(those);
+    list.append(button);
+  }
+  return el('div', { className: 'lp-channels' }, el('div', { className: 'lp-row' }, mode('Mono', false), mode('Stereo', true)), names.length ? list : el('small', { textContent: 'This device is not connected.' }));
+}

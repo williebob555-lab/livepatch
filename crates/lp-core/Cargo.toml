@@ -1,0 +1,27 @@
+[package]
+name = "lp-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "LivePatch's sound core: a service that owns the patch, the devices and the sound"
+
+[[bin]]
+name = "livepatch-core"
+path = "src/main.rs"
+
+[dependencies]
+lp-graph.workspace = true
+lp-protocol.workspace = true
+pipewire = "0.10"
+pipewire-sys = "0.10"
+libspa-sys = "0.10"
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
+dbus = "0.9"
+alsa = "0.12.2"
+libc = "0.2.192"
+
+[lints]
+workspace = true

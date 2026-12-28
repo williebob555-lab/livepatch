@@ -1,0 +1,24 @@
+(async()=>{const t=await require('./lib.js')();const {p,ok,c}=t;const S=(f,a)=>p.evaluate(f,a);
+const step=async(n,f)=>{try{await f()}catch(e){ok(n+' threw',false,e.message.split('\n')[0])}};
+p.setDefaultTimeout(4000);const box=async s=>await p.locator(s).count()?p.locator(s).first().boundingBox():null;
+const tab=n=>`.dv-tab:has-text("${n}")`;
+const dragTab=async(n,x,y,shot)=>{const b=await box(tab(n));await p.mouse.move(b.x+20,b.y+8);await p.mouse.down();await p.mouse.move(b.x+30,b.y+12,{steps:2});await p.mouse.move(x-15,y-10,{steps:5});await p.mouse.move(x,y,{steps:3});await p.waitForTimeout(150);if(shot)await p.screenshot({path:shot});await p.mouse.up();await p.waitForTimeout(400)};
+const cx=s=>box(s).then(b=>b&&Math.round(b.x+b.width/2)+','+Math.round(b.y+b.height/2)+' '+Math.round(b.width)+'x'+Math.round(b.height));
+const all=async n=>console.log(n,'lib',await cx('.pn-library'),'cust',await cx('.pn-customize'),'bench',await cx('.pn-centre'));
+await all('start');
+await step('float',async()=>{await dragTab('Library',600,250,'/tmp/d1.png');await all('floated');ok('floats',await p.locator('.dv-resize-container .pn-library, .dv-floating .pn-library').count()>0||(await box('.pn-library')).x>300)});
+await step('snap right of customize',async()=>{const b=await box('.pn-customize');await dragTab('Library',b.x+b.width/2,b.y+b.height-30,'/tmp/d2.png');await all('under customize')});
+await step('snap bench left',async()=>{const b=await box('.pn-centre');await dragTab('Library',b.x+15,b.y+b.height/2,'/tmp/d3.png');await all('left again')});
+await step('tabs together',async()=>{const b=await box(tab('Customize'));await dragTab('Library',b.x+b.width/2+10,b.y+10);await all('as tabs');ok('one visible',!(await p.locator('.pn-library').isVisible())||!(await p.locator('.pn-customize').isVisible()))});
+await step('reload',async()=>{await p.reload();await p.waitForTimeout(2500);await all('after reload');await p.click('.pn-toggle:has-text("Settings")');await p.waitForTimeout(200);await p.click('.pn-row button:has-text("Reset")');await p.waitForTimeout(500);await all('reset')});
+await step('popout',async()=>{const id=await S(()=>{const m=lp.bench.mirror.patch.blocks;const id=Object.keys(m).find(k=>m[k].kind==='compressor')??Object.keys(m)[0];lp.bench.show(id);return id});
+ const [w]=await Promise.all([c.waitForEvent('page',{timeout:5000}),p.locator('.dv-groupview:has(.pn-customize) .pn-actions button').click()]);await w.setViewportSize({width:760,height:560});await w.waitForTimeout(1200);await w.screenshot({path:'/tmp/pop1.png'});ok('in popout',await w.locator('.pn-customize').count()===1);
+ await w.click('.pn-colors button:nth-child(8)');await w.waitForTimeout(400);ok('edits',JSON.stringify(await S(id=>lp.bench.mirror.patch.blocks[id],id)).includes('e8701a'));
+ await w.keyboard.press('Control+z');await w.waitForTimeout(400);ok('undo from popout',!JSON.stringify(await S(id=>lp.bench.mirror.patch.blocks[id],id)).includes('e8701a'));
+ const [l]=await Promise.all([c.waitForEvent('page',{timeout:5000}),p.locator('.dv-groupview:has(.pn-library) .pn-actions button').click()]);await l.waitForTimeout(700);await l.screenshot({path:'/tmp/pop2.png'});await p.screenshot({path:'/tmp/pop0.png'});await all('both out');
+ await w.locator('.pn-actions button').click();await p.waitForTimeout(700);ok('back',await p.locator('.pn-customize').isVisible());await l.close();await p.waitForTimeout(700);ok('closed window comes back',await p.locator('.pn-library').isVisible());await all('back')});
+await step('pins',async()=>{await S(()=>{window.dispatchEvent(new Event('x'))});const b=await p.locator('.pn-centre canvas').first().boundingBox();
+ await S(()=>{const m=lp.bench.mirror.patch.blocks;const id=Object.keys(m).find(k=>m[k].kind==='app-in');lp.bench.show(id)});await p.waitForTimeout(700);
+ await p.mouse.click(b.x+b.width/2-20,b.y+b.height/2+30,{button:'right'});await p.waitForTimeout(300);await p.screenshot({path:'/tmp/menu.png'});await p.locator('text=Keep its levels in view').click();await p.waitForTimeout(400);ok('pinned',await p.locator('.pn-pin').count()===1);
+ const g=await box('.pn-pin-grip');await p.mouse.move(g.x+30,g.y+8);await p.mouse.down();await p.mouse.move(b.x+150,b.y+b.height-100,{steps:6});await p.screenshot({path:'/tmp/pin1.png'});await p.mouse.up();await p.waitForTimeout(300);ok('corner',await S(()=>localStorage['livepatch.pins']),await S(()=>localStorage['livepatch.pins']));await p.screenshot({path:'/tmp/pin2.png'})});
+await t.end()})()

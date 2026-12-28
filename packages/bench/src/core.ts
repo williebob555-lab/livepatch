@@ -1,0 +1,206 @@
+import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Status } from '@livepatch/protocol';
+
+export const newId = (letter: string) => letter + Math.random().toString(36).slice(2, 9);
+
+/** A copy of the core's patch. Values and places change here at once, and in the core a moment later. */
+export class Mirror {
+  patch: Patch = { format: 'livepatch', version: 0, blocks: {}, cables: {} };
+  catalog: Catalog = { kinds: [] };
+  devices: Device[] = [];
+  /** The sound cards. Empty with a core that can't share them out yet. */
+  cards: Card[] = [];
+  status: Status | null = null;
+  settings: Settings = { rate: null, quantum: null, leave: [] };
+  up = false;
+  levels: Float32Array = new Float32Array(0);
+  private layout: LevelsLayout | null = null;
+  /** The channels in each cable. */
+  wide = new Map<string, number>();
+  private index = indexLayout({ id: 0, cables: [], meters: [], readings: [], params: [] });
+  private revision = 0;
+  private waiting: { revision: number; go: () => void }[] = [];
+  private undos: Edit[][] = [];
+  private redos: Edit[][] = [];
+  /** What a hand is turning or moving, so that the core's echo does not pull it back. */
+  private held: { keys: Set<string>; busy: boolean; next: Edit[] | null; undo: Edit[] | null } | null = null;
+  private stops: (() => void)[] = [];
+
+  constructor(
+    private readonly core: Core,
+    private readonly changed: (what: 'patch' | 'values' | 'status' | 'settings') => void,
+    private readonly failed: (message: string) => void,
+  ) {
+  }
+  open(): void {
+    this.stops = [this.core.onEvent((e) => this.event(e)), this.core.onState((up) => void this.state(up))];
+  }
+  close(): void {
+    for (const stop of this.stops) stop();
+  }
+  private async state(up: boolean): Promise<void> {
+    this.up = up;
+    if (up) {
+      try {
+        const w = await this.core.request({ command: 'hello', protocol: PROTOCOL });
+        if (w.answer !== 'welcome') return;
+        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, cards: w.cards ?? [], status: w.status, settings: w.settings, revision: w.revision });
+        this.undos = [];
+        this.redos = [];
+        this.arrange(w.layout);
+      } catch (e) {
+        this.fail(e);
+      }
+    }
+    this.changed('patch');
+    this.changed('settings');
+    this.changed('status');
+  }
+  private fail(e: unknown): void {
+    this.failed((e as Problem | undefined)?.message ?? String(e));
+  }
+  private arrange(layout: LevelsLayout): void {
+    this.layout = layout;
+    this.index = indexLayout(layout);
+    this.wide = new Map(layout.cables.map((c) => [c.cable, c.channels]));
+    this.levels = new Float32Array(0);
+  }
+  private event(e: Event): void {
+    if (e.event === 'edited') {
+      this.revision = e.revision;
+      const { held } = this;
+      this.patch = follow(this.patch, { ...e, edits: held ? e.edits.filter((edit) => !held.keys.has(keyOf(edit))) : e.edits });
+      this.changed(e.patch ? 'patch' : 'values');
+    } else if (e.event === 'loaded') {
+      this.revision = e.revision;
+      this.patch = e.patch;
+      this.undos = [];
+      this.redos = [];
+      this.changed('patch');
+    } else if (e.event === 'devices') {
+      this.devices = e.devices;
+      this.changed('patch');
+    } else if (e.event === 'cards') {
+      this.cards = e.cards;
+      this.changed('settings');
+    } else if (e.event === 'status') {
+      this.status = e.status;
+      this.changed('status');
+    } else if (e.event === 'settings') {
+      this.settings = e.settings;
+      this.changed('settings');
+    } else if (e.event === 'layout') {
+      this.arrange(e.layout);
+      this.changed('patch');
+    }
+    this.waiting = this.waiting.filter((w) => w.revision > this.revision || (w.go(), false));
+  }
+
+  /** Changes the patch, and is done when the change has arrived here too. */
+  async edit(edits: Edit[]): Promise<boolean> {
+    const undo = await this.send(edits);
+    if (!undo) return false;
+    this.undos.push(undo);
+    this.redos = [];
+    return true;
+  }
+  private async send(edits: Edit[]): Promise<Edit[] | null> {
+    if (!edits.length) return null;
+    try {
+      const a = await this.core.request({ command: 'edit', edits });
+      if (a.answer !== 'edited') return null;
+      if (a.revision > this.revision) {
+        await new Promise<void>((go) => {
+          this.waiting.push({ revision: a.revision, go });
+          setTimeout(go, 1000);
+        });
+      }
+      return a.undo;
+    } catch (e) {
+      this.fail(e);
+      return null;
+    }
+  }
+  /** A value or a place in the hand: the newest goes to the core as soon as it has taken the one before. */
+  hold(edits: Edit[]): void {
+    this.patch = follow(this.patch, { edits });
+    const keys = new Set(edits.map(keyOf));
+    if (!this.held || [...keys].some((key) => !this.held?.keys.has(key))) this.held = { keys, busy: false, next: null, undo: null };
+    this.held.next = edits;
+    void this.push(this.held);
+    this.changed('values');
+  }
+  private async push(held: NonNullable<Mirror['held']>): Promise<void> {
+    if (held.busy) return;
+    held.busy = true;
+    while (held.next) {
+      const edits = held.next;
+      held.next = null;
+      const undo = await this.send(edits);
+      held.undo ??= undo;
+    }
+    held.busy = false;
+  }
+  async release(): Promise<void> {
+    const { held } = this;
+    if (!held) return;
+    while (held.busy) await new Promise((go) => setTimeout(go, 5));
+    if (this.held === held) this.held = null;
+    if (held.undo) {
+      this.undos.push(held.undo);
+      this.redos = [];
+    }
+  }
+  async set(settings: Partial<Settings>): Promise<void> {
+    const before = this.settings;
+    // Known here at once, so that a second change does not undo the first.
+    const now = (this.settings = { ...before, ...settings });
+    try {
+      await this.core.request({ command: 'setSettings', settings: now });
+    } catch (e) {
+      if (this.settings === now) this.settings = before;
+      this.fail(e);
+    }
+  }
+  async step(back: boolean): Promise<void> {
+    const edits = (back ? this.undos : this.redos).pop();
+    const other = edits && (await this.send(edits));
+    if (other) (back ? this.redos : this.undos).push(other);
+  }
+
+  /** New levels, or false when none are to be had. */
+  async listen(): Promise<boolean> {
+    if (!this.up) return false;
+    try {
+      const l = await this.core.levels();
+      if (l.layout !== this.layout?.id) return false;
+      this.levels = l.values;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  /** The peaks of a cable, or of `<block> strip.<id>` or `<block> mix.<id>`. */
+  peaks(name: string): number[] {
+    const at = this.index.cables.get(name) ?? this.index.meters.get(name);
+    return at ? Array.from({ length: at.channels }, (_, i) => this.levels[at.start + i] ?? 0) : [];
+  }
+  reading(block: string): number {
+    return this.levels[this.index.readings.get(block) ?? -1] ?? NaN;
+  }
+  kind(id: string) {
+    return this.catalog.kinds.find((k) => k.id === id);
+  }
+}
+const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit === 'setLook' ? `${e.id} look` : e.edit);
+
+/** How the sound is doing, in a line. */
+export function condition(m: Mirror): { text: string; bad: boolean } {
+  const s = m.status;
+  if (!m.up || !s) return { text: "LivePatch's sound is off", bad: true };
+  if (!s.connected) return { text: 'No connection to the computer’s sound system', bad: true };
+  if (s.unsaved) return { text: `Not saved: ${s.unsaved}`, bad: true };
+  if (s.problems[0]) return { text: s.problems[0].message, bad: true };
+  const rate = s.rate ? `${s.rate / 1000} kHz` : '';
+  const delay = s.rate && s.quantum ? ` · ${((s.quantum / s.rate) * 1000).toFixed(1)} ms` : '';
+  return { text: `${s.running ? 'Playing' : 'Ready'}${rate && ` · ${rate}${delay}`}`, bad: false };
+}

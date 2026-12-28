@@ -1,0 +1,470 @@
+//! From the patch to what the graph computes and which devices it needs.
+
+use crate::document::{find_param, path};
+use crate::names::Names;
+use crate::kinds::{APP_IN, APP_OUT, GROUP, HARDWARE_IN, HARDWARE_OUT, Kinds, group_jack};
+use lp_graph::{Edge, Effect, End, Io, Node, Processor, Sway, Values, What, Wiring};
+use lp_protocol::*;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+/// Channels that a block shares with the world outside of the patch.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Endpoint {
+    /// A device of our own, which other apps see. `Input`: they play into it.
+    /// `name` is for apps, see [`Names`]. People see the title.
+    Own { direction: DeviceDirection, name: String, channels: usize },
+    /// `device` is empty for the system's default. Channels count from 0.
+    Hardware { direction: DeviceDirection, device: String, channels: Vec<usize> },
+}
+
+impl Endpoint {
+    pub fn direction(&self) -> DeviceDirection {
+        match self {
+            Self::Own { direction, .. } | Self::Hardware { direction, .. } => *direction,
+        }
+    }
+    pub fn channels(&self) -> usize {
+        match self {
+            Self::Own { channels, .. } => *channels,
+            Self::Hardware { channels, .. } => channels.len(),
+        }
+    }
+}
+
+/// The effects in use. Each block and module keeps its own as long as it is there.
+#[derive(Clone)]
+pub struct Effects {
+    used: HashMap<String, Arc<dyn Effect>>,
+    through: Arc<dyn Effect>,
+    through_midi: Arc<dyn Effect>,
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Self { used: HashMap::new(), through: Arc::new(Through { midi: false }), through_midi: Arc::new(Through { midi: true }) }
+    }
+}
+
+#[derive(Default)]
+pub struct Compiled {
+    pub wiring: Wiring,
+    /// Which node of the wiring stands for which endpoint.
+    pub endpoints: BTreeMap<String, (BlockId, Endpoint)>,
+    /// What people see as the name of our own devices, by the same nodes.
+    pub titles: BTreeMap<String, String>,
+    /// Has to run also when no app plays or records, because sound goes from
+    /// hardware to hardware.
+    pub awake: bool,
+}
+
+/// Every kind and path in the patch has been checked when it was edited.
+/// `place` gives an endpoint its first channel, or none if there is no room.
+pub fn compile(
+    patch: &Patch,
+    kinds: &Kinds,
+    names: &Names,
+    effects: &mut Effects,
+    mut place: impl FnMut(&str, &Endpoint) -> Option<usize>,
+) -> Compiled {
+    let mut wiring = Wiring::default();
+    let mut endpoints = BTreeMap::new();
+    let mut titles = BTreeMap::new();
+    let mut nodes_of: HashMap<&str, String> = HashMap::new();
+    let mut in_use: BTreeSet<String> = BTreeSet::new();
+    let own = own_names(patch);
+    let through = effects.through.clone();
+    for (id, block) in &patch.blocks {
+        let title = own.get(id);
+        if let Some(endpoint) = endpoint(block, title.map(|title| names.of(&block.kind, title))) {
+            // Another device is another node, so that the graph fades between them.
+            let node = format!("{id} {endpoint:?}");
+            if let Some(first) = place(&node, &endpoint) {
+                let channels = endpoint.channels();
+                let what = match endpoint.direction() {
+                    DeviceDirection::Input => What::Capture { first, channels },
+                    DeviceDirection::Output => What::Playback { first, channels },
+                };
+                wiring.nodes.insert(node.clone(), Node { what, params: vec![] });
+                nodes_of.insert(id, node.clone());
+                titles.extend(title.map(|title| (node.clone(), title.clone())));
+                endpoints.insert(node, (id.clone(), endpoint));
+            }
+            continue;
+        }
+        if let Some((_, signal)) = group_jack(&block.kind) {
+            let through = if signal == Signal::Midi { &effects.through_midi } else { &through };
+            let node = main_node(id, block);
+            wiring.nodes.insert(node.clone(), Node { what: What::Effect(through.clone()), params: vec![] });
+            nodes_of.insert(id, node);
+            continue;
+        }
+        let (Some(kind), Some(code)) = (kinds.get(&block.kind), kinds.effect(&block.kind)) else { continue };
+        let mut effect = |node: &str, new: &dyn Fn() -> Arc<dyn Effect>| {
+            in_use.insert(node.to_string());
+            effects.used.entry(node.to_string()).or_insert_with(new).clone()
+        };
+        let main = main_node(id, block);
+        let entry = code.entry();
+        nodes_of.insert(id, main.clone());
+        for (index, strip) in block.strips.iter().enumerate() {
+            let Some(strip_kind) = &kind.strip else { break };
+            let at = format!("strip.{}", strip.id);
+            // Cables end at a node of the strip's own, then come the modules.
+            let mut last = strip_node(id, block, &strip.id);
+            let first = match &entry {
+                Some(entry) => Node {
+                    params: entry.params().iter().map(|p| travel(block, &format!("{at}/{}", p.id), p)).collect(),
+                    what: What::Effect(effect(&last, &|| entry.clone())),
+                },
+                None => Node { what: What::Effect(through.clone()), params: vec![] },
+            };
+            wiring.nodes.insert(last.clone(), first);
+            for module in &block.modules {
+                let Some(code) = kinds.effect(&module.kind) else { continue };
+                let at = format!("{at}/mod.{}", module.id);
+                let node = module_node(id, &strip.id, module);
+                let kind = code.kind();
+                let params = kind.params.iter().map(|p| travel(block, &format!("{at}/{}", p.id), p)).collect();
+                wiring.nodes.insert(node.clone(), Node { what: What::Effect(effect(&node, &|| code.effect(&[], &[]))), params });
+                wiring.edges.insert(format!("into {node}"), edge(&last, 0, &node, 0));
+                last = node;
+            }
+            let input = inputs(&kind.ports) + index * inputs(&strip_kind.ports);
+            wiring.taps.insert(tap(id, &at), (last.clone(), 0));
+            wiring.edges.insert(format!("out of {id}/{at}"), edge(&last, 0, &main, input));
+        }
+        for mix in &block.mixes {
+            let at = format!("mix.{}", mix.id);
+            let first = kind.mix.as_ref().and_then(|m| m.ports.iter().find(|p| p.direction == Direction::Out));
+            if let Some((output, _)) = first.and_then(|p| port(patch, kinds, id, &format!("{at}/{}", p.id))) {
+                wiring.taps.insert(tap(id, &at), (main.clone(), output));
+            }
+        }
+        let params = main_params(kind, block, entry.as_deref());
+        let params = params.iter().map(|(text, spec)| travel(block, text, spec)).collect();
+        let what = What::Effect(effect(&main, &|| code.effect(&block.strips, &block.mixes)));
+        wiring.nodes.insert(main, Node { what, params });
+    }
+    for (id, cable) in &patch.cables {
+        let Some(jack) = cable.from.jack().map(|jack| inner(patch, jack)) else { continue };
+        let Some(from) = nodes_of.get(jack.0) else { continue };
+        let Some((output, signal)) = port(patch, kinds, jack.0, jack.1) else { continue };
+        let from = (from.clone(), output);
+        let to = match &cable.to {
+            Target::Loose(_) => {
+                // It leads nowhere, but shows what is in it.
+                if signal != Signal::Midi {
+                    wiring.taps.insert(cable_edge(id), from);
+                }
+                continue;
+            }
+            Target::Jack(jack) => {
+                let (block, text) = inner(patch, jack);
+                let place = path(text);
+                let Some(to) = nodes_of.get(block) else { continue };
+                match (port(patch, kinds, block, text), place.strip) {
+                    (None, _) => continue,
+                    (Some((input, Signal::Midi)), _) => End::Midi(to.clone(), input),
+                    (_, Some(strip)) if is_first(patch, kinds, block, place.name) => {
+                        End::Input(strip_node(block, &patch.blocks[block], strip), 0)
+                    }
+                    (Some((input, _)), _) => End::Input(to.clone(), input),
+                }
+            }
+            Target::Param { block, param } => {
+                let Some((node, index)) = param_place(patch, kinds, block, param) else { continue };
+                End::Param { node, param: index, sway: sway(patch, kinds, cable) }
+            }
+        };
+        wiring.edges.insert(cable_edge(id), Edge { from, to, may_lag: true });
+    }
+    effects.used.retain(|key, _| in_use.contains(key));
+    let awake = awake(&wiring, &endpoints);
+    Compiled { wiring, endpoints, titles, awake }
+}
+
+/// The block and port that a jack really is. That of a group is a block in it.
+fn inner<'a>(patch: &Patch, jack: &'a Jack) -> (&'a str, &'a str) {
+    match patch.blocks.get(&jack.block) {
+        Some(block) if block.kind == GROUP => {
+            let kind = patch.blocks.get(&jack.port).map_or("", |b| &b.kind);
+            let inside = group_jack(kind).is_some_and(|(direction, _)| direction == Direction::In);
+            // The side that is not in the group. It has no port of its own, and
+            // is the same place in the wiring.
+            (&jack.port, if inside { "in" } else { "out" })
+        }
+        _ => (&jack.block, &jack.port),
+    }
+}
+
+/// How the CV of a cable moves the parameter at its end.
+pub fn sway(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Sway {
+    let amount = cable.amount.unwrap_or(1.0) as f32;
+    let spec = match &cable.to {
+        Target::Param { block, param } => patch.blocks.get(block).and_then(|b| find_param(kinds, b, param)),
+        _ => None,
+    };
+    let limit = |value: Option<f64>, none: f32| match (spec, value) {
+        (Some(spec), Some(value)) => spec.to_travel(value) as f32,
+        _ => none,
+    };
+    let free = Sway::by(amount);
+    Sway { amount, lowest: limit(cable.lowest, free.lowest), highest: limit(cable.highest, free.highest) }
+}
+
+/// What a cable is called in the wiring.
+pub fn cable_edge(cable: &str) -> String {
+    format!("cable {cable}")
+}
+
+/// What the level of a strip or a mix is called in the wiring.
+pub fn tap(block: &str, path: &str) -> String {
+    format!("level {block}/{path}")
+}
+
+/// Every effect that can say something about its work, with its node.
+pub fn readings(patch: &Patch, kinds: &Kinds) -> Vec<(Reading, String)> {
+    let mut all = Vec::new();
+    for (id, block) in &patch.blocks {
+        if kinds.get(&block.kind).is_some_and(|k| k.as_module) {
+            all.push((Reading { block: id.clone(), path: String::new() }, main_node(id, block)));
+        }
+        for strip in &block.strips {
+            for module in &block.modules {
+                let path = format!("strip.{}/mod.{}", strip.id, module.id);
+                all.push((Reading { block: id.clone(), path }, module_node(id, &strip.id, module)));
+            }
+        }
+    }
+    all
+}
+
+/// The kind is part of every name. Another patch can have something else under
+/// the same id, and it must not go on with the effect that was there.
+fn strip_node(id: &str, block: &Block, strip: &str) -> String {
+    format!("{id}/strip.{strip} {}", block.kind)
+}
+
+fn module_node(id: &str, strip: &str, module: &Module) -> String {
+    format!("{id}/strip.{strip}/mod.{} {}", module.id, module.kind)
+}
+
+/// The node that computes a block, apart from what its strips have of their own.
+///
+/// Strips and mixes are part of the name. With another strip, or in another
+/// order, it is another node with parameters of its own, and the graph fades
+/// between the two. A muted microphone then stays muted all the way. The same
+/// goes for the channels of a mix, and for where a strip goes in it.
+fn main_node(id: &str, block: &Block) -> String {
+    let kind = &block.kind;
+    if block.strips.is_empty() && block.mixes.is_empty() {
+        return format!("{id} {kind}");
+    }
+    let strip = |s: &Strip| if s.routes.is_empty() { s.id.clone() } else { format!("{}{:?}", s.id, s.routes) };
+    let mix = |m: &Mix| if m.channels == 2 { m.id.clone() } else { format!("{}:{}", m.id, m.channels) };
+    let strips: Vec<_> = block.strips.iter().map(strip).collect();
+    let mixes: Vec<_> = block.mixes.iter().map(mix).collect();
+    format!("{id} {kind} [{}][{}]", strips.join(" "), mixes.join(" "))
+}
+
+/// The path of every parameter of a block's main node, in the order of
+/// [`crate::kinds::KindOf::effect`].
+fn main_params<'a>(kind: &'a Kind, block: &Block, entry: Option<&dyn Effect>) -> Vec<(String, &'a Param)> {
+    let at_entry = |p: &Param| entry.is_some_and(|e| e.params().iter().any(|q| q.id == p.id));
+    let mut all: Vec<_> = kind.params.iter().map(|p| (p.id.clone(), p)).collect();
+    for strip in &block.strips {
+        let own = kind.strip.iter().flat_map(|s| &s.params).filter(|p| !at_entry(p));
+        all.extend(own.map(|p| (format!("strip.{}/{}", strip.id, p.id), p)));
+        for mix in &block.mixes {
+            let sends = kind.mix.iter().flat_map(|m| &m.sends);
+            all.extend(sends.map(|p| (format!("strip.{}/mix.{}/{}", strip.id, mix.id, p.id), p)));
+        }
+    }
+    for mix in &block.mixes {
+        let own = kind.mix.iter().flat_map(|m| &m.params);
+        all.extend(own.map(|p| (format!("mix.{}/{}", mix.id, p.id), p)));
+    }
+    all
+}
+
+/// The node and the place of a parameter in the wiring.
+pub fn param_place(patch: &Patch, kinds: &Kinds, id: &str, text: &str) -> Option<(String, usize)> {
+    let block = patch.blocks.get(id)?;
+    find_param(kinds, block, text)?;
+    let place = path(text);
+    let kind = kinds.get(&block.kind)?;
+    let of = |params: &[Param]| params.iter().position(|p| p.id == place.name);
+    if let (Some(strip), Some(module)) = (place.strip, place.module) {
+        let module = block.modules.iter().find(|m| m.id == module)?;
+        return Some((module_node(id, strip, module), of(&kinds.get(&module.kind)?.params)?));
+    }
+    let entry = kinds.effect(&block.kind).and_then(|code| code.entry());
+    if let (Some(strip), None, Some(index)) = (place.strip, place.mix, entry.as_ref().and_then(|e| of(e.params()))) {
+        return Some((strip_node(id, block, strip), index));
+    }
+    let index = main_params(kind, block, entry.as_deref()).iter().position(|(path, _)| path == text)?;
+    Some((main_node(id, block), index))
+}
+
+/// How far a parameter is turned.
+pub fn travel(block: &Block, text: &str, spec: &Param) -> f32 {
+    spec.to_travel(block.params.get(text).copied().unwrap_or(spec.default)) as f32
+}
+
+fn edge(from: &str, output: usize, to: &str, input: usize) -> Edge {
+    Edge { from: (from.into(), output), to: End::Input(to.into(), input), may_lag: false }
+}
+
+/// For sound and CV.
+fn inputs(ports: &[Port]) -> usize {
+    ports.iter().filter(|p| p.direction == Direction::In && p.signal != Signal::Midi).count()
+}
+
+/// Counted among the inputs or among the outputs of the block's node, with
+/// those for MIDI apart from the others.
+fn port(patch: &Patch, kinds: &Kinds, id: &str, text: &str) -> Option<(usize, Signal)> {
+    let block = patch.blocks.get(id)?;
+    if let Some((_, signal)) = group_jack(&block.kind) {
+        return Some((0, signal));
+    }
+    let kind = kinds.get(&block.kind)?;
+    let place = path(text);
+    let alike = |a: &Port, b: &Port| {
+        a.direction == b.direction && (a.signal == Signal::Midi) == (b.signal == Signal::Midi)
+    };
+    let count = |ports: &[Port], like: &Port| ports.iter().filter(|p| alike(p, like)).count();
+    let find = |ports: &[Port]| {
+        let port = ports.iter().find(|p| p.id == place.name)?;
+        let index = ports.iter().filter(|p| alike(p, port)).position(|p| p.id == port.id)?;
+        Some((port.clone(), index))
+    };
+    let no_ports = Vec::new();
+    let of_strip = kind.strip.as_ref().map_or(&no_ports, |s| &s.ports);
+    let of_mix = kind.mix.as_ref().map_or(&no_ports, |m| &m.ports);
+    if let Some(strip) = place.strip {
+        let strip = block.strips.iter().position(|s| s.id == strip)?;
+        let (port, index) = find(of_strip)?;
+        return Some((count(&kind.ports, &port) + strip * count(of_strip, &port) + index, port.signal));
+    }
+    if let Some(mix) = place.mix {
+        let mix = block.mixes.iter().position(|m| m.id == mix)?;
+        let (port, index) = find(of_mix)?;
+        let before = count(&kind.ports, &port) + block.strips.len() * count(of_strip, &port);
+        return Some((before + mix * count(of_mix, &port) + index, port.signal));
+    }
+    find(&kind.ports).map(|(port, index)| (index, port.signal))
+}
+
+/// Whether a port of a strip is the one in front of the modules.
+fn is_first(patch: &Patch, kinds: &Kinds, id: &str, name: &str) -> bool {
+    let strip = patch.blocks.get(id).and_then(|b| kinds.get(&b.kind)).and_then(|k| k.strip.as_ref());
+    strip.and_then(|s| s.ports.iter().find(|p| p.direction == Direction::In)).is_some_and(|p| p.id == name)
+}
+
+pub fn is_endpoint(block: &Block) -> bool {
+    [APP_IN, APP_OUT, HARDWARE_IN, HARDWARE_OUT].contains(&block.kind.as_str())
+}
+
+fn endpoint(block: &Block, own_name: Option<String>) -> Option<Endpoint> {
+    let direction = match block.kind.as_str() {
+        APP_IN | HARDWARE_IN => DeviceDirection::Input,
+        APP_OUT | HARDWARE_OUT => DeviceDirection::Output,
+        _ => return None,
+    };
+    let config = |key: &str| block.config.get(key);
+    Some(match own_name {
+        Some(name) => {
+            let channels = config("channels").and_then(|v| v.as_u64()).unwrap_or(2);
+            Endpoint::Own { direction, name, channels: channels.clamp(1, 8) as usize }
+        }
+        None => {
+            // People count channels from 1, as they are printed on the device.
+            let channels = config("channels").and_then(|v| v.as_array()).map_or(vec![0, 1], |list| {
+                let list = list.iter().filter_map(|v| v.as_u64()).filter(|c| *c > 0);
+                list.map(|c| c as usize - 1).take(lp_graph::MAX_CHANNELS).collect()
+            });
+            if channels.is_empty() {
+                return None;
+            }
+            let device = config("device").and_then(|v| v.as_str()).unwrap_or_default().into();
+            Endpoint::Hardware { direction, device, channels }
+        }
+    })
+}
+
+/// What other apps see. The name of the block, and a number behind it if
+/// another one in the same list is called that already.
+pub fn own_names(patch: &Patch) -> HashMap<&String, String> {
+    let mut names = HashMap::new();
+    let mut taken = BTreeSet::new();
+    for (id, block) in &patch.blocks {
+        if block.kind != APP_IN && block.kind != APP_OUT {
+            continue;
+        }
+        let name = block.name.trim();
+        let mut unique = name.to_string();
+        let mut number = 2;
+        while !taken.insert((&block.kind, unique.to_lowercase())) {
+            unique = format!("{name} {number}");
+            number += 1;
+        }
+        names.insert(id, unique);
+    }
+    names
+}
+
+/// Whether hardware that nobody else listens to is heard on other hardware.
+fn awake(wiring: &Wiring, endpoints: &BTreeMap<String, (BlockId, Endpoint)>) -> bool {
+    let hardware = |node: &str, wanted: DeviceDirection| match endpoints.get(node) {
+        Some((_, Endpoint::Hardware { direction, .. })) => *direction == wanted,
+        _ => false,
+    };
+    let mut before = BTreeSet::new();
+    let mut next: Vec<&str> =
+        endpoints.keys().map(String::as_str).filter(|node| hardware(node, DeviceDirection::Output)).collect();
+    while let Some(node) = next.pop() {
+        for edge in wiring.edges.values() {
+            if edge.to.node() == node && before.insert(edge.from.0.as_str()) {
+                next.push(&edge.from.0);
+            }
+        }
+    }
+    before.into_iter().any(|node| hardware(node, DeviceDirection::Input))
+}
+
+/// Where the cables of a strip end, and the jacks of a group. Always neutral, so
+/// it only passes on.
+struct Through {
+    midi: bool,
+}
+
+impl Effect for Through {
+    fn params(&self) -> &[Param] {
+        &[]
+    }
+    fn inputs(&self) -> usize {
+        usize::from(!self.midi)
+    }
+    fn outputs(&self) -> usize {
+        usize::from(!self.midi)
+    }
+    fn midi_inputs(&self) -> usize {
+        usize::from(self.midi)
+    }
+    fn midi_outputs(&self) -> usize {
+        usize::from(self.midi)
+    }
+    fn build(&self, _: f32, _: &[usize]) -> Box<dyn Processor> {
+        Box::new(Passing)
+    }
+}
+
+struct Passing;
+
+impl Processor for Passing {
+    fn process(&mut self, _: &mut Io, _: &Values) {}
+    fn is_neutral(&self, _: &Values) -> bool {
+        true
+    }
+}

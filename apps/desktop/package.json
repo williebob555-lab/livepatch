@@ -1,0 +1,26 @@
+{
+  "name": "livepatch",
+  "productName": "LivePatch",
+  "version": "0.2.2",
+  "private": true,
+  "description": "Patch every sound on the computer through your own gear",
+  "main": "main.cjs",
+  "desktopName": "livepatch-window.desktop",
+  "scripts": {
+    "page": "node build.mjs",
+    "rpm": "sh ../../packaging/rpm.sh",
+    "test": "node build.mjs && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@sigstore/bundle": "^5.0.1",
+    "@sigstore/protobuf-specs": "^0.5.2",
+    "@sigstore/tuf": "^5.0.2",
+    "@sigstore/verify": "^4.1.5",
+    "@types/three": "0.180.0",
+    "dockview": "8.11.1",
+    "electron": "45.8.2",
+    "esbuild": "^0.25.0",
+    "three": "0.180.0",
+    "typescript": "5.9"
+  }
+}

@@ -1,0 +1,82 @@
+# Releases LivePatch for Linux whenever main has a version that is not out yet.
+#
+# The app of everybody who has it installed looks here for updates and takes only
+# what this file has built on main: GitHub signs that (the "attestation"), and
+# apps/desktop/update.ts checks it. So there is no key to keep, but renaming this
+# file, the branch or the repository cuts every installed app off from updates.
+name: Release for Linux
+
+on:
+  push:
+    branches: [main]
+
+concurrency: release-linux
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+      new: ${{ steps.find.outputs.new }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          if gh release view "linux-v$version" >/dev/null 2>&1; then new=false; else new=true; fi
+          echo "new=$new" >>"$GITHUB_OUTPUT"
+          test "$new" = false || test -s "packaging/changes/$version.md"
+
+  build:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    # Not the newest Fedora: what is built here has to run on that one too.
+    container: fedora:43
+    steps:
+      - run: >
+          dnf install -y git tar gzip findutils cargo rust clippy clang nodejs npm rpm-build
+          pipewire-devel dbus-devel alsa-lib-devel pkgconf-pkg-config
+      - uses: actions/checkout@v5
+      - run: cargo test --workspace --locked
+      - run: sh packaging/rpm.sh
+      - run: mkdir out && mv target/update/*.tar.gz target/rpm/x86_64/*.rpm out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: livepatch
+          path: out
+          compression-level: 0
+          retention-days: 3
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: livepatch
+          path: out
+      - id: attest
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: out/*
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PROOF: ${{ steps.attest.outputs.bundle-path }}
+        # Never the "latest" one: that is where the Windows app looks for its updates.
+        run: |
+          cp "$PROOF" "out/livepatch-$VERSION-x86_64.tar.gz.sigstore.json"
+          gh release create "linux-v$VERSION" out/* --target "$GITHUB_SHA" --latest=false \
+            --title "LivePatch $VERSION for Linux" --notes-file "packaging/changes/$VERSION.md"

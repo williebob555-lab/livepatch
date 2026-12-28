@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LivePatch
+Comment=Patch every sound on the computer through your own gear
+Exec=livepatch-window
+Icon=livepatch-window
+Terminal=false
+Categories=AudioVideo;Audio;Mixer;
+StartupWMClass=livepatch-window

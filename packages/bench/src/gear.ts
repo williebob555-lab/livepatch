@@ -1,0 +1,353 @@
+/* What each block looks like. Everything about its controls comes from the core's catalog. */
+import { dress, edge, formOf, FADER, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Rgb, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
+import { toTravel, type Block, type Device, type Param, type Source, type Target } from '@livepatch/protocol';
+import type { Room } from './block-settings.ts';
+import type { Mirror } from './core.ts';
+import { buildMixer, mixerSettings } from './mixer.ts';
+
+/** The eight blocks, in the order of the list to add from. */
+export interface Kind {
+  title: string;
+  about: string;
+  look: LookName;
+  group: string;
+  also: string;
+  /** Fills the piece with what is on its face. Without it that comes from the core's catalog, as on a pedal. */
+  build?(p: Piece, id: string, b: Block, m: Mirror): void;
+  /** Makes its settings, again after every change of the patch. `room` gives the edits that make room for a larger block. */
+  settings?(m: Mirror, id: string, room: Room): () => HTMLElement[];
+}
+export const KINDS: Record<string, Kind> = {
+  'app-in': { title: 'Audio In', about: 'Sound from an app', look: 'green', group: 'Apps', also: 'application music game browser virtual output playback' },
+  'app-out': { title: 'App Mic', about: 'A microphone for an app', look: 'purple', group: 'Apps', also: 'application discord record microphone virtual input stream' },
+  'hardware-in': { title: '828 In', about: 'Inputs of the 828', look: 'rack', group: 'Hardware', also: 'motu microphone line device interface' },
+  'hardware-out': { title: '828 Out', about: 'Outputs of the 828', look: 'rack', group: 'Hardware', also: 'motu speakers headphones monitor television device interface' },
+  mixer: { title: 'Mixer', about: 'Levels, pan, mute and solo', look: 'crimson', group: 'Mixing', also: 'console fader channel sum', build: (...all) => buildMixer(...all), settings: (...all) => mixerSettings(...all) },
+  eq: { title: 'EQ', about: 'Low cut, low, mid and high', look: 'orange', group: 'Effects', also: 'equalizer tone filter bass treble' },
+  compressor: { title: 'Compressor', about: 'Evens out loud and quiet', look: 'blue', group: 'Effects', also: 'dynamics loudness squash' },
+  'noise-gate': { title: 'Noise Gate', about: 'Silence between the words', look: 'red', group: 'Effects', also: 'dynamics noise silence expander' },
+};
+export const isHardware = (kind: string) => kind === 'hardware-in' || kind === 'hardware-out';
+/** The 828 on the bench is one block of the core for each of its jacks. `unit` holds them together. */
+export const unitOf = (id: string, b: Block) => (isHardware(b.kind) && lookOf(b).unit) || id;
+
+/** What a person changed about how a block looks. It is in the block's `look`, which the core keeps. */
+export interface Style {
+  color?: string;
+  shape?: ShapePoint[];
+  /** 1 is just large enough. */
+  size?: number;
+  labels?: Record<string, string>;
+  /** Where parts of the face were put. */
+  places?: Record<string, [number, number]>;
+}
+export interface Look {
+  unit?: string;
+  row?: number;
+  style?: Style;
+}
+export const lookOf = (b: Block) => (b.look ?? {}) as Look;
+
+/** What a control does, besides how it looks. */
+export type Action =
+  | { does: 'param'; block: string; param: string; spec: Param }
+  /** Opens the settings of the piece, for the 828 at this jack. */
+  | { does: 'settings'; block?: string }
+  /** Changes what the piece shows, and nothing in the patch. */
+  | { does: 'view'; go(): void };
+export interface Piece extends Gear {
+  kind: string;
+  blocks: string[];
+  actions: Map<string, Action>;
+  /** Places that show and rename a name. */
+  names: Map<string, { block: string; strip?: string }>;
+  style: Style;
+  /** The parts of the face that can be moved, with the room each one needs. */
+  parts: Map<string, { title: string; at: [number, number]; needs: Area }>;
+  /** While the pointer is in this place on it, or a cable in the hand comes near, the camera leans this far. */
+  lean?: { near: Area; to: number };
+  /** Where the face lies in the body. */
+  face: { x: number; y: number };
+}
+export interface End {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+}
+
+let pen: OffscreenCanvasRenderingContext2D | null = null;
+function width(text: string, size: number, font: 'plain' | 'heavy'): number {
+  pen ??= new OffscreenCanvas(8, 8).getContext('2d');
+  if (!pen) return text.length * size * 0.6;
+  pen.font = font === 'heavy' ? '900 100px "LivePatch Archivo", sans-serif' : '700 100px "LivePatch Inter", sans-serif';
+  return (pen.measureText(text).width * size) / 100;
+}
+/** The text, smaller or cut off when it does not fit. */
+export function fitted(w: Word, most: number, least: number): Word {
+  let { size, text } = w;
+  const font = w.font ?? 'plain';
+  while (size > least && width(text, size, font) > most) size -= 0.5;
+  while (text.length > 2 && width(text, size, font) > most) text = `${text.replace(/…$/, '').slice(0, -1).trimEnd()}…`;
+  return { ...w, size, text };
+}
+
+export function say(p: Param, value: number): string {
+  if (p.lowest !== null && value <= p.min) return p.lowest;
+  const digits = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1));
+  const sign = (v: number) => (p.min < 0 && p.max > 0 && +digits(v) > 0 ? '+' : '');
+  switch (p.unit) {
+    case 'decibels':
+      return `${sign(value)}${digits(value).replace('-0.0', '0.0')} dB`;
+    case 'hertz':
+      return value >= 1000 ? `${(value / 1000).toFixed(1)} kHz` : `${value.toFixed(0)} Hz`;
+    case 'seconds':
+      return value >= 1 ? `${value.toFixed(1)} s` : `${(value * 1000).toFixed(value < 0.01 ? 1 : 0)} ms`;
+    case 'ratio':
+      return `${value.toFixed(1)}:1`;
+    case 'percent':
+      if (p.id === 'pan') return Math.round(value) === 0 ? 'C' : `${Math.abs(value).toFixed(0)} ${value < 0 ? 'L' : 'R'}`;
+      return `${value.toFixed(0)} %`;
+    default:
+      return digits(value);
+  }
+}
+export const valueOf = (b: Block, path: string, spec: Param) => b.params?.[path] ?? spec.default;
+
+/** The 828's whole device in one direction, or the system's default when there is no 828. */
+export function mainDevice(devices: Device[], input: boolean): Device | undefined {
+  const list = devices.filter((d) => d.direction === (input ? 'input' : 'output'));
+  const named = list.filter((d) => /828/.test(`${d.id} ${d.name}`)).sort((a, b) => b.channels.length - a.channels.length);
+  return named[0] ?? list.find((d) => d.isDefault);
+}
+export const deviceOf = (b: Block, devices: Device[]) => {
+  const id = b.config?.['device'];
+  const input = b.kind === 'hardware-in';
+  return id ? devices.find((d) => d.id === id) : devices.find((d) => d.isDefault && d.direction === (input ? 'input' : 'output'));
+};
+export const channelsOf = (b: Block) => (b.config?.['channels'] as number[] | undefined) ?? [1, 2];
+
+/** The channels of a jack, where they are known. An effect and a strip have as many as what is plugged in. */
+export function wideOf(m: Mirror, jack: string): number | undefined {
+  const [id, port] = [jack.slice(0, jack.indexOf(':')), jack.slice(jack.indexOf(':') + 1)];
+  const b = m.patch.blocks[id];
+  if (!b) return undefined;
+  if (b.kind === 'app-in' || b.kind === 'app-out') return (b.config?.['channels'] as number | undefined) ?? 2;
+  if (b.kind === 'hardware-in' || b.kind === 'hardware-out') return channelsOf(b).length || undefined;
+  const mix = b.mixes?.find((q) => port === `mix.${q.id}/out`);
+  if (mix) return mix.channels;
+  const strip = b.kind === 'mixer' ? port : null;
+  const at = (q: Source | Target) => 'port' in q && q.block === id && (strip === null || q.port === strip);
+  const cables = Object.entries(m.patch.cables);
+  const into = cables.filter(([, c]) => at(c.to));
+  const wide = Math.max(0, ...(into.length ? into : cables.filter(([, c]) => at(c.from))).map(([k]) => m.wide.get(k) ?? 0));
+  return wide || undefined;
+}
+
+/** Every piece of gear on the bench, or inside one group. */
+export function pieces(m: Mirror, within: string | null = null): Piece[] {
+  const units = new Map<string, [string, Block][]>();
+  for (const [id, b] of Object.entries(m.patch.blocks)) {
+    if (!KINDS[b.kind] || (b.within ?? null) !== within) continue;
+    const unit = unitOf(id, b);
+    units.set(unit, [...(units.get(unit) ?? []), [id, b]]);
+  }
+  const all = [...units].map(([id, list]) => piece(m, id, list));
+  for (const s of all.flatMap((p) => p.sockets)) s.wide = wideOf(m, s.id);
+  return all;
+}
+/** The piece of gear that these blocks are, also when they are not in the patch yet. */
+export function piece(m: Mirror, id: string, blocks: [string, Block][]): Piece {
+  const row = (b: Block) => lookOf(b).row ?? 0;
+  const list = [...blocks];
+  list.sort((a, b) => row(a[1]) - row(b[1]) || (a[0] < b[0] ? -1 : 1));
+  const [first, b] = list[0]!;
+  const { look, title } = KINDS[b.kind]!;
+  const style = lookOf(b).style ?? {};
+  const p: Piece = {
+    id, kind: b.kind, look: style.color ? dress(style.color, LOOKS[look].metal) : LOOKS[look], form: 'pedal', x: Math.round(b.at.x), y: Math.round(b.at.y), w: 200, h: 260,
+    controls: [], sockets: [], words: [], meters: [], rules: [], blocks: list.map((q) => q[0]), actions: new Map(), names: new Map(), style, parts: new Map(), face: { x: 0, y: 0 },
+  };
+  if (isHardware(b.kind)) rack(p, list, m, title);
+  else if (KINDS[b.kind]!.build) KINDS[b.kind]!.build!(p, first, b, m);
+  else pedal(p, first, b, m, title);
+  finish(p);
+  return p;
+}
+
+const moved = ([x0, y0, x1, y1]: Area, dx: number, dy: number): Area => [x0 + dx, y0 + dy, x1 + dx, y1 + dy];
+const apart = (a: Area, b: Area) => a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+/** Names a part, and says how much room it needs. */
+export function part(p: Piece, id: string, title: string, at: [number, number], needs: Area): void {
+  p.parts.set(id, { title, at, needs });
+}
+/** Everything about a jack in the edge at this height, with the face `off` from the corner of the body. */
+function seat(s: Socket, line: Line, x: number, y: number): Socket {
+  if (s.dx) {
+    const at = Math.round(y / GRID) * GRID;
+    const e = edge(line, at, s.dx, 0, 18);
+    const out = (s.dx > 0 ? Math.ceil(e.out / GRID - 0.01) : Math.floor(e.out / GRID + 0.01)) * GRID;
+    return { ...s, x: out, y: at, neck: Math.abs(out - e.in) };
+  }
+  const at = Math.round(x / GRID) * GRID;
+  const e = edge(line, at, 0, s.dy, 18);
+  const out = (s.dy > 0 ? Math.ceil(e.out / GRID - 0.01) : Math.floor(e.out / GRID + 0.01)) * GRID;
+  return { ...s, x: at, y: out, neck: Math.abs(out - e.in) };
+}
+/** The room for the lettering of a jack in the side. */
+const lettering = (s: Socket): Area => {
+  const x = s.x - s.dx * (s.neck ?? 0);
+  return s.dx > 0 ? [x - 39, s.y - 9, x - 2, s.y + 9] : [x + 2, s.y - 9, x + 39, s.y + 9];
+};
+const box = (w: number, h: number): Line => [[0, 0], [w, 0], [w, h], [0, h]];
+const EDGE = 7;
+const grow = (a: Area): Area => [a[0] - EDGE, a[1] - EDGE, a[2] + EDGE, a[3] + EDGE];
+/** The smallest body of this shape that holds the whole face, for each face seen before. */
+const bodies = new Map<string, { w: number; h: number; x: number; y: number }>();
+function bodyFor(p: Piece, shape: ShapePoint[]): { w: number; h: number; x: number; y: number } {
+  const needs = p.parts.size ? [...p.parts.values()].map((q) => q.needs) : [[8, 8, p.w - 8, p.h - 8] as Area];
+  const key = JSON.stringify([shape, p.style.size, needs, p.w, p.h]);
+  const known = bodies.get(key);
+  if (known) return known;
+  let found = { w: p.w * 4, h: p.h * 4, x: p.w * 1.5, y: p.h * 1.5 };
+  search: for (let scale = Math.max(1, p.style.size ?? 1); scale < 4; scale += 0.04) {
+    const w = Math.round((p.w * scale) / GRID) * GRID;
+    const h = Math.round((p.h * scale) / GRID) * GRID;
+    const line = trace(shape, w, h);
+    const [mx, my] = [(w - p.w) / 2, (h - p.h) / 2];
+    for (let d = 0; d <= Math.max(mx, my) + 5; d += 5) {
+      for (const [x, y] of [[mx, my + d], [mx, my - d], [mx + d, my], [mx - d, my]] as const) {
+        if (x < 0 || y < 0 || x > 2 * mx || y > 2 * my) continue;
+        if (!needs.every((a) => holds(line, grow(moved(a, x, y))))) continue;
+        if (p.parts.size && p.sockets.some((s) => s.dx && needs.some((a) => !apart(lettering(seat(s, line, 0, s.y + y)), moved(a, x, y))))) continue;
+        found = { w, h, x, y };
+        break search;
+      }
+    }
+  }
+  if (bodies.size > 200) bodies.clear();
+  bodies.set(key, found);
+  return found;
+}
+/** Can this part stand here? The place is on the face, as in `Style.places`. */
+export function fits(p: Piece, id: string, at: [number, number]): boolean {
+  const self = p.parts.get(id);
+  if (!self) return false;
+  const line = p.outline ?? box(p.w, p.h);
+  const here = moved(self.needs, at[0] - self.at[0] + p.face.x, at[1] - self.at[1] + p.face.y);
+  if (!holds(line, grow(here).map((v, i) => (i < 2 ? v + 0.01 : v - 0.01)) as Area)) return false;
+  return p.sockets.every((s) => !s.dx || apart(lettering(s), here)) && [...p.parts].every(([other, q]) => other === id || apart(moved(q.needs, p.face.x, p.face.y), here));
+}
+/** Puts the face into its body: the shape around it, parts where a person wants them, and the jacks into the edge. */
+function finish(p: Piece): void {
+  const { style } = p;
+  // A case of its own form keeps its shape.
+  if (formOf(p).body || (!style.shape && !style.size && !style.places)) return;
+  const shape = style.shape ?? box(1, 1).map(([x, y]) => ({ x, y }));
+  const body = bodyFor(p, shape);
+  const line = trace(shape, body.w, body.h);
+  Object.assign(p, { w: body.w, h: body.h, face: { x: body.x, y: body.y } });
+  if (style.shape) p.outline = line;
+  for (const list of [p.words, p.controls, p.meters]) for (const q of list) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
+  p.rules = p.rules.map(([a, b, c, d]) => [a + body.x, b + body.y, c + body.x, d + body.y]);
+  // Jacks first, because the lettering of the others must stay clear of them.
+  p.sockets = p.sockets.map((s) => {
+    const own = style.places?.[`jack ${s.output ? 'out' : 'in'}`];
+    const put = (y: number) => seat(s, line, s.x + body.x, y + body.y);
+    const home = put(s.y);
+    const other = own && own[1] + body.y > 24 && own[1] + body.y < body.h - 24 ? put(own[1]) : home;
+    const free = [...p.parts.values()].every((q) => apart(lettering(other), moved(q.needs, body.x, body.y)));
+    return p.form === 'pedal' && free ? other : home;
+  });
+  for (const w of p.words) {
+    const s = w.part?.startsWith('jack ') ? p.sockets.find((q) => w.part === `jack ${q.output ? 'out' : 'in'}`) : null;
+    if (s) Object.assign(w, { x: s.x - s.dx * ((s.neck ?? 0) + 21), y: s.y });
+  }
+  for (const [id, q] of p.parts) {
+    const at = style.places?.[id];
+    if (!at || !fits(p, id, at)) continue;
+    const [dx, dy] = [at[0] - q.at[0], at[1] - q.at[1]];
+    for (const list of [p.words, p.controls, p.meters]) for (const one of list) if (one.part === id) Object.assign(one, { x: one.x + dx, y: one.y + dy });
+    p.parts.set(id, { ...q, at, needs: moved(q.needs, dx, dy) });
+  }
+}
+export const word = (p: Piece, text: string, x: number, y: number, size: number, more: Partial<Word> = {}): Word => ({ text, x, y, size, color: p.look.ink, ...more });
+export const socket = (id: string, x: number, y: number, dx: number, dy: number, output: boolean): Socket => ({ id, x, y, dx, dy, output });
+/** The block's own name, large. What kind it is stands above it, if the name does not say so. */
+export function heading(p: Piece, block: string, name: string, title: string, x: number, y: number, most: number, size: number): void {
+  p.names.set('name', { block });
+  p.words.push(fitted(word(p, name, x, y, size, { font: 'heavy', align: 'left', names: 'name', part: 'name' }), most, 12));
+  if (!name.toLowerCase().startsWith(title.toLowerCase())) p.words.push(word(p, title, x, y - size * 0.5 - 8, 9.5, { align: 'left', part: 'name', color: p.look.soft }));
+}
+export function knob(p: Piece, block: string, b: Block, path: string, spec: Param, x: number, y: number, r: number): void {
+  const value = valueOf(b, path, spec);
+  p.controls.push({ id: path, part: path, type: 'knob', x, y, r, length: 0, value: toTravel(spec, value) });
+  p.actions.set(path, { does: 'param', block, param: path, spec });
+  p.words.push(fitted(word(p, p.style.labels?.[path] ?? spec.title, x, y + r + 13, 9.5, { part: path }), 60, 7), word(p, say(spec, value), x, y + r + 24, 9.5, { part: path, color: p.look.soft }));
+}
+
+function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
+  const kind = m.kind(b.kind);
+  const app = b.kind === 'app-in' || b.kind === 'app-out';
+  if (app) p.h = 160;
+  const middle = app ? 60 : 140;
+  for (const port of kind?.ports ?? []) {
+    const out = port.direction === 'out';
+    p.sockets.push(socket(`${id}:${port.id}`, out ? p.w : 0, middle, out ? 1 : -1, 0, out));
+    p.words.push(fitted(word(p, p.style.labels?.[out ? 'jack out' : 'jack in'] ?? (out ? 'OUT' : 'IN'), out ? p.w - 21 : 21, middle, 8.5, { part: out ? 'jack out' : 'jack in', align: out ? 'right' : 'left' }), 18, 6));
+  }
+  if (app) {
+    p.meters.push({ id: 'level', part: 'level', x: b.kind === 'app-in' ? 20 : 52, y: 42, w: 128, h: 36, upright: false });
+    heading(p, id, b.name, title, 16, 124, 168, 26);
+    const x = b.kind === 'app-in' ? 20 : 52;
+    part(p, 'level', 'Level', [x, 42], [x - 5, 37, x + 133, 83]);
+    part(p, 'name', 'Name', [16, 124], [12, 96, 188, 140]);
+    return;
+  }
+  const knobs = (kind?.params ?? []).filter((q) => q.unit !== 'switch');
+  const top = Math.ceil(knobs.length / 2);
+  knobs.forEach((spec, i) => {
+    const upper = i < top;
+    const n = upper ? top : knobs.length - top;
+    const k = upper ? i : i - top;
+    const pitch = 62;
+    knob(p, id, b, spec.id, spec, 100 + (k - (n - 1) / 2) * pitch, upper ? 40 : 140, 20);
+    const [x, y] = [100 + (k - (n - 1) / 2) * pitch, upper ? 40 : 140];
+    part(p, spec.id, p.style.labels?.[spec.id] ?? spec.title, [x, y], [x - 30, y - 30, x + 30, y + 50]);
+  });
+  const on = kind?.params.find((q) => q.id === 'on');
+  if (on) {
+    p.controls.push({ id: 'on', part: 'on', type: 'foot', x: 166, y: 232, r: 18, length: 0, value: valueOf(b, 'on', on) >= 0.5 ? 1 : 0 });
+    p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
+    part(p, 'on', 'On and off', [166, 232], [146, 191, 186, 252]);
+  }
+  if (b.kind !== 'eq') part(p, 'meter', b.kind === 'compressor' ? 'Gain reduction' : 'Open or shut', [18, 236], [13, 231, 135, 249]);
+  if (b.kind !== 'eq') p.meters.push({ id: b.kind === 'compressor' ? 'reduction' : 'gate', part: 'meter', x: 18, y: 236, w: 112, h: 8, upright: false, reduction: b.kind === 'compressor' });
+  heading(p, id, b.name, title, 14, 214, 122, 25);
+  part(p, 'name', 'Name', [14, 214], [11, 191, 137, 230]);
+}
+
+/** The 828: a row for each jack in use, with its name, the channels behind it and its level. */
+function rack(p: Piece, list: [string, Block][], m: Mirror, title: string): void {
+  const input = p.kind === 'hardware-in';
+  const [HEAD, ROW] = [60, 40];
+  Object.assign(p, { form: 'rack', w: 340, h: HEAD + ROW * list.length + 12 });
+  p.words.push(word(p, title.toUpperCase(), input ? 18 : p.w - 18, 31, 22, { font: 'heavy', align: input ? 'left' : 'right' }));
+  const device = deviceOf(list[0]![1], m.devices);
+  if (!device || !/828/.test(`${device.id} ${device.name}`)) {
+    p.words.push(fitted(word(p, device ? device.name : 'Not connected', input ? p.w - 18 : 18, 31, 10, { align: input ? 'right' : 'left', color: device ? p.look.soft : rgb('#ff8a7a') }), 170, 9));
+  }
+  list.forEach(([id, b], i) => {
+    const y = HEAD + ROW * i + 20;
+    const flip = (x: number) => (input ? x : p.w - x);
+    p.rules.push([12, y - 20, p.w - 12, y - 20]);
+    p.sockets.push(socket(`${id}:${input ? 'out' : 'in'}`, input ? p.w : 0, y, input ? 1 : -1, 0, input));
+    p.names.set(id, { block: id });
+    p.words.push(fitted(word(p, b.name, flip(18), y, 13, { align: input ? 'left' : 'right', names: id }), 122, 10));
+    const channels = channelsOf(b);
+    p.controls.push({ id: `ch ${id}`, type: 'key', x: flip(172), y, r: 18, length: 29, value: 0 });
+    p.actions.set(`ch ${id}`, { does: 'settings', block: id });
+    p.words.push(word(p, channels.length ? channels.join('+') : 'pick', flip(172), y, 11, { color: rgb('#ffffff') }));
+    p.meters.push({ id, x: input ? 208 : p.w - 208 - 96, y: y - 7, w: 96, h: 14, upright: false });
+  });
+}

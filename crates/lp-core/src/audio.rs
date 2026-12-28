@@ -1,0 +1,1395 @@
+//! The connection to PipeWire: one node with all of LivePatch's channels, the
+//! devices that other apps see, and the links between them and the hardware.
+//!
+//! Everything here runs on the main thread, except [`process`]. PipeWire's
+//! callbacks only put an [`Event`] into a queue, so none of them runs into the
+//! middle of something else.
+
+use crate::cards::{self, Found, Line};
+use crate::compile::Endpoint;
+use crate::put_back::Note;
+use lp_graph::Renderer;
+use lp_protocol::{Card, Device, DeviceDirection, Settings};
+use pipewire as pw;
+use pw::link::LinkState;
+use pw::node::NodeState;
+use pw::permissions::{Permission, PermissionFlags};
+use pw::properties::PropertiesBox;
+use pw::proxy::{ProxyListener, ProxyT};
+use pw::spa::utils::dict::DictRef;
+use pw::registry::GlobalObject;
+use pw::types::ObjectType;
+use std::cell::UnsafeCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ptr;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+/// How many channels our node has at first in each direction. One that is not
+/// connected costs next to nothing. Adding some interrupts the sound for a moment.
+const PORTS: usize = 64;
+pub const MOST_PORTS: usize = 512;
+
+/// How long a link may take until it can carry sound.
+pub const PATIENCE: Duration = Duration::from_secs(1);
+
+/// The node names of our own devices begin with this.
+const OWN: &str = "livepatch.";
+
+/// What PipeWire's PulseAudio server shows while an app would find no output at all.
+/// It is made anew at once if it is hidden, for ever.
+const NO_DEVICE: &str = "auto_null";
+
+/// The node names of the devices on a sound card that is ours alone.
+const TAKEN: &str = "hardware.";
+
+/// What of the settings goes for the whole system.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Clock {
+    rate: Option<u32>,
+    quantum: Option<u32>,
+}
+
+impl From<&Settings> for Clock {
+    fn from(settings: &Settings) -> Self {
+        Self { rate: settings.rate, quantum: settings.quantum }
+    }
+}
+
+pub enum Event {
+    Global(GlobalObject<PropertiesBox>),
+    Gone(u32),
+    /// From PipeWire's metadata: the node name of a default device. `chosen`: the
+    /// one that somebody picked, which may not be there. Else the one in use.
+    Default { direction: DeviceDirection, chosen: bool, name: String },
+    /// From PipeWire's settings: the smallest buffer it allows, or the one it is
+    /// told to use.
+    Quantum { forced: bool, value: u32 },
+    /// From PipeWire's metadata: which device a stream was sent to.
+    Target { stream: u32, key: String, value: Option<String> },
+    /// From PipeWire's settings: the rate it uses if nobody asks for another.
+    Rate(u32),
+    /// All that there is on the sound cards that are ours alone.
+    Cards(Found),
+    /// An object that we made is gone or was refused. The number is ours.
+    Lost(u32, Option<String>),
+    /// A link that we made can carry sound now.
+    Ready(u32),
+    Running(bool),
+    Failed(String),
+    Disconnected(String),
+}
+
+/// Puts an event into the queue.
+pub type Tell = Rc<dyn Fn(Event)>;
+
+/// Written by the audio thread, read by the main thread.
+#[derive(Default)]
+pub struct Meter {
+    /// Share of the last cycle that was needed, as the bits of an f32.
+    load: AtomicU32,
+    overloads: AtomicU32,
+    skipped: AtomicU32,
+    cycles: AtomicU32,
+    rate: AtomicU32,
+    quantum: AtomicU32,
+}
+
+impl Meter {
+    pub fn load(&self) -> f32 {
+        f32::from_bits(self.load.load(Relaxed))
+    }
+    pub fn overloads(&self) -> u32 {
+        self.overloads.load(Relaxed)
+    }
+    pub fn skipped(&self) -> u32 {
+        self.skipped.load(Relaxed)
+    }
+    pub fn rate(&self) -> u32 {
+        self.rate.load(Relaxed)
+    }
+    pub fn quantum(&self) -> u32 {
+        self.quantum.load(Relaxed)
+    }
+}
+
+/// What the audio thread works with. Outlives every connection to PipeWire.
+struct Engine {
+    renderer: Renderer,
+    ports_in: Vec<*mut c_void>,
+    ports_out: Vec<*mut c_void>,
+    inputs: Vec<*const f32>,
+    outputs: Vec<*mut f32>,
+    meter: Arc<Meter>,
+    /// The clock of the cycle before, and where it should be in the next one.
+    clock: (u32, u64),
+}
+
+/// The graph's side that computes, to be handed to one connection after another.
+#[derive(Clone)]
+pub struct Sound(Rc<UnsafeCell<Engine>>);
+
+impl Sound {
+    pub fn new(renderer: Renderer) -> (Self, Arc<Meter>) {
+        let meter = Arc::<Meter>::default();
+        let engine = Engine {
+            renderer,
+            ports_in: Vec::new(),
+            ports_out: Vec::new(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            meter: meter.clone(),
+            clock: (0, 0),
+        };
+        (Self(Rc::new(UnsafeCell::new(engine))), meter)
+    }
+}
+
+/// A sound card that is not there, for work on the interface without PipeWire.
+pub struct Simulation {
+    at: f32,
+    inputs: Vec<Vec<f32>>,
+    outputs: Vec<Vec<f32>>,
+}
+
+impl Default for Simulation {
+    fn default() -> Self {
+        let silence = vec![vec![0.0; Self::FRAMES]; MOST_PORTS];
+        Self { at: 0.0, inputs: silence.clone(), outputs: silence }
+    }
+}
+
+impl Simulation {
+    const FRAMES: usize = 960;
+    pub const EVERY: Duration = Duration::from_millis(20);
+
+    /// A tone on every input that swells and fades, on each at another time.
+    /// What comes out goes nowhere.
+    pub fn cycle(&mut self, sound: &Sound) {
+        for (channel, input) in self.inputs.iter_mut().enumerate() {
+            let swell = (self.at * 0.8 + channel as f32 * 1.3).sin().max(0.0) * 0.6;
+            for (i, sample) in input.iter_mut().enumerate() {
+                let time = self.at + i as f32 / 48_000.0;
+                *sample = swell * (time * std::f32::consts::TAU * 110.0 * (channel % 5 + 1) as f32).sin();
+            }
+        }
+        self.at = (self.at + Self::FRAMES as f32 / 48_000.0) % 1000.0;
+        let inputs: Vec<_> = self.inputs.iter().map(|i| i.as_ptr()).collect();
+        let outputs: Vec<_> = self.outputs.iter_mut().map(|o| o.as_mut_ptr()).collect();
+        let started = Instant::now();
+        // SAFETY: there is no connection to PipeWire, so nobody else has it, and
+        // every buffer has that many samples.
+        let meter = unsafe {
+            let engine = &mut *sound.0.get();
+            engine.renderer.process(Self::FRAMES, 48_000, &inputs, &outputs);
+            &engine.meter
+        };
+        let load = started.elapsed().as_secs_f32() / Self::EVERY.as_secs_f32();
+        meter.load.store(load.to_bits(), Relaxed);
+        meter.rate.store(48_000, Relaxed);
+        meter.quantum.store(Self::FRAMES as u32, Relaxed);
+    }
+
+    pub fn cards(leave: &[String]) -> Found {
+        let card = |id: &str, name: &str, rates: &[u32]| Card {
+            id: id.into(),
+            name: name.into(),
+            taken: !leave.iter().any(|left| left == id),
+            rates: rates.to_vec(),
+        };
+        let cards = vec![
+            card("usb-MOTU_828", "828", &[44_100, 48_000, 88_200, 96_000, 176_400, 192_000]),
+            card("pci-0000_08_00.1", "HDA ATI HDMI", &[44_100, 48_000, 96_000, 192_000]),
+        ];
+        Found { lines: Vec::new(), cards }
+    }
+
+    pub fn devices() -> Vec<Device> {
+        let device = |id: &str, name: &str, direction, channels, is_default| Device {
+            id: id.into(),
+            name: name.into(),
+            direction,
+            channels: (0..channels).map(|i| format!("AUX{i}")).collect(),
+            is_default,
+        };
+        vec![
+            device("simulated.input.828", "828", DeviceDirection::Input, 22, true),
+            device("simulated.output.828", "828", DeviceDirection::Output, 24, true),
+            device("simulated.output.tv", "Television", DeviceDirection::Output, 2, false),
+        ]
+    }
+}
+
+/// What the patch asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Want {
+    pub endpoint: Endpoint,
+    /// First channel on our node.
+    pub first: usize,
+    /// What people see, for a device of our own.
+    pub title: String,
+}
+
+struct Port {
+    node: u32,
+    inwards: bool,
+    index: u32,
+    monitor: bool,
+    channel: String,
+}
+
+/// An object in PipeWire that exists because of us, and goes when this is dropped.
+struct Made<T> {
+    number: u32,
+    of: Vec<(&'static str, String)>,
+    // Before the object that it listens to.
+    _listener: ProxyListener,
+    object: T,
+}
+
+struct OwnNode {
+    // Before the object that it listens to.
+    _listener: pw::node::NodeListener,
+    made: Made<pw::node::Node>,
+}
+
+struct Link {
+    made: Made<pw::link::Link>,
+    since: Instant,
+    ready: bool,
+    _listener: pw::link::LinkListener,
+}
+
+/// Everything in here is gone from PipeWire when this is dropped.
+pub struct Audio {
+    nodes: BTreeMap<u32, PropertiesBox>,
+    ports: BTreeMap<u32, Port>,
+    /// The system's default devices, inputs and outputs: in use, and picked.
+    now: [String; 2],
+    chosen: [String; 2],
+    /// The last ones in use that were hardware.
+    pub real: [String; 2],
+    /// By node name.
+    devices: BTreeMap<String, OwnNode>,
+    /// The ones before of devices with a new title, until all have moved over.
+    retiring: Vec<OwnNode>,
+    /// By the stream and the key.
+    targets: BTreeMap<(u32, String), String>,
+    /// By the ports, from and to.
+    links: BTreeMap<(u32, u32), Link>,
+    next_number: u32,
+    /// How often in a row something was refused.
+    refusals: u32,
+    wants: Vec<Want>,
+    /// Runs also when no app plays or records.
+    awake: bool,
+    settings: Settings,
+    /// PipeWire's settings for the whole system, and what we have set there.
+    clock: Option<(u32, pw::metadata::MetadataListener, pw::metadata::Metadata)>,
+    clock_set: Clock,
+    pub least_quantum: u32,
+    pub forced_quantum: u32,
+    usual_rate: u32,
+    lines: Vec<Line>,
+    noted_hidden: bool,
+    /// Every other app, and what it is not to see.
+    apps: BTreeMap<u32, (pw::client::Client, BTreeSet<u32>)>,
+    // The rest goes in this order.
+    metadata: BTreeMap<u32, (pw::metadata::MetadataListener, pw::metadata::Metadata)>,
+    filter: Option<Filter>,
+    sound: Sound,
+    tell: Tell,
+    _registry_listener: pw::registry::Listener,
+    registry: pw::registry::RegistryRc,
+    _core_listener: pw::core::Listener,
+    core: pw::core::CoreRc,
+    _context: pw::context::ContextRc,
+}
+
+impl Audio {
+    #[allow(clippy::too_many_arguments)]
+    pub fn connect(
+        main: &pw::main_loop::MainLoopRc,
+        sound: Sound,
+        settings: Settings,
+        real: [String; 2],
+        lines: Vec<Line>,
+        tell: Tell,
+    ) -> Result<Self, pw::Error> {
+        let mut props = PropertiesBox::new();
+        props.insert("application.name", "LivePatch");
+        props.insert("application.id", "com.livepatch.core");
+        // Older releases ask for realtime only in this configuration. Newer
+        // ones do it in the usual one and may not have the file.
+        if std::path::Path::new("/usr/share/pipewire/client-rt.conf").exists() {
+            props.insert("config.name", "client-rt.conf");
+        }
+        let context = pw::context::ContextRc::new(main, Some(props))?;
+        let core = context.connect_rc(None)?;
+        let registry = core.get_registry_rc()?;
+        let on_error = tell.clone();
+        let core_listener = core
+            .add_listener_local()
+            .error(move |id, _, result, message| {
+                // Errors of single objects arrive at their own listeners.
+                if id == pw::core::PW_ID_CORE && result == -EPIPE {
+                    on_error(Event::Disconnected(message.into()));
+                }
+            })
+            .register();
+        let (on_global, on_gone) = (tell.clone(), tell.clone());
+        let registry_listener = registry
+            .add_listener_local()
+            .global(move |global| match global.type_ {
+                ObjectType::Node | ObjectType::Port | ObjectType::Metadata | ObjectType::Client => on_global(Event::Global(global.to_owned())),
+                _ => {}
+            })
+            .global_remove(move |id| on_gone(Event::Gone(id)))
+            .register();
+        let mut audio = Self {
+            nodes: BTreeMap::new(),
+            ports: BTreeMap::new(),
+            now: Default::default(),
+            chosen: Default::default(),
+            real,
+            devices: BTreeMap::new(),
+            retiring: Vec::new(),
+            targets: BTreeMap::new(),
+            links: BTreeMap::new(),
+            next_number: 1,
+            refusals: 0,
+            wants: Vec::new(),
+            awake: false,
+            settings,
+            clock: None,
+            clock_set: Clock::default(),
+            least_quantum: 0,
+            forced_quantum: 0,
+            usual_rate: 48_000,
+            noted_hidden: false,
+            apps: BTreeMap::new(),
+            lines,
+            metadata: BTreeMap::new(),
+            filter: None,
+            sound,
+            tell,
+            _registry_listener: registry_listener,
+            registry,
+            _core_listener: core_listener,
+            core,
+            _context: context,
+        };
+        audio.open(PORTS, PORTS)?;
+        Ok(audio)
+    }
+
+    fn open(&mut self, inputs: usize, outputs: usize) -> Result<(), pw::Error> {
+        self.links.clear();
+        // Before the next one, so that only one of them has the engine.
+        self.filter = None;
+        self.filter = Some(Filter::open(&self.core, &self.sound, inputs, outputs, &self.node_props(), self.tell.clone())?);
+        Ok(())
+    }
+
+    fn node_props(&self) -> [(&'static str, String); 2] {
+        [
+            // PipeWire only looks at `always-process` again when something else
+            // changes too. These two are the same to it, as it rounds down to a
+            // power of two.
+            ("node.latency", if self.awake { "257/48000" } else { "256/48000" }.into()),
+            ("node.always-process", self.awake.to_string()),
+        ]
+    }
+
+    fn update_node(&self) {
+        if let Some(filter) = &self.filter {
+            filter.update(&self.node_props());
+        }
+    }
+
+    /// Whether something in the system has changed that may ask for a [`Self::settle`].
+    pub fn handle(&mut self, event: Event) -> bool {
+        match event {
+            Event::Global(global) => return self.global(global),
+            Event::Gone(id) => {
+                self.metadata.remove(&id);
+                self.targets.retain(|(stream, _), _| *stream != id);
+                self.apps.remove(&id);
+                // PipeWire has forgotten it as well, and may give the number to something else.
+                for (_, hidden) in self.apps.values_mut() {
+                    hidden.remove(&id);
+                }
+                self.clock.take_if(|(of, ..)| *of == id);
+                return self.nodes.remove(&id).is_some() || self.ports.remove(&id).is_some();
+            }
+            Event::Default { direction, chosen: true, name } => self.chosen[direction as usize] = name,
+            Event::Default { direction, chosen: false, name } => self.now[direction as usize] = name,
+            Event::Rate(rate) => self.usual_rate = rate,
+            Event::Cards(found) => self.lines = found.lines,
+            Event::Target { stream, key, value: Some(value) } => {
+                self.targets.insert((stream, key), value);
+                return false;
+            }
+            Event::Target { stream, key, value: None } => {
+                self.targets.remove(&(stream, key));
+                return false;
+            }
+            Event::Quantum { forced: true, value } => self.forced_quantum = value,
+            Event::Quantum { forced: false, value } => self.least_quantum = value,
+            Event::Lost(number, refusal) => {
+                self.links.retain(|_, link| link.made.number != number);
+                self.devices.retain(|_, node| node.made.number != number);
+                self.retiring.retain(|node| node.made.number != number);
+                if let Some(why) = refusal {
+                    self.refusals += 1;
+                    // Once is normal: the device went while we were connecting to it.
+                    if self.refusals > 1 {
+                        eprintln!("PipeWire refused a connection or a device: {why}");
+                    }
+                }
+            }
+            Event::Ready(number) => {
+                self.links.values_mut().filter(|l| l.made.number == number).for_each(|l| l.ready = true);
+            }
+            Event::Running(_) => {}
+            Event::Failed(_) | Event::Disconnected(_) => return false,
+        }
+        true
+    }
+
+    fn global(&mut self, global: GlobalObject<PropertiesBox>) -> bool {
+        let id = global.id;
+        if global.type_ == ObjectType::Metadata {
+            let name = global.props.as_ref().and_then(|p| p.get("metadata.name"));
+            if !matches!(name, Some("default" | "settings")) {
+                return false;
+            }
+            let Ok(metadata) = self.registry.bind::<pw::metadata::Metadata, _>(&global) else { return false };
+            if name == Some("settings") {
+                let tell = self.tell.clone();
+                let listener = metadata
+                    .add_listener_local()
+                    .property(move |_, key, _, value| {
+                        if let (Some("clock.rate"), Some(rate)) = (key, value.and_then(|v| v.parse().ok())) {
+                            tell(Event::Rate(rate));
+                        }
+                        if let Some(key @ ("clock.min-quantum" | "clock.force-quantum")) = key {
+                            let value = value.and_then(|v| v.parse().ok()).unwrap_or(0);
+                            tell(Event::Quantum { forced: key == "clock.force-quantum", value });
+                        }
+                        0
+                    })
+                    .register();
+                self.clock = Some((id, listener, metadata));
+                self.clock_set = Clock::default();
+                self.set_clock(Clock::from(&self.settings));
+                return false;
+            }
+            let tell = self.tell.clone();
+            let listener = metadata
+                .add_listener_local()
+                .property(move |stream, key, _, value| {
+                    if let Some(key @ ("target.object" | "target.node")) = key {
+                        tell(Event::Target { stream, key: key.into(), value: value.map(Into::into) });
+                    }
+                    let (direction, chosen) = match key {
+                        Some("default.audio.source") => (DeviceDirection::Input, false),
+                        Some("default.audio.sink") => (DeviceDirection::Output, false),
+                        Some("default.configured.audio.source") => (DeviceDirection::Input, true),
+                        Some("default.configured.audio.sink") => (DeviceDirection::Output, true),
+                        _ => return 0,
+                    };
+                    let value: Option<serde_json::Value> = value.and_then(|v| serde_json::from_str(v).ok());
+                    let name = value.as_ref().and_then(|v| v.get("name")?.as_str()).unwrap_or_default();
+                    tell(Event::Default { direction, chosen, name: name.into() });
+                    0
+                })
+                .register();
+            self.metadata.insert(id, (listener, metadata));
+            return false;
+        }
+        if global.type_ == ObjectType::Client {
+            let name = global.props.as_ref().and_then(|p| p.get("application.name")).unwrap_or_default();
+            if sees_less(name) && let Ok(client) = self.registry.bind::<pw::client::Client, _>(&global) {
+                self.apps.insert(id, (client, BTreeSet::new()));
+                return true;
+            }
+            return false;
+        }
+        let Some(props) = global.props else { return false };
+        if global.type_ == ObjectType::Node {
+            self.nodes.insert(id, props);
+            return true;
+        }
+        let number = |key| props.get(key).and_then(|v| v.parse().ok());
+        let Some(node) = number("node.id") else { return false };
+        let port = Port {
+            node,
+            inwards: props.get("port.direction") == Some("in"),
+            index: number("port.id").unwrap_or(0),
+            monitor: props.get("port.monitor") == Some("true"),
+            channel: props.get("audio.channel").or(props.get("port.name")).unwrap_or_default().into(),
+        };
+        self.ports.insert(id, port);
+        true
+    }
+
+    /// Whether links may be removed.
+    ///
+    /// If one is removed while another one to the same device is still being set
+    /// up, that one never carries any sound (seen with PipeWire 1.0.5 and a forced
+    /// buffer size). One that takes too long is not waited for.
+    pub fn ready(&self) -> bool {
+        self.links.values().all(|link| link.ready || link.since.elapsed() >= PATIENCE)
+    }
+
+    /// When to try again what was refused.
+    pub fn refused(&self) -> bool {
+        self.refusals > 0
+    }
+
+    pub fn patience(&self) -> Duration {
+        Duration::from_millis(100 << self.refusals.min(6))
+    }
+
+    // ---- what is there -----------------------------------------------------
+
+    fn prop(&self, node: u32, key: &str) -> &str {
+        self.nodes.get(&node).and_then(|p| p.get(key)).unwrap_or_default()
+    }
+
+    /// The channels of a node, in order.
+    ///
+    /// What is played goes into the ports of a sink, and sound comes out of
+    /// those of a source. A sink also has outputs, with a copy of what is played
+    /// into it. That is what an app-in block wants and never what a microphone
+    /// is, so the class of the node decides. `port.monitor` does not: a virtual
+    /// source has that on its real outputs.
+    fn channels(&self, node: u32, direction: DeviceDirection) -> Vec<u32> {
+        let duplex = self.prop(node, "media.class") == "Audio/Duplex";
+        let inwards = direction == DeviceDirection::Output;
+        let fits = |p: &Port| p.node == node && p.inwards == inwards && !(duplex && p.monitor);
+        let mut ports: Vec<_> = self.ports.iter().filter(|(_, p)| fits(p)).collect();
+        ports.sort_by_key(|(_, port)| port.index);
+        ports.into_iter().map(|(id, _)| *id).collect()
+    }
+
+    /// Real devices, never our own.
+    fn hardware(&self, direction: DeviceDirection) -> impl Iterator<Item = u32> + '_ {
+        self.nodes.iter().filter_map(move |(&id, props)| {
+            // An "Internal" one is hidden from the desktop, and yet it is the
+            // one with all channels when a card is shown as many small devices.
+            let fits = matches!(
+                (direction, props.get("media.class")?),
+                (DeviceDirection::Output, "Audio/Sink" | "Audio/Sink/Internal")
+                    | (DeviceDirection::Input, "Audio/Source" | "Audio/Source/Virtual" | "Audio/Source/Internal")
+                    | (_, "Audio/Duplex")
+            );
+            let name = props.get("node.name")?;
+            (fits && !name.starts_with(OWN) && name != NO_DEVICE).then_some(id)
+        })
+    }
+
+    /// What "the default device" means in a patch.
+    ///
+    /// Never one of our own: making an app-in the system's default is the way to
+    /// send every app through the patch, and what comes out of the patch must
+    /// not go back into it. It is then the device that was the default before,
+    /// and not whichever PipeWire takes while ours are not there yet.
+    fn default(&self, direction: DeviceDirection) -> Option<u32> {
+        let name = if self.is_ours(direction) { &self.real } else { &self.now };
+        self.named(direction, &name[direction as usize]).or_else(|| self.best(direction))
+    }
+
+    fn best(&self, direction: DeviceDirection) -> Option<u32> {
+        self.hardware(direction)
+            .filter(|&id| {
+                self.prop(id, "node.name").starts_with(TAKEN) || !self.prop(id, "media.class").ends_with("/Internal")
+            })
+            .max_by_key(|&id| self.prop(id, "priority.session").parse().unwrap_or(0))
+    }
+
+    /// The device with this node name. A card has other names while it is ours
+    /// alone than when the session manager has it, and it is the same card.
+    fn named(&self, direction: DeviceDirection, name: &str) -> Option<u32> {
+        let find = |name: &str| self.hardware(direction).find(|&id| self.prop(id, "node.name") == name);
+        if name.is_empty() {
+            return None;
+        }
+        find(name)
+            .or_else(|| {
+                let line = self.lines.iter().find(|line| line.direction == direction && line.is_on_card_of(name))?;
+                find(&line.node_name())
+            })
+            .or_else(|| {
+                let kind = if direction == DeviceDirection::Input { "input" } else { "output" };
+                let (card, _) = name.strip_prefix(TAKEN)?.strip_prefix(kind)?.strip_prefix('.')?.rsplit_once('.')?;
+                let theirs = format!("alsa_{kind}.{card}.");
+                self.hardware(direction)
+                    .filter(|&id| self.prop(id, "node.name").starts_with(&theirs))
+                    .max_by_key(|&id| self.channels(id, direction).len())
+            })
+    }
+
+    /// Whether one of our devices is the system's default, or will be as soon as it is there.
+    fn is_ours(&self, direction: DeviceDirection) -> bool {
+        [&self.now, &self.chosen].iter().any(|names| names[direction as usize].starts_with(OWN))
+    }
+
+    fn find(&self, endpoint: &Endpoint) -> Option<u32> {
+        match endpoint {
+            // The newest: the one before may still be there, after a restart or
+            // when it has got another title. Its number in PipeWire is no sign of
+            // age, that is used again.
+            Endpoint::Own { direction, name, .. } => {
+                let name = own_node(*direction, name);
+                let all = self.nodes.iter().filter(|(_, p)| p.get("node.name") == Some(&name));
+                all.max_by_key(|(id, _)| self.serial(**id)).map(|(id, _)| *id)
+            }
+            Endpoint::Hardware { direction, device, .. } if device.is_empty() => self.default(*direction),
+            // Silent when it is not there. A mix that is meant for one device
+            // must not come out of whichever other one is left.
+            Endpoint::Hardware { direction, device, .. } => {
+                self.named(*direction, device)
+            }
+        }
+    }
+
+    /// Why a hardware endpoint can not work as it is set, if that is so.
+    pub fn complaint(&self, endpoint: &Endpoint) -> Option<String> {
+        let Endpoint::Hardware { direction, device, channels } = endpoint else { return None };
+        let Some(node) = self.find(endpoint) else {
+            return Some(if device.is_empty() {
+                "There is no device.".into()
+            } else {
+                format!("The device \"{device}\" is not connected.")
+            });
+        };
+        let there = self.channels(node, *direction).len();
+        // A device that has just arrived shows its channels a moment later.
+        let most = channels.iter().max().map_or(0, |c| c + 1);
+        (there > 0 && most > there)
+            .then(|| format!("The device has {there} channels at this rate, and channel {most} is asked for."))
+    }
+
+    pub fn list(&self) -> Vec<Device> {
+        let mut list = Vec::new();
+        for direction in [DeviceDirection::Input, DeviceDirection::Output] {
+            let default = self.default(direction);
+            for id in self.hardware(direction) {
+                let channels = self.channels(id, direction).iter().map(|p| self.ports[p].channel.clone()).collect();
+                let name = ["node.description", "node.nick", "node.name"].map(|key| self.prop(id, key));
+                list.push(Device {
+                    id: self.prop(id, "node.name").into(),
+                    name: tidy(name.into_iter().find(|n| !n.is_empty()).unwrap_or_default()),
+                    direction,
+                    channels,
+                    is_default: default == Some(id),
+                });
+            }
+        }
+        list.sort_by(|a, b| (a.direction, &a.name, &a.id).cmp(&(b.direction, &b.name, &b.id)));
+        list
+    }
+
+    // ---- what there should be ----------------------------------------------
+
+    /// Of two wants for the same device of our own, the first decides its form.
+    /// `awake`: also when no app plays or records.
+    pub fn want(&mut self, wants: Vec<Want>, awake: bool) -> Result<(), pw::Error> {
+        let mut needed = [0, 0];
+        for want in &wants {
+            let place = &mut needed[want.endpoint.direction() as usize];
+            *place = (*place).max(want.first + want.endpoint.channels());
+        }
+        self.wants = wants;
+        if awake != self.awake {
+            self.awake = awake;
+            self.update_node();
+        }
+        if let Some(Filter { inputs, outputs, .. }) = self.filter
+            && (needed[0] > inputs || needed[1] > outputs) {
+                let grow = |needed: usize, had: usize| needed.next_multiple_of(PORTS).max(had);
+                self.open(grow(needed[0], inputs), grow(needed[1], outputs))?;
+            }
+        self.settle();
+        Ok(())
+    }
+
+    pub fn set_settings(&mut self, settings: Settings) {
+        self.set_clock(Clock::from(&settings));
+        self.settings = settings;
+    }
+
+    /// Before the end. The next one to use the system finds it as it was.
+    pub fn release(&mut self) {
+        self.set_clock(Clock::default());
+        // The cards have to be free when others are told that they are.
+        self.links.clear();
+        self.devices.retain(|name, _| !name.starts_with(TAKEN));
+    }
+
+    /// The clock belongs to the whole system. Somebody who sets it here decides
+    /// that for all, and otherwise PipeWire does.
+    ///
+    /// Not with `node.force-rate`: another rate suspends all nodes, a suspended
+    /// node has no say, the rate goes back, and that suspends them all again,
+    /// for ever and without a sound (seen with PipeWire 1.4.7).
+    fn set_clock(&mut self, settings: Clock) {
+        let Some((_, _, clock)) = &self.clock else { return };
+        if settings != Clock::default() {
+            Note::Clock.write();
+        }
+        for (key, value, had) in [
+            ("clock.force-rate", settings.rate, self.clock_set.rate),
+            ("clock.force-quantum", settings.quantum, self.clock_set.quantum),
+        ] {
+            if value != had {
+                clock.set_property(0, key, None, Some(&value.unwrap_or(0).to_string()));
+            }
+        }
+        self.clock_set = settings;
+        if settings == Clock::default() {
+            Note::Clock.remove();
+        }
+    }
+
+    /// Makes devices and links what they should be.
+    pub fn settle(&mut self) {
+        for direction in [DeviceDirection::Input, DeviceDirection::Output] {
+            let now = &self.now[direction as usize];
+            let chosen = &self.chosen[direction as usize];
+            if self.is_ours(direction) {
+                continue;
+            }
+            // While the cards are ours, whatever is left is in use instead.
+            if self.named(direction, chosen).is_some() {
+                self.real[direction as usize] = chosen.clone();
+            } else if self.lines.is_empty() && self.named(direction, now).is_some() {
+                self.real[direction as usize] = now.clone();
+            }
+        }
+        let number = self.next_number;
+        self.settle_devices();
+        self.settle_links();
+        self.retire();
+        self.hide();
+        if self.next_number == number {
+            // Nothing is missing, so nothing was refused the last time.
+            self.refusals = 0;
+        }
+    }
+
+    /// Apps that use JACK or PipeWire itself see all nodes, whatever their class
+    /// says. The cards, and our own node with its many channels, are not theirs.
+    /// These go with us, so nothing stays hidden after us.
+    ///
+    /// What is on no sound card, such as a loudspeaker with Bluetooth or in the
+    /// network, cannot be taken from the session manager. So nobody sees it, and
+    /// `--put-back` shows it again.
+    fn hide(&mut self) {
+        let ours = self.filter.as_ref().and_then(Filter::node);
+        let others: BTreeSet<u32> = [DeviceDirection::Input, DeviceDirection::Output]
+            .into_iter()
+            .flat_map(|direction| self.hardware(direction))
+            .filter(|&id| !self.is_left(self.prop(id, "node.name")))
+            .collect();
+        if others.iter().any(|&id| !self.prop(id, "node.name").starts_with(TAKEN)) && !self.noted_hidden {
+            self.noted_hidden = true;
+            Note::Hidden.write();
+        }
+        let node = |id: u32| Some(id) == ours || others.contains(&id);
+        let nodes = self.nodes.keys().copied().filter(|&id| node(id));
+        let ports = self.ports.iter().filter(|(_, port)| node(port.node)).map(|(&id, _)| id);
+        let hidden: BTreeSet<u32> = nodes.chain(ports).collect();
+        for (client, had) in self.apps.values_mut() {
+            let new: Vec<_> = hidden.difference(had).map(|&id| Permission::new(id, PermissionFlags::empty())).collect();
+            if !new.is_empty() {
+                client.update_permissions(&new);
+                had.extend(&hidden);
+            }
+        }
+    }
+
+    /// Whether this node of the session manager is on a card that other apps keep.
+    fn is_left(&self, name: &str) -> bool {
+        self.settings.leave.iter().any(|id| cards::is_on_card(name, DeviceDirection::Input, id) || cards::is_on_card(name, DeviceDirection::Output, id))
+    }
+
+    /// Sends whoever uses a device with an old title to the one with the new title,
+    /// once that is connected.
+    fn retire(&mut self) {
+        if self.retiring.is_empty() || !self.ready() {
+            return;
+        }
+        let Some(pairs) = self.retired() else { return };
+        let mut moves = Vec::new();
+        for (before, new) in pairs {
+            for ((stream, key), value) in &self.targets {
+                let (was, is) = if key == "target.object" {
+                    (self.prop(before, "object.serial").to_string(), self.prop(new, "object.serial").to_string())
+                } else {
+                    (before.to_string(), new.to_string())
+                };
+                if *value == was {
+                    moves.push((*stream, key.clone(), is));
+                }
+            }
+        }
+        for (_, metadata) in self.metadata.values() {
+            for (stream, key, value) in &moves {
+                metadata.set_property(*stream, key, Some("Spa:Id"), Some(value));
+            }
+        }
+        // What is there without having been sent there finds the new one by its name.
+        self.retiring.clear();
+    }
+
+    /// The devices with an old title, each with the one that takes its place. None
+    /// if one of those is not connected yet.
+    fn retired(&self) -> Option<Vec<(u32, u32)>> {
+        let mut pairs = Vec::new();
+        for old in &self.retiring {
+            let name = value_of(&old.made.of, "node.name");
+            let mut all: Vec<u32> = self.nodes.keys().copied().filter(|&id| Some(self.prop(id, "node.name")) == name).collect();
+            all.sort_by_key(|&id| self.serial(id));
+            let new = all.pop()?;
+            if all.is_empty() || !self.is_connected(new) {
+                return None;
+            }
+            pairs.extend(all.into_iter().map(|before| (before, new)));
+        }
+        Some(pairs)
+    }
+
+    fn retiring_ports(&self) -> Vec<u32> {
+        let names: Vec<&str> = self.retiring.iter().filter_map(|node| value_of(&node.made.of, "node.name")).collect();
+        let nodes = self.nodes.keys().copied().filter(|&id| names.contains(&self.prop(id, "node.name")));
+        nodes.flat_map(|id| [DeviceDirection::Input, DeviceDirection::Output].map(|way| self.channels(id, way))).flatten().collect()
+    }
+
+    /// Whether all channels of one of our own devices are linked with us.
+    fn is_connected(&self, node: u32) -> bool {
+        let linked = |port: u32| self.links.keys().any(|&(from, to)| from == port || to == port);
+        let direction = if self.prop(node, "media.class") == "Audio/Sink" { DeviceDirection::Input } else { DeviceDirection::Output };
+        let ports = self.channels(node, direction);
+        !ports.is_empty() && ports.into_iter().all(linked)
+    }
+
+    /// Goes up with every object, and is never used again.
+    fn serial(&self, id: u32) -> u64 {
+        self.prop(id, "object.serial").parse().unwrap_or(0)
+    }
+
+    fn settle_devices(&mut self) {
+        let mut wanted: BTreeMap<String, Vec<(&'static str, String)>> = BTreeMap::new();
+        for want in &self.wants {
+            let Endpoint::Own { direction, name, channels } = &want.endpoint else { continue };
+            let title = &want.title;
+            let node = own_node(*direction, name);
+            let of = vec![
+                ("factory.name", "support.null-audio-sink".into()),
+                ("node.name", node.clone()),
+                ("node.description", title.clone()),
+                ("media.class", if *direction == DeviceDirection::Input { "Audio/Sink" } else { "Audio/Source/Virtual" }.into()),
+                ("audio.channels", channels.to_string()),
+                ("audio.position", positions(*channels).into()),
+                // What says "true" here, KDE hides from its lists of devices.
+                ("node.virtual", "false".into()),
+                // Rather than any device that is not on a sound card, such as a
+                // loudspeaker in the network, which nobody picked.
+                ("priority.session", "3000".into()),
+                // Makes the volume that an app or the desktop shows for it work.
+                ("monitor.channel-volumes", "true".into()),
+                // It goes with us. Apps then use the real device again, and do
+                // not play to nobody.
+                ("object.linger", "false".into()),
+            ];
+            wanted.entry(node).or_insert(of);
+        }
+        let rate = self.settings.rate.unwrap_or(self.usual_rate);
+        for line in &self.lines {
+            // The session manager is still putting its own away.
+            if self.nodes.values().any(|p| p.get("node.name").is_some_and(|name| line.is_on_card_of(name))) {
+                continue;
+            }
+            if let Some(form) = line.form(rate) {
+                wanted.insert(line.node_name(), hardware_node(line, form));
+            }
+        }
+        for (name, node) in std::mem::take(&mut self.devices) {
+            match wanted.get(&name) {
+                Some(of) if *of == node.made.of => drop(self.devices.insert(name, node)),
+                // Only the title is another. PipeWire cannot change that, so there
+                // is a new device in its place, and nobody is to notice.
+                Some(of) if name.starts_with(OWN) && same_but_title(of, &node.made.of) => self.retiring.push(node),
+                _ => {}
+            }
+        }
+        // The block may be gone again before its new device was there.
+        self.retiring.retain(|old| value_of(&old.made.of, "node.name").is_some_and(|name| wanted.contains_key(name)));
+        for (name, of) in wanted {
+            if !self.devices.contains_key(&name)
+                && let Some(made) = self.make::<pw::node::Node>("adapter", of) {
+                    let (tell, number) = (self.tell.clone(), made.number);
+                    let listener = made
+                        .object
+                        .add_listener_local()
+                        .info(move |info| {
+                            if let NodeState::Error(why) = info.state() {
+                                tell(Event::Lost(number, Some(why.into())));
+                            }
+                        })
+                        .register();
+                    self.devices.insert(name, OwnNode { _listener: listener, made });
+                }
+        }
+    }
+
+    fn settle_links(&mut self) {
+        let mut wanted = BTreeSet::new();
+        let ours = self.filter.as_ref().and_then(Filter::node);
+        if let Some(ours) = ours {
+            // Our node as others see it: they play into what comes in.
+            let ours_in = self.channels(ours, DeviceDirection::Output);
+            let ours_out = self.channels(ours, DeviceDirection::Input);
+            for want in &self.wants {
+                let Some(node) = self.find(&want.endpoint) else { continue };
+                let theirs = self.channels(node, want.endpoint.direction());
+                for place in 0..want.endpoint.channels() {
+                    let channel = match &want.endpoint {
+                        Endpoint::Own { .. } => place,
+                        Endpoint::Hardware { channels, .. } => channels[place],
+                    };
+                    let Some(&theirs) = theirs.get(channel) else { continue };
+                    let link = match want.endpoint.direction() {
+                        DeviceDirection::Input => ours_in.get(want.first + place).map(|&to| (theirs, to)),
+                        DeviceDirection::Output => ours_out.get(want.first + place).map(|&from| (from, theirs)),
+                    };
+                    wanted.extend(link);
+                }
+            }
+        }
+        for &link in &wanted {
+            if !self.links.contains_key(&link) {
+                let of = vec![
+                    ("link.output.port", link.0.to_string()),
+                    ("link.input.port", link.1.to_string()),
+                    ("object.linger", "false".into()),
+                ];
+                if let Some(made) = self.make::<pw::link::Link>("link-factory", of) {
+                    let (tell, number) = (self.tell.clone(), made.number);
+                    let listener = made
+                        .object
+                        .add_listener_local()
+                        .info(move |info| {
+                            if matches!(info.state(), LinkState::Paused | LinkState::Active) {
+                                tell(Event::Ready(number));
+                            }
+                        })
+                        .register();
+                    self.links.insert(link, Link { made, since: Instant::now(), ready: false, _listener: listener });
+                }
+            }
+        }
+        if self.ready() {
+            // One with an old title goes on until the new one is connected.
+            let old: Vec<u32> = if self.retired().is_none() { self.retiring_ports() } else { Vec::new() };
+            self.links.retain(|link, _| wanted.contains(link) || old.contains(&link.0) || old.contains(&link.1));
+        }
+    }
+
+    fn make<T: ProxyT + ObjectOf>(&mut self, factory: &str, of: Vec<(&'static str, String)>) -> Option<Made<T>> {
+        let mut props = PropertiesBox::new();
+        for (key, value) in &of {
+            props.insert(*key, value.as_str());
+        }
+        let object: T = self.core.create_object(factory, &props).ok()?;
+        let number = self.next_number;
+        self.next_number += 1;
+        let (removed, refused) = (self.tell.clone(), self.tell.clone());
+        let listener = object
+            .proxy()
+            .add_listener_local()
+            .removed(move || removed(Event::Lost(number, None)))
+            .error(move |_, _, message| refused(Event::Lost(number, Some(message.into()))))
+            .register();
+        Some(Made { number, of, _listener: listener, object })
+    }
+}
+
+/// Connects for a moment, to undo what a core left behind. `each` gets everything
+/// there is in PipeWire, and `then` runs once it has seen all of it.
+fn visit(each: impl Fn(&pw::registry::RegistryRc, &GlobalObject<&DictRef>) + 'static, then: impl FnOnce()) {
+    let visit = || -> Result<(), pw::Error> {
+        pw::init();
+        let main = pw::main_loop::MainLoopRc::new(None)?;
+        let context = pw::context::ContextRc::new(&main, None)?;
+        let core = context.connect_rc(None)?;
+        let registry = core.get_registry_rc()?;
+        let _listener = registry
+            .add_listener_local()
+            .global({
+                let registry = registry.clone();
+                move |global| each(&registry, global)
+            })
+            .register();
+        let turn = || -> Result<(), pw::Error> {
+            let reached = Rc::new(std::cell::Cell::new(None));
+            let _listener = core
+                .add_listener_local()
+                .done({
+                    let reached = reached.clone();
+                    move |_, seq| reached.set(Some(seq))
+                })
+                .register();
+            let last = core.sync(0)?;
+            // It may be PipeWire that has crashed. Then there is nothing to undo.
+            let until = Instant::now() + Duration::from_secs(1);
+            while reached.get() != Some(last) && Instant::now() < until {
+                main.loop_().iterate(pw::loop_::Timeout::Finite(Duration::from_millis(20)));
+            }
+            Ok(())
+        };
+        turn()?;
+        then();
+        turn()
+    };
+    if let Err(error) = visit() {
+        eprintln!("PipeWire could not be put back as it was: {error}");
+    }
+}
+
+/// Leaves rate and buffer size to PipeWire again, after a core that could not.
+pub fn free_clock() {
+    let found = Rc::new(std::cell::RefCell::new(None));
+    let each = {
+        let found = found.clone();
+        move |registry: &pw::registry::RegistryRc, global: &GlobalObject<&DictRef>| {
+            let name = global.props.and_then(|p| p.get("metadata.name"));
+            if global.type_ == ObjectType::Metadata && name == Some("settings") {
+                *found.borrow_mut() = registry.bind::<pw::metadata::Metadata, _>(global).ok();
+            }
+        }
+    };
+    visit(each, || {
+        // The handles must not outlive the connection.
+        if let Some(clock) = found.take() {
+            for key in ["clock.force-rate", "clock.force-quantum"] {
+                clock.set_property(0, key, None, Some("0"));
+            }
+        }
+    });
+}
+
+/// Lets all apps see everything again that [`Audio::hide`] took from them.
+pub fn show_all() {
+    type Found = (Vec<pw::client::Client>, Vec<Permission>);
+    let found = Rc::new(std::cell::RefCell::new(Found::default()));
+    let each = {
+        let found = found.clone();
+        move |registry: &pw::registry::RegistryRc, global: &GlobalObject<&DictRef>| {
+            let (clients, things) = &mut *found.borrow_mut();
+            match global.type_ {
+                ObjectType::Client if global.props.and_then(|p| p.get("application.name")).is_some_and(sees_less) => {
+                    clients.extend(registry.bind::<pw::client::Client, _>(global));
+                }
+                // "All bits" takes an exception away, so that the usual rights count.
+                ObjectType::Node | ObjectType::Port => {
+                    things.push(Permission::new(global.id, PermissionFlags::from_bits_retain(u32::MAX)));
+                }
+                _ => {}
+            }
+        }
+    };
+    visit(each, || {
+        let (clients, things) = found.take();
+        for client in clients {
+            client.update_permissions(&things);
+        }
+    });
+}
+
+fn value_of<'a>(props: &'a [(&'static str, String)], key: &str) -> Option<&'a str> {
+    props.iter().find(|(one, _)| *one == key).map(|(_, value)| value.as_str())
+}
+
+/// The session manager has to know everything, and so do the tools that look for
+/// faults.
+fn sees_less(app: &str) -> bool {
+    !["WirePlumber", "pw-", "LivePatch"].iter().any(|knows| app.starts_with(knows))
+}
+
+/// What both kinds of objects that we make have in common.
+trait ObjectOf {
+    fn proxy(&self) -> &pw::proxy::Proxy;
+}
+
+impl ObjectOf for pw::node::Node {
+    fn proxy(&self) -> &pw::proxy::Proxy {
+        self.upcast_ref()
+    }
+}
+
+impl ObjectOf for pw::link::Link {
+    fn proxy(&self) -> &pw::proxy::Proxy {
+        self.upcast_ref()
+    }
+}
+
+/// Plays into a sound card, or records from it, without a session manager.
+fn hardware_node(line: &Line, (rate, channels): (u32, u32)) -> Vec<(&'static str, String)> {
+    let input = line.direction == DeviceDirection::Input;
+    let position = match channels {
+        1 => "MONO".into(),
+        2 => "FL,FR".into(),
+        _ => (0..channels).map(|i| format!("AUX{i}")).collect::<Vec<_>>().join(","),
+    };
+    vec![
+        ("factory.name", if input { "api.alsa.pcm.source" } else { "api.alsa.pcm.sink" }.into()),
+        ("node.name", line.node_name()),
+        ("node.description", line.name.clone()),
+        // Apps and the desktop do not list this kind.
+        ("media.class", if input { "Audio/Source/Internal" } else { "Audio/Sink/Internal" }.into()),
+        ("api.alsa.path", format!("hw:{},{}", line.card, line.device)),
+        ("api.alsa.pcm.card", line.card.to_string()),
+        // In and out of one card run on one clock. Without this, PipeWire takes
+        // them for two and resamples every channel of one of them.
+        ("clock.name", format!("api.alsa.{}", line.card)),
+        ("api.alsa.pcm.stream", if input { "capture" } else { "playback" }.into()),
+        ("audio.rate", rate.to_string()),
+        ("audio.channels", channels.to_string()),
+        ("audio.position", position),
+        ("adapter.auto-port-config", "{ mode = dsp monitor = false control = false position = preserve }".into()),
+        ("priority.session", line.rank.to_string()),
+        // One of these gives the time to all others. As in the session manager,
+        // that is an input if there is one.
+        ("priority.driver", (line.rank + if input { 2000 } else { 1000 }).to_string()),
+        // Nobody else would put it to sleep.
+        ("node.pause-on-idle", "true".into()),
+        ("object.linger", "false".into()),
+    ]
+}
+
+fn same_but_title(a: &[(&str, String)], b: &[(&str, String)]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a == b || (a.0 == b.0 && a.0 == "node.description"))
+}
+
+/// PipeWire writes into the name of a card that its usual channels do not fit
+/// the rate it runs at. All of its channels work here, so that is no error.
+fn tidy(name: &str) -> String {
+    name.replace("[ALSA UCM error]", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The node name of one of our devices. Made from the block's name only, so that
+/// apps find it again, also in another patch with a block of that name.
+fn own_node(direction: DeviceDirection, name: &str) -> String {
+    let kind = if direction == DeviceDirection::Input { "output" } else { "microphone" };
+    let mut node = format!("{OWN}{kind}.");
+    for byte in name.to_lowercase().bytes() {
+        if byte.is_ascii_alphanumeric() || byte == b'-' {
+            node.push(byte as char);
+        } else {
+            node.push_str(&format!("_{byte:02x}"));
+        }
+    }
+    node
+}
+
+/// What stands for which channel, so that apps know how to use them.
+fn positions(channels: usize) -> &'static str {
+    match channels {
+        1 => "MONO",
+        2 => "FL,FR",
+        3 => "FL,FR,FC",
+        4 => "FL,FR,RL,RR",
+        5 => "FL,FR,FC,RL,RR",
+        6 => "FL,FR,FC,LFE,RL,RR",
+        7 => "FL,FR,FC,LFE,RC,SL,SR",
+        _ => "FL,FR,FC,LFE,RL,RR,SL,SR",
+    }
+}
+
+const EPIPE: c_int = 32;
+
+/// Our node.
+struct Filter {
+    raw: ptr::NonNull<pw::sys::pw_filter>,
+    hook: Box<libspa_sys::spa_hook>,
+    inputs: usize,
+    outputs: usize,
+    // PipeWire has the addresses of these two, and it is done with them when
+    // `drop` has destroyed the filter.
+    _events: Box<pw::sys::pw_filter_events>,
+    _data: Box<Data>,
+}
+
+struct Data {
+    /// For the audio thread only, as long as the filter exists.
+    sound: Sound,
+    /// For the main thread only.
+    tell: Tell,
+}
+
+impl Filter {
+    /// No other filter with the same `sound` may exist.
+    fn open(
+        core: &pw::core::CoreRc,
+        sound: &Sound,
+        inputs: usize,
+        outputs: usize,
+        more: &[(&str, String)],
+        tell: Tell,
+    ) -> Result<Self, pw::Error> {
+        let mut props = PropertiesBox::new();
+        for (key, value) in [
+            ("node.name", "LivePatch"),
+            ("node.description", "LivePatch"),
+            ("media.type", "Audio"),
+            ("media.category", "Filter"),
+            ("media.role", "DSP"),
+            // Being linked to it is no reason for a device to run.
+            ("node.passive", "true"),
+        ] {
+            props.insert(key, value);
+        }
+        for (key, value) in more {
+            props.insert(*key, value.as_str());
+        }
+        let events = Box::new(pw::sys::pw_filter_events {
+            version: pw::sys::PW_VERSION_FILTER_EVENTS,
+            state_changed: Some(state_changed),
+            process: Some(process),
+            // SAFETY: a struct of a number and callbacks that may be missing.
+            ..unsafe { std::mem::zeroed() }
+        });
+        let data = Box::new(Data { sound: sound.clone(), tell });
+        // SAFETY: the core is connected and the properties are given away.
+        let raw = unsafe { pw::sys::pw_filter_new(core.as_raw_ptr(), c"LivePatch".as_ptr(), props.into_raw()) };
+        let raw = ptr::NonNull::new(raw).ok_or(pw::Error::CreationFailed)?;
+        // SAFETY: zeroed is how a hook starts.
+        let mut filter = Self { raw, hook: Box::new(unsafe { std::mem::zeroed() }), inputs, outputs, _events: events, _data: data };
+        // SAFETY: hook, events and data stay where they are until the filter is destroyed.
+        unsafe {
+            let data = ptr::from_ref(&*filter._data).cast_mut().cast();
+            pw::sys::pw_filter_add_listener(raw.as_ptr(), &mut *filter.hook, &*filter._events, data);
+        }
+        // SAFETY: the audio thread gets to it with `pw_filter_connect`, and the
+        // filter before this one is gone.
+        let engine = unsafe { &mut *sound.0.get() };
+        engine.ports_in = filter.ports(libspa_sys::SPA_DIRECTION_INPUT, "in", inputs)?;
+        engine.ports_out = filter.ports(libspa_sys::SPA_DIRECTION_OUTPUT, "out", outputs)?;
+        engine.inputs = vec![ptr::null(); inputs];
+        engine.outputs = vec![ptr::null_mut(); outputs];
+        let flags = pw::sys::pw_filter_flags_PW_FILTER_FLAG_RT_PROCESS;
+        // SAFETY: no parameters are given.
+        if unsafe { pw::sys::pw_filter_connect(raw.as_ptr(), flags, ptr::null_mut(), 0) } < 0 {
+            return Err(pw::Error::CreationFailed);
+        }
+        Ok(filter)
+    }
+
+    fn ports(&self, direction: u32, name: &str, count: usize) -> Result<Vec<*mut c_void>, pw::Error> {
+        let port = |i| {
+            let mut props = PropertiesBox::new();
+            props.insert("format.dsp", "32 bit float mono audio");
+            props.insert("port.name", format!("{name}_{}", i + 1));
+            // SAFETY: the filter exists, and the properties are given away.
+            let port = unsafe {
+                pw::sys::pw_filter_add_port(
+                    self.raw.as_ptr(),
+                    direction,
+                    pw::sys::pw_filter_port_flags_PW_FILTER_PORT_FLAG_MAP_BUFFERS,
+                    0,
+                    props.into_raw(),
+                    ptr::null_mut(),
+                    0,
+                )
+            };
+            if port.is_null() { Err(pw::Error::CreationFailed) } else { Ok(port) }
+        };
+        (0..count).map(port).collect()
+    }
+
+    /// Its number in the system, which it gets a moment after it was opened.
+    fn node(&self) -> Option<u32> {
+        // SAFETY: the filter exists.
+        let id = unsafe { pw::sys::pw_filter_get_node_id(self.raw.as_ptr()) };
+        (id != u32::MAX).then_some(id)
+    }
+
+    fn update(&self, props: &[(&str, String)]) {
+        let mut dict = PropertiesBox::new();
+        for (key, value) in props {
+            dict.insert(*key, value.as_str());
+        }
+        // SAFETY: the filter exists and copies what it is given.
+        unsafe { pw::sys::pw_filter_update_properties(self.raw.as_ptr(), ptr::null_mut(), dict.dict().as_raw_ptr()) };
+    }
+}
+
+impl Drop for Filter {
+    fn drop(&mut self) {
+        // SAFETY: both were set up in `open`. `process` is not running any more
+        // when destroying returns.
+        unsafe {
+            libspa_sys::spa_hook_remove(&mut *self.hook);
+            pw::sys::pw_filter_destroy(self.raw.as_ptr());
+        }
+    }
+}
+
+unsafe extern "C" fn state_changed(data: *mut c_void, _: pw::sys::pw_filter_state, state: pw::sys::pw_filter_state, error: *const c_char) {
+    // SAFETY: `Filter::open` gave it, and only `sound` belongs to the audio thread.
+    let tell = unsafe { &(*data.cast::<Data>()).tell };
+    if state == pw::sys::pw_filter_state_PW_FILTER_STATE_ERROR {
+        // SAFETY: null or a string, says PipeWire.
+        let why = if error.is_null() { "unknown".into() } else { unsafe { CStr::from_ptr(error) }.to_string_lossy() };
+        tell(Event::Failed(why.into()));
+    } else {
+        tell(Event::Running(state == pw::sys::pw_filter_state_PW_FILTER_STATE_STREAMING));
+    }
+}
+
+/// One cycle, on PipeWire's realtime thread. Allocates nothing and waits for nothing.
+unsafe extern "C" fn process(data: *mut c_void, position: *mut libspa_sys::spa_io_position) {
+    // SAFETY: given by PipeWire for this call.
+    let Some(position) = (unsafe { position.as_ref() }) else { return };
+    let started = Instant::now();
+    let (frames, rate) = (position.clock.duration as u32, position.clock.rate.denom);
+    if frames == 0 || rate == 0 {
+        return;
+    }
+    // SAFETY: nobody else touches the engine as long as the filter exists.
+    let engine = unsafe { &mut *(*data.cast::<Data>()).sound.0.get() };
+    // SAFETY: the ports are those of this filter. Null comes back for a port
+    // that is not linked. Otherwise it has room for `frames` samples.
+    unsafe {
+        for (to, &port) in engine.inputs.iter_mut().zip(&engine.ports_in) {
+            *to = pw::sys::pw_filter_get_dsp_buffer(port, frames).cast();
+        }
+        for (to, &port) in engine.outputs.iter_mut().zip(&engine.ports_out) {
+            *to = pw::sys::pw_filter_get_dsp_buffer(port, frames).cast();
+        }
+        engine.renderer.process(frames as usize, rate, &engine.inputs, &engine.outputs);
+    }
+    let meter = &engine.meter;
+    let load = started.elapsed().as_secs_f32() * rate as f32 / frames as f32;
+    meter.load.store(load.to_bits(), Relaxed);
+    if load > 1.0 {
+        meter.overloads.fetch_add(1, Relaxed);
+    }
+    // After a sleep the clock is further on, or another one.
+    let (clock, was) = (&position.clock, engine.clock);
+    let missing = clock.position.wrapping_sub(was.1);
+    if clock.id == was.0 && missing > 0 && missing <= 8 * clock.duration {
+        meter.skipped.fetch_add((missing / clock.duration) as u32, Relaxed);
+    }
+    engine.clock = (clock.id, clock.position.wrapping_add(clock.duration));
+    meter.rate.store(rate, Relaxed);
+    meter.quantum.store(frames, Relaxed);
+    meter.cycles.fetch_add(1, Relaxed);
+}

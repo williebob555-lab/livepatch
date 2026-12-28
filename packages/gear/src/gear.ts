@@ -1,0 +1,133 @@
+/* What this package is told to draw. Places are in units, counted from the gear's upper left corner. */
+import type { Material, Object3D } from 'three';
+import { MM, type Look, type Rgb } from './looks.ts';
+import type { Line } from './outline.ts';
+
+export interface Control {
+  /** Unique within its gear. */
+  id: string;
+  /** Moves together with everything else of the same part. */
+  part?: string;
+  type: 'knob' | 'fader' | 'key' | 'foot';
+  x: number;
+  y: number;
+  /** Radius of a knob, or half the width of a key. */
+  r: number;
+  /** Travel of a fader, or the height of a key. */
+  length: number;
+  /** Where it stands, 0 to 1. */
+  value: number;
+  /** Colour of a key that is on, or of what is white in its model. */
+  lit?: Rgb;
+  /** One of the form's own parts, instead of the usual one of its type. */
+  model?: string;
+  /** Where a fader has printed marks, 0 to 1. */
+  marks?: number[];
+}
+export interface Socket {
+  id: string;
+  /** On the edge, and the way it faces. */
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  output: boolean;
+  /** Above the bench, in millimetres, if not the usual `JACK`. */
+  high?: number;
+  /** From the jack back to where the face begins. The rest is a short neck. */
+  neck?: number;
+  /** Channels, where they are known: 1 is mono, 2 is stereo. */
+  wide?: number;
+}
+export interface Word {
+  text: string;
+  x: number;
+  y: number;
+  /** Height of the letters. */
+  size: number;
+  font?: 'plain' | 'heavy';
+  align?: 'left' | 'right';
+  color: Rgb;
+  part?: string;
+  /** What a double click on it renames. */
+  names?: string;
+}
+/** A black glass with the levels of some channels behind it. */
+export interface Meter {
+  id: string;
+  part?: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  upright: boolean;
+  /** Shows from the right how far something is turned down, not a level. */
+  reduction?: boolean;
+  /** Length of one of its lamps. */
+  step?: number;
+}
+export interface Gear {
+  id: string;
+  /** One of `FORMS`. */
+  form: string;
+  look: Look;
+  /** Its shape, when it is not the standard one of its form. */
+  outline?: Line;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  controls: Control[];
+  sockets: Socket[];
+  words: Word[];
+  meters: Meter[];
+  /** Thin printed lines: x0, y0, x1, y1. */
+  rules: [number, number, number, number][];
+  /** Glass that has more behind it than one meter. */
+  panes?: { x: number; y: number; w: number; h: number }[];
+  /** Parts of the form that nobody turns, such as a coloured plate below a name. */
+  plates?: { model: string; x: number; y: number; color: Rgb }[];
+}
+export interface Plug {
+  x: number;
+  y: number;
+  dx: number;
+  dy: number;
+  color: Rgb;
+  /** 0 is straight. A right-angled one has its cable to the left (1) or the right (-1), seen along the plug. */
+  turn: -1 | 0 | 1;
+  /** Channels. One coloured band for mono, two for stereo, three for more. */
+  wide: number;
+  /** Above the bench, in millimetres. */
+  high: number;
+}
+/** How a face lies at one place: how high, in millimetres, and how far it leans to the front, in radians. */
+export interface Seat {
+  high: number;
+  tilt: number;
+}
+export interface Form {
+  /** How high its face lies, in millimetres. */
+  high: number;
+  /** How high its back edge is, if that is higher. It hides cables when the camera leans. */
+  tall?: number;
+  /** Its case, with its print, from its upper left corner and in millimetres. Without it the case is a standard one. */
+  body?(g: Gear, skin: Material): Object3D;
+  /** For a face that is not flat. */
+  at?(g: Gear, x: number, y: number): Seat;
+  /** Parts of its own that repeat, by name. What is white in a tinted one takes a colour.
+      `most` is how many there can be on the bench. What it calls `moving` is what a hand moves. */
+  parts?: Record<string, { make(): Object3D & { moving?: Object3D }; most: number; tinted: boolean }>;
+}
+/** The kinds of cases there are. Others can be added. */
+export const FORMS = new Map<string, Form>([['pedal', { high: 34 }], ['rack', { high: 30 }]]);
+export const formOf = (g: Gear): Form => FORMS.get(g.form) ?? { high: 30 };
+export function seatOf(g: Gear, x: number, y: number): Seat {
+  const form = formOf(g);
+  return form.at?.(g, x, y) ?? { high: form.high, tilt: 0 };
+}
+/** How high the middle of a jack and of a cable lies, in millimetres. When the camera leans, all at this height stays
+    where it is in the picture. */
+export const JACK = 17;
+/** How far something this high moves up in the picture when the camera leans, in units. Lower things move down. */
+export const lift = (high: number, lean = 0) => ((high - JACK) / MM) * Math.tan(lean);
