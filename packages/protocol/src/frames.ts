@@ -1,0 +1,75 @@
+import type { Event, LevelsLayout, Reply, Request } from './generated.ts';
+
+/** See crates/lp-protocol/src/wire.rs. */
+const JSON_FRAME = 0;
+const LEVELS_FRAME = 1;
+
+export interface Levels {
+  /** The `id` of the layout that says what the numbers mean. */
+  layout: number;
+  /** Share of each cycle that the sound needed: 1 is the limit. */
+  load: number;
+  values: Float32Array;
+}
+
+export type Incoming = { message: Reply | Event } | { levels: Levels };
+
+export function encodeRequest(request: Request): Uint8Array {
+  const text = new TextEncoder().encode(JSON.stringify(request));
+  const frame = new Uint8Array(5 + text.length);
+  new DataView(frame.buffer).setUint32(0, text.length + 1, true);
+  frame[4] = JSON_FRAME;
+  frame.set(text, 5);
+  return frame;
+}
+
+/** Puts the pieces that arrive on a socket together again. */
+export class FrameReader {
+  private rest = new Uint8Array(0);
+
+  push(piece: Uint8Array): Incoming[] {
+    const data = new Uint8Array(this.rest.length + piece.length);
+    data.set(this.rest);
+    data.set(piece, this.rest.length);
+    const view = new DataView(data.buffer);
+    const found: Incoming[] = [];
+    let at = 0;
+    while (data.length - at >= 4) {
+      const length = view.getUint32(at, true);
+      if (data.length - at - 4 < length) break;
+      const kind = data[at + 4];
+      const content = data.slice(at + 5, at + 4 + length);
+      at += 4 + length;
+      if (kind === JSON_FRAME) {
+        found.push({ message: JSON.parse(new TextDecoder().decode(content)) as Reply | Event });
+      } else if (kind === LEVELS_FRAME) {
+        const numbers = new DataView(content.buffer);
+        found.push({
+          levels: {
+            layout: numbers.getUint32(0, true),
+            load: numbers.getFloat32(4, true),
+            values: new Float32Array(content.buffer, 8),
+          },
+        });
+      }
+    }
+    this.rest = data.slice(at);
+    return found;
+  }
+}
+
+/** Where in `Levels.values` the numbers of each cable and parameter begin. */
+export function indexLayout(layout: LevelsLayout): {
+  cables: Map<string, { start: number; channels: number }>;
+  params: Map<string, number>;
+} {
+  const cables = new Map<string, { start: number; channels: number }>();
+  const params = new Map<string, number>();
+  let at = 0;
+  for (const { cable, channels } of layout.cables) {
+    cables.set(cable, { start: at, channels });
+    at += channels;
+  }
+  for (const { block, param } of layout.params) params.set(`${block} ${param}`, at++);
+  return { cables, params };
+}

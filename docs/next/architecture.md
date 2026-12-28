@@ -1,0 +1,95 @@
+# The new LivePatch: architecture
+
+_Last verified: 2026-12-28._
+
+LivePatch is being rebuilt as a native part of the Linux audio system. This file
+fixes the structure and the boundaries, so that the parts can be built side by
+side. The app in `src/`, `engine/`, `electron/` and `native/` is the current
+Windows version. It stays as it is until the new one can replace it, and the new
+one shares no code with it.
+
+What gets built, and in which order, is agreed with Wilson. No block, control or
+behaviour is added here because the old version had it.
+
+## Layout
+
+```
+crates/                 Rust. Everything that touches sound.
+  lp-protocol/          the patch document and all messages. Types only.
+  lp-graph/             the audio graph. No I/O, no PipeWire, no threads.
+  lp-core/              the service: PipeWire, devices, the document, the socket.
+packages/               TypeScript. Everything that can be seen.
+  protocol/             generated from lp-protocol, and the framing.
+  gear/                 draws blocks, controls, connectors and cables on the GPU.
+  bench/                the canvas: camera, placing, plugging, selecting.
+apps/desktop/           Electron: the window, menus, packaging.
+```
+
+Dependencies point one way: `apps/desktop → bench → gear` and
+`bench → protocol`. `gear` knows nothing about patches or the core: it is told
+what to draw and answers what is under the pointer. `packages/gear`,
+`packages/bench` and `apps/desktop` do not exist yet.
+
+## Two programs
+
+```
+┌ interface (Electron) ──────┐   socket    ┌ livepatch-core (Rust, systemd user service) ┐
+│ draws on the GPU           │◄───────────►│ document ─► graph ─► PipeWire's audio thread │
+│ exists only while it is    │  edits ►    │ starts at login, goes on without a window    │
+│ open, holds no patch       │  ◄ events   │ saves the patch by itself                    │
+└────────────────────────────┘  ◄ levels   └──────────────────────────────────────────────┘
+```
+
+- **The core owns the patch.** It has to go on without a window, so the window
+  can not be the source of truth. The interface shows a copy, sends edits and
+  applies the `edited` events that come back. Two windows then agree by themselves.
+- **Closing the window ends the interface completely.** Sound, routing and devices stay.
+- **No sample passes through JavaScript.** The interface gets levels, never audio.
+
+## Talking to the core
+
+The socket is `$XDG_RUNTIME_DIR/livepatch/core.sock`. `LIVEPATCH_SOCKET`
+overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
+`packages/protocol` reads and writes them.
+
+1. `hello` is answered by `welcome` with everything that is needed to draw: the
+   catalog, patch, devices, settings, status and the layout of the levels.
+2. `edit` applies a list of edits, all or none, and answers with the edits that
+   take them back. That is the whole undo system: keep the answers. While a knob
+   is turned, send an edit per frame and keep only the first undo.
+3. `levels` is answered with one binary frame. Ask again after drawing it. A
+   slow window skips frames, and a hidden one that stops asking costs nothing.
+4. Events arrive without being asked for: `edited`, `loaded`, `devices`,
+   `status`, `settings`, `layout`.
+
+**The catalog is the only place with ranges, units and defaults.** The interface
+generates its controls from it. Values travel in the parameter's own unit, and
+`toTravel` / `fromTravel` turn them into the position of a knob.
+
+## The patch
+
+- **A cable carries any number of channels**, as many as its source has. Several
+  cables into one jack are mixed. One channel into many goes to all of them, many
+  into one are averaged, and otherwise channel goes to channel.
+- **Any parameter takes CV.** A cable may end at a jack or at a parameter
+  (`{ block, param }`), and `amount` is how far it moves it. No parameter needs a
+  jack to be controllable. How a cable reaches a knob on the screen is a question
+  for the interface.
+- **Strips and modules.** A kind with `strip` has channel strips that can be
+  added and removed. A module dropped into it appears in every strip with its own
+  values: `strip.a/mod.eq1/low`. The order of `modules` is the order of the sound.
+- **One effect, two forms.** A pedal on the canvas and a module in a strip are
+  the same kind, with the same code (`asBlock`, `asModule`).
+
+## Rules of the core
+
+1. The audio callback allocates nothing, locks nothing and waits for nothing.
+2. **No change may click.** Cables fade, values glide, and an effect is faded in
+   and out when it starts or stops being needed.
+3. **An effect at neutral settings does nothing**, not even a multiplication, and
+   says so itself (`Processor::is_neutral`). A parameter under CV is never neutral.
+4. **An effect adds no delay.** Strips would otherwise drift apart. One that can
+   not do without needs delay compensation in the graph first.
+5. Clocks are bridged by PipeWire, which resamples every device but the one that
+   leads. The core has one clock, the cycle it is called in.
+6. When nothing plays or records, the core is not called at all.

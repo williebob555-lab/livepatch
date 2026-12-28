@@ -1,0 +1,201 @@
+// Written by `cargo run -p lp-protocol --example typescript`. Do not edit.
+// The explanations are in crates/lp-protocol.
+
+export const PROTOCOL = 1;
+
+export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "done" };
+
+export type Block = { 
+/**
+ * A kind from the catalog.
+ */
+kind: string, 
+/**
+ * What the user calls it. For a block that opens a device, also the name
+ * that other apps see.
+ */
+name: string, at: Point, 
+/**
+ * Only values that differ from the default, in the parameter's own unit.
+ */
+params?: { [key in string]: number }, 
+/**
+ * Settings that are not numbers to turn, such as which device.
+ */
+config?: Record<string, unknown>, 
+/**
+ * Channel strips, from left to right. Only for kinds that have them.
+ */
+strips?: Array<Strip>, 
+/**
+ * Effects dropped into the block. Every strip gets each of them, and the
+ * order is the order that the sound goes through.
+ */
+modules?: Array<Module>, 
+/**
+ * The interface's own notes, such as size or folded rows. The core keeps
+ * them and never looks inside.
+ */
+look?: unknown, };
+
+/**
+ * One cable carries any number of channels.
+ */
+export type Cable = { from: Jack, to: Target, 
+/**
+ * Only for a cable that ends at a parameter: how far full CV moves it, as
+ * a share of its travel. Negative turns the movement around.
+ */
+amount?: number, look?: unknown, };
+
+export type CableChannels = { cable: string, channels: number, };
+
+export type Catalog = { kinds: Array<Kind>, };
+
+/**
+ * How the travel of a knob, 0 to 1, maps to its range.
+ */
+export type Curve = { "type": "linear" } | { "type": "log" } | { "type": "power", exponent: number, };
+
+/**
+ * Hardware that PipeWire knows, with all its channels. Never our own devices.
+ */
+export type Device = { 
+/**
+ * Goes into the `device` setting of a hardware block.
+ */
+id: string, name: string, direction: DeviceDirection, 
+/**
+ * One name per channel.
+ */
+channels: Array<string>, isDefault: boolean, };
+
+/**
+ * As seen from the patch: an `input` brings sound in.
+ */
+export type DeviceDirection = "input" | "output";
+
+export type Direction = "in" | "out";
+
+/**
+ * The only way a patch changes. Every edit has an inverse, which the core
+ * returns, so the interface keeps an undo list without knowing the rules.
+ */
+export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit": "removeBlock", id: string, } | { "edit": "renameBlock", id: string, name: string, } | { "edit": "moveBlock", id: string, at: Point, } | { "edit": "setLook", id: string, look: unknown, } | { "edit": "setConfig", id: string, key: string, value: unknown, } | { "edit": "setParam", id: string, param: string, value: number | null, } | { "edit": "addCable", id: string, cable: Cable, } | { "edit": "removeCable", id: string, } | { "edit": "setAmount", id: string, amount: number | null, } | { "edit": "addStrip", id: string, strip: Strip, index: number, } | { "edit": "removeStrip", id: string, strip: string, } | { "edit": "renameStrip", id: string, strip: string, name: string, } | { "edit": "moveStrip", id: string, strip: string, index: number, } | { "edit": "addModule", id: string, module: Module, index: number, } | { "edit": "removeModule", id: string, module: string, } | { "edit": "moveModule", id: string, module: string, index: number, };
+
+/**
+ * Sent to every connected interface without being asked for.
+ */
+export type Event = { "event": "edited", revision: number, edits: Array<Edit>, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
+
+export type Jack = { block: string, 
+/**
+ * A port of the block's kind, or `strip.<id>/<port>`.
+ */
+port: string, };
+
+export type Kind = { id: string, title: string, ports: Array<Port>, params: Array<Param>, 
+/**
+ * Its block name is a device that other apps see.
+ */
+namesDevice: boolean, 
+/**
+ * Can stand on the canvas.
+ */
+asBlock: boolean, 
+/**
+ * Can be dropped into a block with `strips`.
+ */
+asModule: boolean, 
+/**
+ * What each channel strip of this kind has. `null`: it has no strips.
+ */
+strip: StripKind | null, };
+
+/**
+ * The order of the numbers in a frame of levels: a peak for every channel of
+ * every cable, then for every parameter where it stands now with its CV, as
+ * travel from 0 to 1.
+ */
+export type LevelsLayout = { id: number, cables: Array<CableChannels>, 
+/**
+ * Only parameters that a CV cable moves.
+ */
+params: Array<ParamPlace>, };
+
+export type Module = { id: string, 
+/**
+ * A kind from the catalog with `asModule`.
+ */
+kind: string, };
+
+export type Param = { id: string, title: string, unit: Unit, min: number, max: number, default: number, curve: Curve, };
+
+export type ParamPlace = { block: string, param: string, };
+
+export type Patch = { 
+/**
+ * Always `livepatch`.
+ */
+format: string, version: number, blocks: { [key in string]: Block }, cables: { [key in string]: Cable }, };
+
+export type Point = { x: number, y: number, };
+
+export type Port = { id: string, title: string, direction: Direction, signal: Signal, };
+
+export type Problem = { code: ProblemCode, 
+/**
+ * For people, and it says what to do where that is known.
+ */
+message: string, 
+/**
+ * The block that it is about, if there is one.
+ */
+block?: string, };
+
+export type ProblemCode = "badRequest" | "protocolMismatch" | "notFound" | "alreadyExists" | "invalid" | "loop" | "deviceMissing" | "tooManyChannels" | "noAudio";
+
+export type Reply = { id: number, ok: Answer, } | { id: number, error: Problem, };
+
+/**
+ * From the interface. The core answers every request with one [`Reply`].
+ */
+export type Request = { id: number, } & ({ "command": "hello", protocol: number, } | { "command": "edit", edits: Array<Edit>, } | { "command": "load", patch: Patch, } | { "command": "setSettings", settings: Settings, } | { "command": "levels" } | { "command": "quit" });
+
+export type Settings = { 
+/**
+ * Samples per second for the whole system. `null`: leave it to PipeWire.
+ */
+rate: number | null, 
+/**
+ * Samples per cycle, which is the delay. `null`: leave it to PipeWire.
+ */
+quantum: number | null, };
+
+/**
+ * Both are the same samples to the core. The difference is for people: which
+ * plug and colour a cable has, and what it is sensibly plugged into.
+ */
+export type Signal = "audio" | "cv";
+
+export type Status = { connected: boolean, 
+/**
+ * False while nothing plays or records. The core then uses no processor time.
+ */
+running: boolean, rate: number, quantum: number, 
+/**
+ * Cycles since the start that were not finished in time.
+ */
+overloads: number, problems: Array<Problem>, };
+
+export type Strip = { id: string, 
+/**
+ * Empty: named after what is plugged in.
+ */
+name: string, };
+
+export type StripKind = { ports: Array<Port>, params: Array<Param>, };
+
+export type Target = Jack | { block: string, param: string, };
+
+export type Unit = "none" | "decibels" | "hertz" | "seconds" | "percent" | "ratio" | "switch";
