@@ -154,7 +154,13 @@ Still open:
 `cargo test --workspace` needs no audio system. `crates/lp-core/tests/system.py`
 runs the core against a real PipeWire with a simulated 828, and `stress.py` next
 to it makes random edits there for as long as it is told to, while it checks that
-every output plays what it should.
+every output plays what it should. `abuse.py` does what no interface should:
+nonsense, floods, damaged files, a full disk, a killed core. `cargo run --release
+-p lp-core --example cost` measures what a mixer costs.
+
+Without realtime priority, as in a container, gaps of one cycle appear every few
+seconds. PipeWire's own `pw-loopback` has as many there. Compare with it before
+looking for the reason in the core.
 
 `packaging/rpm.sh` builds the Fedora package. As long as there is no interface it
 contains `livepatch-test`, which loads a test patch and shows levels. The package
