@@ -113,7 +113,7 @@ as through a direct link.
 - **Our own devices are never the "default device"** of a hardware block. Making
   an app-in the system's default must not feed the patch into itself.
 
-What was expensive to find, all with PipeWire 1.0.5:
+What was expensive to find, with PipeWire 1.0.5:
 
 - Removing a link while another one to the same device is still being set up
   leaves that one silent for good, although it says "active". Links are therefore
@@ -127,9 +127,13 @@ Still open:
 
 - The node stops as soon as the last app stops, which would cut off the tail of
   a delay or reverb. To be solved with the first block that has one.
-- Tested only against simulated devices, and only on PipeWire 1.0.5.
+- Tested only against simulated devices, with PipeWire 1.0.5, 1.4.7 and 1.6.2.
 
 ## Testing
 
 `cargo test --workspace` needs no audio system. `crates/lp-core/tests/system.py`
 runs the core against a real PipeWire with a simulated 828.
+
+`packaging/rpm.sh` builds the Fedora package. As long as there is no interface it
+contains `livepatch-test`, which loads a test patch and shows levels. The package
+does not start anything by itself.

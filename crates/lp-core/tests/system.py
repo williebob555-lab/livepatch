@@ -15,6 +15,7 @@ BIN = os.path.abspath(sys.argv[1])
 TMP = tempfile.mkdtemp()
 ENV = {**os.environ, 'LIVEPATCH_SOCKET': f'{TMP}/core.sock', 'LIVEPATCH_STATE': f'{TMP}/state'}
 RATE = 96000
+RAW = ['--raw'] if '--container' in subprocess.run(['pw-cat', '--help'], capture_output=True, text=True).stdout else []
 failures = 0
 players = []
 
@@ -126,7 +127,7 @@ def play(samples, channels, to):
 def record(ports, seconds=0.5):
     path = f'{TMP}/tape.wav'
     recorder = subprocess.Popen(['pw-cat', '-r', '--target', '0', '--rate', str(RATE), '--channels', str(len(ports)),
-                                 '--channel-map', aux(len(ports)), '--format', 'f32', '-P', '{node.name=taper}', path])
+                                 '--channel-map', aux(len(ports)), '--format', 'f32', *RAW, '-P', '{node.name=taper}', path])
     until(lambda: sh('pw-link', '-i').count('taper:') == len(ports))
     for i, port in enumerate(ports):
         link(port, f'taper:input_AUX{i}')
@@ -134,7 +135,8 @@ def record(ports, seconds=0.5):
     recorder.send_signal(signal.SIGINT)
     recorder.wait()
     data = open(path, 'rb').read()
-    data = data[data.index(b'data') + 8:]
+    if not RAW:
+        data = data[data.index(b'data') + 8:]
     samples = array.array('f')
     samples.frombytes(data[:len(data) // (4 * len(ports)) * 4 * len(ports)])
     return [samples[i::len(ports)] for i in range(len(ports))]
@@ -189,11 +191,11 @@ try:
     check('and reported when it leaves', until(lambda: missing() == ['deviceMissing']), True)
 
     # A click per second through the core, and beside it.
-    clicks = array.array('h', [0] * RATE)
-    clicks[500] = 30000
+    clicks = array.array('h', [0, 0] * RATE)
+    clicks[1000] = 30000
     core.edit({'edit': 'setConfig', 'id': 'mic', 'key': 'channels', 'value': [1]},
               {'edit': 'setConfig', 'id': 'o', 'key': 'device', 'value': 'test_828_out'})
-    player = play(clicks, 1, 'test_828_in')
+    player = play(clicks, 2, 'test_828_in')
     link('test_828_in:capture_AUX0', 'test_828_out:playback_AUX9')
     core_side, beside = record([outputs[0], outputs[9]], 1.5)
     at = lambda channel: [i for i, s in enumerate(channel) if s > 0.4]
