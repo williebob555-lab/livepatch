@@ -36,6 +36,7 @@ pub enum Reply {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[allow(clippy::large_enum_variant, reason = "made once per request and sent at once")]
 #[serde(tag = "answer", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Answer {
     Welcome {

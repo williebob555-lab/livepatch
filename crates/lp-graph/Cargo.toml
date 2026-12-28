@@ -4,8 +4,15 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+description = "LivePatch's audio graph: any number of channels, CV on every parameter, changes without clicks"
 
 [dependencies]
+lp-protocol.workspace = true
+rtrb = "0.4"
+thiserror = "2"
+
+[dev-dependencies]
+assert_no_alloc = "1.1"
 
 [lints]
 workspace = true

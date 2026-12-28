@@ -93,3 +93,43 @@ generates its controls from it. Values travel in the parameter's own unit, and
 5. Clocks are bridged by PipeWire, which resamples every device but the one that
    leads. The core has one clock, the cycle it is called in.
 6. When nothing plays or records, the core is not called at all.
+
+## PipeWire
+
+`crates/lp-core/src/audio.rs`. LivePatch is one node in PipeWire with all
+channels, and the graph is computed right in that node's realtime callback. So
+it adds no delay of its own: sound that goes through it arrives in the same cycle
+as through a direct link.
+
+- **A block's device** is a `support.null-audio-sink` node with the block's name.
+  Its node name is made from that name alone, so apps find it again after a
+  restart and in another patch. It goes when the block or the core goes.
+- **Hardware** is found by node name, and `device` empty means the system's
+  default. A named device that is missing stays silent and is reported. Sound
+  never moves to another device by itself.
+- **Sleeping.** Our node is `node.passive`, so it runs only while an app plays or
+  records. Only for sound from hardware to hardware does it set
+  `node.always-process`. A client's `link.passive` is ignored (1.0.5).
+- **Our own devices are never the "default device"** of a hardware block. Making
+  an app-in the system's default must not feed the patch into itself.
+
+What was expensive to find, all with PipeWire 1.0.5:
+
+- Removing a link while another one to the same device is still being set up
+  leaves that one silent for good, although it says "active". Links are therefore
+  removed only when all others are ready (`Audio::ready`).
+- `node.always-process` is not looked at again until something else changes as
+  well, so the latency changes with it.
+- The first 64 channels in each direction are there from the start. More of them
+  reopen the node, which interrupts the sound for a moment.
+
+Still open:
+
+- The node stops as soon as the last app stops, which would cut off the tail of
+  a delay or reverb. To be solved with the first block that has one.
+- Tested only against simulated devices, and only on PipeWire 1.0.5.
+
+## Testing
+
+`cargo test --workspace` needs no audio system. `crates/lp-core/tests/system.py`
+runs the core against a real PipeWire with a simulated 828.

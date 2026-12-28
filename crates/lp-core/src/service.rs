@@ -1,0 +1,565 @@
+//! Everything that is decided: the patch, who is told what, and what the audio
+//! and the graph should be. Runs on the main thread.
+
+use crate::audio::{self, Audio, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
+use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place};
+use crate::document::{self, find_param, problem};
+use crate::kinds::Kinds;
+use crate::server::{Client, FromClient};
+use crate::files;
+use lp_graph::{Graph, GraphError};
+use lp_protocol::*;
+use pipewire::main_loop::MainLoopRc;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub enum Message {
+    Audio(audio::Event),
+    Client(FromClient),
+    /// The system wants the core to end.
+    End,
+}
+
+/// Something that is to happen later, once.
+#[derive(Default)]
+struct Due(Option<Instant>);
+
+impl Due {
+    fn within(&mut self, time: Duration) {
+        let at = Instant::now() + time;
+        self.0 = Some(self.0.map_or(at, |had| had.min(at)));
+    }
+    fn take(&mut self) -> bool {
+        self.0.take_if(|at| *at <= Instant::now()).is_some()
+    }
+}
+
+struct Window {
+    client: Client,
+    greeted: bool,
+    /// Highest levels since it asked the last time.
+    peaks: Vec<f32>,
+}
+
+/// Channels of our node that an endpoint has.
+#[derive(Clone)]
+struct Place {
+    endpoint: Endpoint,
+    first: usize,
+}
+
+pub struct Service {
+    kinds: Kinds,
+    patch: Patch,
+    revision: u32,
+    settings: Settings,
+    effects: Effects,
+    graph: Graph,
+    compiled: Compiled,
+    places: BTreeMap<String, Place>,
+    /// Endpoints that stay until their sound has faded out.
+    leaving: BTreeMap<String, Place>,
+    layout: LevelsLayout,
+    sound: Sound,
+    meter: Arc<Meter>,
+    audio: Option<Audio>,
+    running: bool,
+    devices: Vec<Device>,
+    status: Status,
+    windows: HashMap<u64, Window>,
+    folder: Option<PathBuf>,
+    main: MainLoopRc,
+    tell: Tell,
+    ended: bool,
+
+    connect: Due,
+    settle: Due,
+    poll: Due,
+    save: Due,
+    stop_metering: Due,
+}
+
+/// While sound runs, the status is looked at this often.
+const LOOK: Duration = Duration::from_millis(500);
+/// A device arrives as dozens of events. Half of them would make half a device.
+const ARRIVAL: Duration = Duration::from_millis(20);
+const FADE_POLL: Duration = Duration::from_millis(3);
+
+impl Service {
+    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell) -> Self {
+        let (graph, renderer) = Graph::new(48_000);
+        let (sound, meter) = Sound::new(renderer);
+        let mut service = Self {
+            kinds,
+            patch: Patch::default(),
+            revision: 0,
+            settings: Settings::default(),
+            effects: Effects::default(),
+            graph,
+            compiled: Compiled::default(),
+            places: BTreeMap::new(),
+            leaving: BTreeMap::new(),
+            layout: LevelsLayout::default(),
+            sound,
+            meter,
+            audio: None,
+            running: false,
+            devices: Vec::new(),
+            status: Status::default(),
+            windows: HashMap::new(),
+            folder,
+            main,
+            tell,
+            ended: false,
+            connect: Due::default(),
+            settle: Due::default(),
+            poll: Due::default(),
+            save: Due::default(),
+            stop_metering: Due::default(),
+        };
+        service.read_files();
+        service.connect.within(Duration::ZERO);
+        service
+    }
+
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
+    /// Does what is due. Returns when to call it again, if nothing happens before.
+    pub fn tick(&mut self) -> Option<Instant> {
+        if self.connect.take() {
+            self.connect_audio();
+        }
+        if self.poll.take() {
+            self.poll_graph();
+        }
+        if self.settle.take() {
+            self.settle_audio();
+        }
+        if self.stop_metering.take() {
+            self.graph.set_metering(false);
+        }
+        if self.save.take() {
+            self.write_files();
+        }
+        let all = [&self.connect, &self.poll, &self.settle, &self.stop_metering, &self.save];
+        all.into_iter().filter_map(|due| due.0).min()
+    }
+
+    pub fn handle(&mut self, message: Message) {
+        match message {
+            Message::Audio(event) => self.audio_event(event),
+            Message::Client(FromClient::Joined(id, client)) => {
+                self.windows.insert(id, Window { client, greeted: false, peaks: Vec::new() });
+            }
+            Message::Client(FromClient::Left(id)) => {
+                self.windows.remove(&id);
+            }
+            Message::Client(FromClient::Said(id, request)) => self.request(id, request),
+            Message::End => self.end(),
+        }
+    }
+
+    fn end(&mut self) {
+        self.ended = true;
+        if self.save.0.is_some() {
+            self.write_files();
+        }
+    }
+
+    // ---- interfaces ----------------------------------------------------------
+
+    fn request(&mut self, from: u64, request: Result<Request, String>) {
+        let Request { id, command } = match request {
+            Ok(request) => request,
+            Err(why) => {
+                // Without an id there is nothing to answer to, so it gets 0.
+                let error = problem(ProblemCode::BadRequest, format!("This request makes no sense: {why}"));
+                return self.reply(from, Reply::Error { id: 0, error });
+            }
+        };
+        let greeted = self.windows.get(&from).is_some_and(|w| w.greeted);
+        if !greeted && !matches!(command, Command::Hello { .. }) {
+            let error = problem(ProblemCode::BadRequest, "The first request has to be hello.");
+            return self.reply(from, Reply::Error { id, error });
+        }
+        let quit = command == Command::Quit;
+        let answer = match command {
+            Command::Hello { protocol } => self.hello(from, protocol),
+            Command::Edit { edits } => self.edit(edits),
+            Command::Load { patch } => self.load(patch),
+            Command::SetSettings { settings } => self.set_settings(settings),
+            Command::Levels => return self.levels(from),
+            Command::Quit => Ok(Answer::Done),
+        };
+        self.reply(from, match answer {
+            Ok(ok) => Reply::Ok { id, ok },
+            Err(error) => Reply::Error { id, error },
+        });
+        if quit {
+            self.end();
+        }
+    }
+
+    fn reply(&mut self, to: u64, reply: Reply) {
+        self.send(to, json(&reply));
+    }
+
+    fn send(&mut self, to: u64, frame: Vec<u8>) {
+        if self.windows.get(&to).is_some_and(|w| !w.client.send(frame)) {
+            self.windows.remove(&to);
+        }
+    }
+
+    fn broadcast(&mut self, event: Event) {
+        let frame = json(&event);
+        self.windows.retain(|_, w| !w.greeted || w.client.send(frame.clone()));
+    }
+
+    fn hello(&mut self, from: u64, protocol: u32) -> Result<Answer, Problem> {
+        if protocol != PROTOCOL {
+            return Err(problem(
+                ProblemCode::ProtocolMismatch,
+                format!("The core speaks version {PROTOCOL} and the window version {protocol}. Restart LivePatch."),
+            ));
+        }
+        self.look();
+        if let Some(window) = self.windows.get_mut(&from) {
+            window.greeted = true;
+        }
+        Ok(Answer::Welcome {
+            protocol: PROTOCOL,
+            catalog: self.kinds.catalog().clone(),
+            patch: self.patch.clone(),
+            revision: self.revision,
+            settings: self.settings,
+            devices: self.devices.clone(),
+            status: self.status.clone(),
+            layout: self.layout.clone(),
+        })
+    }
+
+    /// Taking the levels sets them back, so everybody else's are kept for them.
+    fn levels(&mut self, from: u64) {
+        self.graph.set_metering(true);
+        self.stop_metering = Due::default();
+        self.stop_metering.within(Duration::from_secs(1));
+        let mut peaks: Vec<f32> = Vec::new();
+        for cable in &self.layout.cables {
+            let before = peaks.len();
+            peaks.extend(self.graph.take_peaks(&cable_edge(&cable.cable)));
+            peaks.resize(before + cable.channels as usize, 0.0);
+        }
+        for window in self.windows.values_mut() {
+            window.peaks.resize(peaks.len(), 0.0);
+            window.peaks.iter_mut().zip(&peaks).for_each(|(had, new)| *had = had.max(*new));
+        }
+        let Some(window) = self.windows.get_mut(&from) else { return };
+        let mut numbers = std::mem::take(&mut window.peaks);
+        numbers.extend(self.layout.params.iter().map(|place| {
+            param_place(&self.patch, &self.kinds, &place.block, &place.param)
+                .map_or(0.0, |(node, param)| self.graph.shown(&node, param))
+        }));
+        let load = if self.running { self.meter.load() } else { 0.0 };
+        let mut content = self.layout.id.to_le_bytes().to_vec();
+        content.extend_from_slice(&load.to_le_bytes());
+        content.extend(numbers.iter().flat_map(|n| n.to_le_bytes()));
+        self.send(from, wire::frame(wire::LEVELS, &content));
+    }
+
+    // ---- the patch -----------------------------------------------------------
+
+    fn edit(&mut self, edits: Vec<Edit>) -> Result<Answer, Problem> {
+        let mut patch = self.patch.clone();
+        let undo = document::apply(&mut patch, &self.kinds, &edits)?;
+        if edits.iter().any(changes_structure) {
+            self.adopt(patch)?;
+        } else {
+            self.patch = patch;
+            edits.iter().for_each(|edit| self.turn(edit));
+        }
+        self.revision += 1;
+        self.save.within(Duration::from_secs(1));
+        let revision = self.revision;
+        self.broadcast(Event::Edited { revision, edits });
+        self.look();
+        Ok(Answer::Edited { revision, undo })
+    }
+
+    fn load(&mut self, patch: Patch) -> Result<Answer, Problem> {
+        document::check(&patch, &self.kinds)?;
+        self.adopt(patch)?;
+        self.revision += 1;
+        self.save.within(Duration::from_secs(1));
+        let revision = self.revision;
+        let patch = self.patch.clone();
+        self.broadcast(Event::Loaded { revision, patch });
+        self.look();
+        Ok(Answer::Edited { revision, undo: vec![] })
+    }
+
+    /// An edit that only turns a knob goes straight to the audio thread.
+    fn turn(&mut self, edit: &Edit) {
+        match edit {
+            Edit::SetParam { id, param, .. } => {
+                let block = &self.patch.blocks[id];
+                let place = param_place(&self.patch, &self.kinds, id, param);
+                if let (Some((node, index)), Some(spec)) = (place, find_param(&self.kinds, block, param)) {
+                    self.graph.set_param(&node, index, compile::travel(block, param, spec));
+                }
+            }
+            Edit::SetAmount { id, .. } => {
+                let amount = self.patch.cables[id].amount.unwrap_or(1.0);
+                self.graph.set_amount(&cable_edge(id), amount as f32);
+            }
+            _ => {}
+        }
+    }
+
+    /// Makes `patch` the one that sounds. Nothing changes if that is not possible.
+    fn adopt(&mut self, patch: Patch) -> Result<(), Problem> {
+        let mut effects = self.effects.clone();
+        let mut places = self.places.clone();
+        places.extend(self.leaving.clone());
+        let compiled = compile(&patch, &self.kinds, &mut effects, |node, endpoint| {
+            if let Some(place) = places.get(node) {
+                return Some(place.first);
+            }
+            let first = gap(&places, endpoint)?;
+            places.insert(node.into(), Place { endpoint: endpoint.clone(), first });
+            Some(first)
+        });
+        let channels = self.graph.set(compiled.wiring.clone()).map_err(|error| match error {
+            GraphError::Loop(_) => problem(ProblemCode::Loop, "This would lead the sound back into itself."),
+            other => problem(ProblemCode::Invalid, other.to_string()),
+        })?;
+        (self.places, self.leaving) =
+            places.into_iter().partition(|(node, _)| compiled.endpoints.contains_key(node));
+        self.patch = patch;
+        self.effects = effects;
+        self.compiled = compiled;
+        self.new_layout(&channels);
+        self.want_audio();
+        self.poll.within(FADE_POLL);
+        Ok(())
+    }
+
+    fn new_layout(&mut self, channels: &lp_graph::Layout) {
+        let mut layout = LevelsLayout { id: self.layout.id, ..Default::default() };
+        for (id, cable) in &self.patch.cables {
+            if let Some(&channels) = channels.get(&cable_edge(id)) {
+                layout.cables.push(CableChannels { cable: id.clone(), channels: channels as u32 });
+            }
+            if let Target::Param { block, param } = &cable.to {
+                let place = ParamPlace { block: block.clone(), param: param.clone() };
+                if !layout.params.contains(&place) {
+                    layout.params.push(place);
+                }
+            }
+        }
+        if layout != self.layout {
+            layout.id += 1;
+            self.layout = layout.clone();
+            self.windows.values_mut().for_each(|w| w.peaks.clear());
+            self.broadcast(Event::Layout { layout });
+        }
+    }
+
+    fn set_settings(&mut self, settings: Settings) -> Result<Answer, Problem> {
+        let fits = |value: Option<u32>, range: std::ops::RangeInclusive<u32>| value.is_none_or(|v| range.contains(&v));
+        if !fits(settings.rate, 8_000..=768_000) || !fits(settings.quantum, 16..=8192) {
+            return Err(problem(ProblemCode::Invalid, "This rate or buffer size is not possible."));
+        }
+        self.settings = settings;
+        if let Some(audio) = &mut self.audio {
+            audio.set_settings(settings);
+        }
+        self.save.within(Duration::from_secs(1));
+        self.broadcast(Event::Settings { settings });
+        Ok(Answer::Done)
+    }
+
+    // ---- sound ---------------------------------------------------------------
+
+    fn connect_audio(&mut self) {
+        match Audio::connect(&self.main, self.sound.clone(), self.settings, self.tell.clone()) {
+            Ok(audio) => {
+                self.audio = Some(audio);
+                self.want_audio();
+            }
+            Err(error) => self.lost_audio(&error.to_string()),
+        }
+        self.look();
+    }
+
+    /// PipeWire can be restarted without restarting us.
+    fn lost_audio(&mut self, why: &str) {
+        if self.audio.take().is_some() || self.revision == 0 && self.status == Status::default() {
+            eprintln!("No connection to PipeWire: {why}. Trying again.");
+        }
+        self.running = false;
+        self.connect.within(Duration::from_secs(1));
+        self.look();
+    }
+
+    fn audio_event(&mut self, event: audio::Event) {
+        match &event {
+            audio::Event::Disconnected(why) | audio::Event::Failed(why) => {
+                // Also for a connection that has been given up already.
+                if self.audio.is_some() {
+                    self.lost_audio(why);
+                }
+                return;
+            }
+            audio::Event::Running(running) => {
+                self.running = *running;
+                self.poll.within(FADE_POLL);
+            }
+            _ => {}
+        }
+        if self.audio.as_mut().is_some_and(|audio| audio.handle(event)) {
+            let wait = self.audio.as_ref().filter(|a| a.refused()).map_or(ARRIVAL, |a| a.patience());
+            self.settle.within(wait);
+        }
+    }
+
+    fn settle_audio(&mut self) {
+        let Some(audio) = &mut self.audio else { return };
+        audio.settle();
+        if !audio.ready() {
+            self.settle.within(PATIENCE);
+        }
+        self.look();
+    }
+
+    fn want_audio(&mut self) {
+        let Some(audio) = &mut self.audio else { return };
+        let want = |place: &Place| Want {
+            endpoint: place.endpoint.clone(),
+            first: place.first,
+        };
+        let wants = self.places.values().chain(self.leaving.values()).map(want).collect();
+        if let Err(error) = audio.want(wants, self.compiled.awake) {
+            self.lost_audio(&error.to_string());
+        }
+    }
+
+    fn poll_graph(&mut self) {
+        if self.graph.poll() {
+            self.poll.within(FADE_POLL);
+            return;
+        }
+        if !self.leaving.is_empty() {
+            if self.audio.as_ref().is_some_and(|audio| !audio.ready()) {
+                self.poll.within(FADE_POLL);
+                return;
+            }
+            self.leaving.clear();
+            self.want_audio();
+        }
+        self.look();
+        // The rate can change at any time, and the core sleeps when nothing runs.
+        if self.running {
+            self.poll.within(LOOK);
+        }
+    }
+
+    /// Tells the interfaces what is new about devices and status.
+    fn look(&mut self) {
+        let mut problems = Vec::new();
+        for (id, block) in &self.patch.blocks {
+            if compile::is_endpoint(block) && !self.compiled.endpoints.values().any(|(of, _)| of == id) {
+                let mut full = problem(ProblemCode::TooManyChannels, "There are not enough channels left for this block.");
+                full.block = Some(id.clone());
+                problems.push(full);
+            }
+        }
+        match &self.audio {
+            None => problems.push(problem(ProblemCode::NoAudio, "There is no connection to PipeWire.")),
+            Some(audio) => {
+                for (block, endpoint) in self.compiled.endpoints.values() {
+                    if let Some(why) = audio.complaint(endpoint) {
+                        problems.push(Problem { block: Some(block.clone()), ..problem(ProblemCode::DeviceMissing, why) });
+                    }
+                }
+                let devices = audio.list();
+                if devices != self.devices {
+                    self.devices = devices.clone();
+                    self.broadcast(Event::Devices { devices });
+                }
+            }
+        }
+        let status = Status {
+            connected: self.audio.is_some(),
+            running: self.running,
+            rate: self.meter.rate(),
+            quantum: self.meter.quantum(),
+            overloads: self.meter.overloads(),
+            problems,
+        };
+        if status != self.status {
+            self.status = status.clone();
+            self.broadcast(Event::Status { status });
+        }
+    }
+
+    // ---- files -----------------------------------------------------------------
+
+    fn read_files(&mut self) {
+        let Some(folder) = &self.folder else { return };
+        if let Some(settings) = files::load(&folder.join("settings.json")) {
+            self.settings = settings;
+        }
+        let path = folder.join("patch.json");
+        if let Some(patch) = files::load::<Patch>(&path)
+            && let Err(why) = document::check(&patch, &self.kinds).and_then(|()| self.adopt(patch)) {
+                files::put_aside(&path, &why.message);
+            }
+    }
+
+    fn write_files(&mut self) {
+        self.save = Due::default();
+        let Some(folder) = &self.folder else { return };
+        let patch = files::save(&folder.join("patch.json"), &self.patch);
+        if let Err(error) = patch.and_then(|()| files::save(&folder.join("settings.json"), &self.settings)) {
+            eprintln!("The patch could not be saved in {}: {error}", folder.display());
+        }
+    }
+}
+
+fn json(content: &impl serde::Serialize) -> Vec<u8> {
+    wire::frame(wire::JSON, &serde_json::to_vec(content).expect("messages have no maps with odd keys"))
+}
+
+/// Whether the graph or the devices may be others afterwards.
+fn changes_structure(edit: &Edit) -> bool {
+    !matches!(
+        edit,
+        Edit::SetParam { .. }
+            | Edit::SetAmount { .. }
+            | Edit::MoveBlock { .. }
+            | Edit::SetLook { .. }
+            | Edit::RenameStrip { .. }
+    )
+}
+
+/// The first channels in a row that nobody has.
+fn gap(places: &BTreeMap<String, Place>, endpoint: &Endpoint) -> Option<usize> {
+    let mut used: Vec<_> = places
+        .values()
+        .filter(|p| p.endpoint.direction() == endpoint.direction())
+        .map(|p| (p.first, p.endpoint.channels()))
+        .collect();
+    used.sort_unstable();
+    let mut at = 0;
+    for (first, channels) in used {
+        if first >= at + endpoint.channels() {
+            break;
+        }
+        at = at.max(first + channels);
+    }
+    (at + endpoint.channels() <= MOST_PORTS).then_some(at)
+}

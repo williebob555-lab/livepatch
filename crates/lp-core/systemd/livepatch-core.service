@@ -1,0 +1,14 @@
+# Installed for the user, not for the system. Starts at login, with or without a window.
+[Unit]
+Description=LivePatch's sound core
+After=pipewire.service wireplumber.service
+Wants=pipewire.service
+
+[Service]
+ExecStart=/usr/bin/livepatch-core
+# "Quit" in LivePatch ends it on purpose, and then it stays off until the next login.
+Restart=on-failure
+RestartSec=1
+
+[Install]
+WantedBy=default.target

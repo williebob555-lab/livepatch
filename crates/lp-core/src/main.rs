@@ -1,0 +1,63 @@
+use lp_core::kinds::Kinds;
+use lp_core::service::{Message, Service};
+use lp_core::{files, server};
+use pipewire as pw;
+use pw::loop_::{Signal, Timeout};
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::error::Error;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::time::Instant;
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("livepatch-core: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    pw::init();
+    let main = pw::main_loop::MainLoopRc::new(None)?;
+    // Callbacks only fill this queue, and the loop below empties it.
+    let queue = Rc::new(RefCell::new(VecDeque::new()));
+    let put = {
+        let queue = queue.clone();
+        move |message| queue.borrow_mut().push_back(message)
+    };
+
+    let (sender, receiver) = pw::channel::channel();
+    let _receiver = receiver.attach(main.loop_(), {
+        let put = put.clone();
+        move |message| put(Message::Client(message))
+    });
+    let _signals = [Signal::TERM, Signal::INT].map(|signal| {
+        let put = put.clone();
+        main.loop_().add_signal_local(signal, move || put(Message::End))
+    });
+
+    let socket = files::socket().ok_or("neither LIVEPATCH_SOCKET nor XDG_RUNTIME_DIR is set")?;
+    // The lock before the patch, so that no other core has the file.
+    let _lock = server::listen(&socket, move |message| sender.send(message).is_ok())
+        .map_err(|error| format!("{}: {error}", socket.display()))?;
+    let tell = Rc::new(move |event| put(Message::Audio(event)));
+    let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell);
+
+    while !service.ended() {
+        let next = service.tick();
+        if queue.borrow().is_empty() {
+            let wait = next.map_or(Timeout::Infinite, |at| Timeout::Finite(at.saturating_duration_since(Instant::now())));
+            main.loop_().iterate(wait);
+        }
+        while let Some(message) = { queue.borrow_mut().pop_front() } {
+            service.handle(message);
+        }
+    }
+    drop(service);
+    let _ = std::fs::remove_file(socket);
+    Ok(())
+}
