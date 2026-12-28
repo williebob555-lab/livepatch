@@ -3,7 +3,7 @@
 
 export const PROTOCOL = 3;
 
-export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "done" };
+export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, cards: Array<Card>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "done" };
 
 /**
  * A knob, key or pad of a MIDI controller that turns a parameter. Nothing
@@ -88,6 +88,23 @@ channels: number,
  */
 closesLoop: boolean, };
 
+/**
+ * A sound card, with everything on it that plays or records.
+ */
+export type Card = { 
+/**
+ * The same after it was plugged in again. Goes into [`Settings::leave`].
+ */
+id: string, name: string, 
+/**
+ * Whether LivePatch has it for itself. It can take a moment to get one.
+ */
+taken: boolean, 
+/**
+ * Samples per second that it can do. Empty for one that LivePatch never had.
+ */
+rates: Array<number>, };
+
 export type Catalog = { kinds: Array<Kind>, };
 
 export type Control = { 
@@ -136,7 +153,7 @@ export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit":
 /**
  * Sent to every connected interface without being asked for.
  */
-export type Event = { "event": "edited", revision: number, edits: Array<Edit>, patch?: Patch, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
+export type Event = { "event": "edited", revision: number, edits: Array<Edit>, patch?: Patch, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "cards", cards: Array<Card>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
 
 export type Jack = { block: string, 
 /**
@@ -272,7 +289,12 @@ rate: number | null,
 /**
  * Samples per cycle, which is the delay. `null`: leave it to PipeWire.
  */
-quantum: number | null, };
+quantum: number | null, 
+/**
+ * The [`Card::id`] of each sound card that LivePatch leaves to the desktop and
+ * other apps. It takes all others for itself.
+ */
+leave: Array<string>, };
 
 /**
  * Audio and CV are the same samples to the core, and go into each other's

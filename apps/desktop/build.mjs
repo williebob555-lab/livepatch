@@ -23,6 +23,7 @@ await build({
   logLevel: 'warning',
 });
 await cp(resolve(here, 'page.html'), resolve(here, 'dist/page/index.html'));
+await cp(resolve(packages, 'panels/popout.html'), resolve(here, 'dist/page/popout.html'));
 
 // The keys of sigstore.dev that a release is checked against. The app asks for newer ones if these don't fit.
 const seeds = JSON.parse(await readFile(resolve(here, 'node_modules/@sigstore/tuf/seeds.json'), 'utf8'));

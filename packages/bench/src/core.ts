@@ -1,4 +1,4 @@
-import { follow, indexLayout, PROTOCOL, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Status } from '@livepatch/protocol';
+import { follow, indexLayout, PROTOCOL, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Status } from '@livepatch/protocol';
 
 export const newId = (letter: string) => letter + Math.random().toString(36).slice(2, 9);
 
@@ -8,6 +8,7 @@ export class Mirror {
   catalog: Catalog = { kinds: [] };
   devices: Device[] = [];
   status: Status | null = null;
+  settings: Settings = { rate: null, quantum: null };
   up = false;
   levels: Float32Array = new Float32Array(0);
   private layout: LevelsLayout | null = null;
@@ -24,7 +25,7 @@ export class Mirror {
 
   constructor(
     private readonly core: Core,
-    private readonly changed: (what: 'patch' | 'values' | 'status') => void,
+    private readonly changed: (what: 'patch' | 'values' | 'status' | 'settings') => void,
     private readonly failed: (message: string) => void,
   ) {
   }
@@ -40,7 +41,7 @@ export class Mirror {
       try {
         const w = await this.core.request({ command: 'hello', protocol: PROTOCOL });
         if (w.answer !== 'welcome') return;
-        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, status: w.status, revision: w.revision });
+        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, status: w.status, settings: w.settings, revision: w.revision });
         this.undos = [];
         this.redos = [];
         this.arrange(w.layout);
@@ -49,6 +50,7 @@ export class Mirror {
       }
     }
     this.changed('patch');
+    this.changed('settings');
     this.changed('status');
   }
   private fail(e: unknown): void {
@@ -78,6 +80,9 @@ export class Mirror {
     } else if (e.event === 'status') {
       this.status = e.status;
       this.changed('status');
+    } else if (e.event === 'settings') {
+      this.settings = e.settings;
+      this.changed('settings');
     } else if (e.event === 'layout') {
       this.arrange(e.layout);
       this.changed('patch');
@@ -140,6 +145,13 @@ export class Mirror {
       this.redos = [];
     }
   }
+  async set(settings: Partial<Settings>): Promise<void> {
+    try {
+      await this.core.request({ command: 'setSettings', settings: { ...this.settings, ...settings } });
+    } catch (e) {
+      this.fail(e);
+    }
+  }
   async step(back: boolean): Promise<void> {
     const edits = (back ? this.undos : this.redos).pop();
     const other = edits && (await this.send(edits));
@@ -170,4 +182,16 @@ export class Mirror {
     return this.catalog.kinds.find((k) => k.id === id);
   }
 }
-const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit);
+const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit === 'setLook' ? `${e.id} look` : e.edit);
+
+/** How the sound is doing, in a line. */
+export function condition(m: Mirror): { text: string; bad: boolean } {
+  const s = m.status;
+  if (!m.up || !s) return { text: "LivePatch's sound is off", bad: true };
+  if (!s.connected) return { text: 'No connection to the computer’s sound system', bad: true };
+  if (s.unsaved) return { text: `Not saved: ${s.unsaved}`, bad: true };
+  if (s.problems[0]) return { text: s.problems[0].message, bad: true };
+  const rate = s.rate ? `${s.rate / 1000} kHz` : '';
+  const delay = s.rate && s.quantum ? ` · ${((s.quantum / s.rate) * 1000).toFixed(1)} ms` : '';
+  return { text: `${s.running ? 'Playing' : 'Ready'}${rate && ` · ${rate}${delay}`}`, bad: false };
+}

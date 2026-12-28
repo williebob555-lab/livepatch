@@ -48,6 +48,7 @@ pub enum Answer {
         revision: u32,
         settings: Settings,
         devices: Vec<Device>,
+        cards: Vec<Card>,
         status: Status,
         layout: LevelsLayout,
     },
@@ -106,18 +107,35 @@ pub enum Event {
     Loaded { revision: u32, patch: Patch },
     Settings { settings: Settings },
     Devices { devices: Vec<Device> },
+    /// The sound cards that are there, sorted by name.
+    Cards { cards: Vec<Card> },
     Status { status: Status },
     /// What the numbers in the next frames of levels mean.
     Layout { layout: LevelsLayout },
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(default)]
 pub struct Settings {
     /// Samples per second for the whole system. `null`: leave it to PipeWire.
     pub rate: Option<u32>,
     /// Samples per cycle, which is the delay. `null`: leave it to PipeWire.
     pub quantum: Option<u32>,
+    /// The [`Card::id`] of each sound card that LivePatch leaves to the desktop and
+    /// other apps. It takes all others for itself.
+    pub leave: Vec<String>,
+}
+
+/// A sound card, with everything on it that plays or records.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Card {
+    /// The same after it was plugged in again. Goes into [`Settings::leave`].
+    pub id: String,
+    pub name: String,
+    /// Whether LivePatch has it for itself. It can take a moment to get one.
+    pub taken: bool,
+    /// Samples per second that it can do. Empty for one that LivePatch never had.
+    pub rates: Vec<u32>,
 }
 
 /// Hardware that PipeWire knows, with all its channels. Never our own devices.

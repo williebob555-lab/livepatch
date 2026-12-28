@@ -1,9 +1,10 @@
 /* The gear in 3D, seen straight on. Parts that repeat are drawn together, and nothing is drawn again that did not
    change: a resting picture is kept and used again while only cables or levels move. */
 import * as THREE from 'three';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Gear, Plug } from './gear.ts';
-import { HIGH } from './gear.ts';
-import { LOOKS, MM, type LookName, type Rgb } from './looks.ts';
+import { formOf, FORMS, JACK, seatOf } from './gear.ts';
+import { MM, type Look, type Rgb } from './looks.ts';
 import * as shapes from './shapes.ts';
 
 export interface View {
@@ -11,19 +12,25 @@ export interface View {
   y: number;
   /** Pixels per unit. */
   scale: number;
+  /** How far the camera leans, in radians. It leans to the front, or to the back when negative.
+      Jacks and cables stay where they are, and what is higher moves up, by `lift`. */
+  lean?: number;
 }
 interface Place {
   x: number;
   y: number;
   z: number;
   turn?: number;
+  /** Leans to the front, in radians. */
+  tilt?: number;
   size?: number;
   color?: THREE.Color;
   move?: THREE.Matrix4;
 }
-type Built = THREE.Group & { moving?: THREE.Object3D };
+type Built = THREE.Object3D & { moving?: THREE.Object3D };
 
 const base = new THREE.Matrix4();
+const leaning = new THREE.Matrix4();
 const inner = new THREE.Matrix4();
 const whole = new THREE.Matrix4();
 const scaling = new THREE.Vector3();
@@ -57,14 +64,17 @@ class Lot {
       this.parts.push({ mesh, moves, tinted: white, own: moves && home ? home.clone().multiply(o.matrixWorld) : o.matrixWorld.clone() });
       this.group.add(mesh);
     });
+    this.end();
   }
   begin(): void {
     this.count = 0;
   }
-  add({ x, y, z, turn = 0, size = 1, color: c, move }: Place): void {
+  add({ x, y, z, turn = 0, tilt = 0, size = 1, color: c, move }: Place): void {
     if (this.count >= this.most) return;
     const i = this.count++;
-    base.makeRotationY(turn).scale(scaling.set(size, size, size)).setPosition(x, y, z);
+    base.makeRotationY(turn).scale(scaling.set(size, size, size));
+    if (tilt) base.premultiply(leaning.makeRotationX(tilt));
+    base.setPosition(x, y, z);
     if (this.rest) {
       inner.copy(base).multiply(this.rest);
       if (move) inner.multiply(move);
@@ -116,8 +126,10 @@ export class Stage {
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
   private readonly lamp: THREE.DirectionalLight;
   private readonly bodies = new Map<string, { key: string; group: THREE.Group }>();
-  private readonly skins = new Map<LookName, THREE.Material>();
+  private readonly skins = new Map<string, THREE.Material>();
   private readonly controls: Record<'black' | 'white' | 'fader' | 'key' | 'foot' | 'lamp' | 'socket', Lot>;
+  /** The parts that forms bring along, by form and name. */
+  private readonly own = new Map<string, Lot>();
   /** By the bands on them, and then by the way they turn. */
   private readonly plugged: Record<-1 | 0 | 1, Lot>[];
   private changed = true;
@@ -155,33 +167,39 @@ export class Stage {
       return new Lot(turned(one, 'x', Math.PI / 2), 400, true);
     };
     this.plugged = [1, 2, 3].map((wide) => ({ [-1]: angled(-1, wide), 0: new Lot(turned(shapes.straightPlug('#ffffff', wide), 'x', Math.PI / 2), 400, true), 1: angled(1, wide) }));
-    for (const lot of [...Object.values(this.controls), ...this.plugged.flatMap((q) => Object.values(q))]) this.scene.add(lot.group);
+    for (const [form, { parts }] of FORMS) for (const [name, q] of Object.entries(parts ?? {})) this.own.set(`${form} ${name}`, new Lot(q.make(), q.most, q.tinted));
+    for (const lot of [...Object.values(this.controls), ...this.own.values(), ...this.plugged.flatMap((q) => Object.values(q))]) this.scene.add(lot.group);
   }
 
   /** `lifted` is in the hand, and hangs above the others. */
   gear(list: Gear[], lifted?: string): void {
-    const lots = Object.values(this.controls);
+    const lots = [...Object.values(this.controls), ...this.own.values()];
     for (const lot of lots) lot.begin();
     const seen = new Set<string>();
     for (const g of list) {
       seen.add(g.id);
       const up = g.id === lifted ? 14 : 0;
       this.body(g).position.set(g.x * MM, up, g.y * MM);
-      const top = HIGH[g.form] + up;
-      const at = (x: number, y: number, high = top) => ({ x: (g.x + x) * MM, y: high, z: (g.y + y) * MM });
+      const at = (x: number, y: number) => {
+        const { high, tilt } = seatOf(g, x, y);
+        return { x: (g.x + x) * MM, y: high + up, z: (g.y + y) * MM, tilt };
+      };
+      for (const q of g.plates ?? []) this.own.get(`${g.form} ${q.model}`)?.add({ ...at(q.x, q.y), color: tint(q.color) });
       for (const c of g.controls) {
+        const own = c.model ? this.own.get(`${g.form} ${c.model}`) : undefined;
         if (c.type === 'knob') {
-          this.controls.black.add({ ...at(c.x, c.y), size: (c.r * MM) / 10, move: motion.makeRotationY(-(c.value * 2 - 1) * shapes.TURN) });
+          (own ?? this.controls.black).add({ ...at(c.x, c.y), size: (c.r * MM) / 10, move: motion.makeRotationY(-(c.value * 2 - 1) * shapes.TURN) });
         } else if (c.type === 'fader') {
-          this.controls.fader.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.75 - c.value) * FADER * MM) });
+          if (own) own.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.5 - c.value) * c.length * MM), ...(c.lit ? { color: tint(c.lit) } : {}) });
+          else this.controls.fader.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.75 - c.value) * FADER * MM) });
         } else if (c.type === 'key') {
-          this.controls.key.add({ ...at(c.x, c.y), size: (c.r * 2 * MM) / 9.8, color: c.value && c.lit ? tint(c.lit) : RUBBER });
+          (own ?? this.controls.key).add({ ...at(c.x, c.y), size: own ? 1 : (c.r * 2 * MM) / 9.8, color: c.value && c.lit ? tint(c.lit) : RUBBER });
         } else {
           this.controls.foot.add(at(c.x, c.y));
           if (c.value) this.controls.lamp.add(at(c.x, c.y - 42));
         }
       }
-      for (const s of g.sockets) this.controls.socket.add({ ...at(s.x, s.y, 17 + up), turn: Math.atan2(-s.dy, s.dx) });
+      for (const s of g.sockets) this.controls.socket.add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
     }
     for (const [id, { group }] of this.bodies) {
       if (seen.has(id)) continue;
@@ -198,17 +216,18 @@ export class Stage {
     this.plugs_ = key;
     const lots = this.plugged.flatMap((q) => Object.values(q));
     for (const lot of lots) lot.begin();
-    for (const p of list) this.plugged[bands(p.wide) - 1]![p.turn].add({ x: p.x * MM, y: 17 + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
+    for (const p of list) this.plugged[bands(p.wide) - 1]![p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
     for (const lot of lots) lot.end();
     this.changed = true;
   }
 
   private body(g: Gear): THREE.Group {
-    const key = JSON.stringify([g.form, g.look, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.controls.map((c) => [c.type, c.x, c.y, c.r])]);
+    const key = JSON.stringify([g.form, g.look, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
     const old = this.bodies.get(g.id);
     if (old?.key === key) return old.group;
     if (old) this.drop(old.group);
-    const group = body(g, this.skin(g.look));
+    const own = formOf(g).body;
+    const group = own && !g.outline ? new THREE.Group().add(own(g, this.skin(g.look))) : body(g, this.skin(g.look));
     this.bodies.set(g.id, { key, group });
     this.scene.add(group);
     return group;
@@ -224,10 +243,10 @@ export class Stage {
       }
     });
   }
-  private skin(name: LookName): THREE.Material {
+  private skin(look: Look): THREE.Material {
+    const name = `${look.body} ${look.metal}`;
     let skin = this.skins.get(name);
     if (!skin) {
-      const look = LOOKS[name];
       const grain = shapes.grain(70);
       grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
       grain.repeat.set(0.08, 0.08);
@@ -238,7 +257,7 @@ export class Stage {
   }
 
   draw(view: View, w: number, h: number, ratio: number): void {
-    const now = [view.x, view.y, view.scale, w, h, ratio].join();
+    const now = [view.x, view.y, view.scale, view.lean ?? 0, w, h, ratio].join();
     if (this.changed || now !== this.drawn) {
       this.drawn = now;
       this.kept = '';
@@ -263,11 +282,14 @@ export class Stage {
     const scale = view.scale / MM;
     const half = { x: w / 2 / scale, z: h / 2 / scale };
     const at = { x: view.x * MM + half.x, z: view.y * MM + half.z };
-    Object.assign(camera, { left: -half.x, right: half.x, top: half.z, bottom: -half.z });
+    // Leaning, the bench is seen shorter, and this much less of it is in the picture: so it stays where it was.
+    const lean = view.lean ?? 0;
+    const tall = half.z * Math.cos(lean);
+    Object.assign(camera, { left: -half.x, right: half.x, top: tall, bottom: -tall });
     camera.updateProjectionMatrix();
-    camera.position.set(at.x, 1500, at.z);
+    camera.position.set(at.x, JACK + 1500 * Math.cos(lean), at.z + 1500 * Math.sin(lean));
     camera.up.set(0, 0, -1);
-    camera.lookAt(at.x, 0, at.z);
+    camera.lookAt(at.x, JACK, at.z);
     // Shadows cover more than the view, so that moving around seldom needs new ones.
     const need = Math.max(half.x, half.z) + 30;
     const c = this.cover;
@@ -377,11 +399,27 @@ function mat(): THREE.Mesh {
 function body(g: Gear, skin: THREE.Material): THREE.Group {
   const w = g.w * MM;
   const h = g.h * MM;
-  const top = HIGH[g.form];
+  const top = formOf(g).high;
   const m = shapes.materials();
   const still = new THREE.Group();
   const all = new THREE.Group();
-  if (g.form === 'pedal') {
+  if (g.outline) {
+    // One solid block, milled along the outline.
+    const shape = new THREE.Shape(g.outline.map(([x, y]) => new THREE.Vector2(x * MM, -y * MM)));
+    const cut = new THREE.ExtrudeGeometry(shape, { depth: top - 13, bevelEnabled: true, bevelThickness: 5, bevelSize: 4.2, bevelOffset: -4.2, bevelSegments: 7 });
+    cut.rotateX(-Math.PI / 2);
+    cut.translate(0, 8, 0);
+    // Round over the edge, but sharp where the outline has a corner.
+    const block = toCreasedNormals(cut, 0.42);
+    const foot = new THREE.ExtrudeGeometry(shape, { depth: 1.4, bevelEnabled: true, bevelThickness: 0.1, bevelSize: 0.1, bevelOffset: -3.5 });
+    foot.rotateX(-Math.PI / 2);
+    still.add(solid(block, skin), solid(foot, m.rubber));
+    for (const s of g.sockets) {
+      if (!s.neck) continue;
+      const long = (s.neck + 24) * MM;
+      still.add(solid(shapes.slab(s.dx ? long : 19, s.dx ? 19 : long, 21, 1.5, 0.8), skin, s.x * MM - (s.dx * long) / 2, 6.5, s.y * MM - (s.dy * long) / 2));
+    }
+  } else if (g.form === 'pedal') {
     // Folded aluminium: straight sides, and long round edges above and below.
     const a = h / 2;
     const r = 11;
@@ -401,7 +439,6 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
     still.add(solid(shell, skin, w / 2, 0, h / 2), solid(shapes.slab(w - 6, h - 6, 3, 2, 0.5), m.rubber, w / 2, 0, h / 2));
   } else {
     still.add(solid(shapes.slab(w - 5, h - 5, top - 4, 3, 1), m.body, w / 2, 0, h / 2), solid(shapes.slab(w, h, 4, 3, 1), skin, w / 2, top - 4, h / 2));
-    if (g.form === 'desk') for (const x of [2.5, w - 2.5]) still.add(solid(shapes.slab(7, h + 5, top + 3, 2.4, 1.2), m.plate, x, 0, h / 2));
   }
   for (const q of g.meters) still.add(solid(shapes.slab((q.w + 8) * MM, (q.h + 8) * MM, 0.7, 1.4, 0.3), m.gloss, (q.x + q.w / 2) * MM, top - 0.1, (q.y + q.h / 2) * MM));
   all.add(...shapes.merged(still).children.slice());
@@ -410,7 +447,7 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
     pen.scale(MM, MM);
     pen.translate(-g.w / 2, -g.h / 2);
   };
-  const ink = LOOKS[g.look].ink.map((v) => Math.round(v * 255)).join(' ');
+  const ink = g.look.ink.map((v) => Math.round(v * 255)).join(' ');
   const print = shapes.print(
     w,
     h,
@@ -442,12 +479,13 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
       for (const [x0, y0, x1, y1] of g.rules) line(x0, y0, x1, y1, 1);
       for (const s of g.sockets) {
         // An arrow at every socket: which way the sound goes. Before it as many bars as the plug has bands.
-        const [ox, oy] = [s.x - s.dx * 15, s.y - s.dy * 15];
+        const back = 15 + (s.neck ?? 0);
         for (let i = 0; i < (s.wide ? bands(s.wide) : 0); i++) {
-          const near = 3.1 + 3.4 * i;
+          const near = (s.neck ?? 0) + 3.1 + 3.4 * i;
           const [bx, by] = [s.x - s.dx * near, s.y - s.dy * near];
           pen.fillRect(bx - (s.dx ? 0.9 : 5), by - (s.dx ? 5 : 0.9), s.dx ? 1.8 : 10, s.dx ? 10 : 1.8);
         }
+        const [ox, oy] = [s.x - s.dx * back, s.y - s.dy * back];
         const k = s.output ? 1 : -1;
         const [ux, uy] = [s.dx * k * 4, s.dy * k * 4];
         pen.beginPath();
@@ -465,7 +503,15 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
     for (const c of g.controls) if (c.type === 'knob' || c.type === 'foot') shapes.blob(pen, c.x + 1, c.y + 2, c.r * 1.3, 0.7);
   });
   under.position.set(w / 2, top + 0.03, h / 2);
-  const ground = shapes.dim(w + 70, h + 70, (pen: CanvasRenderingContext2D) => shapes.halo(pen, w - 4, h - 4, 10, 0.8));
+  const ground = shapes.dim(w + 70, h + 70, (pen: CanvasRenderingContext2D) => {
+    if (!g.outline) return shapes.halo(pen, w - 4, h - 4, 10, 0.8);
+    pen0(pen);
+    pen.shadowColor = 'rgb(0 0 0 / 0.8)';
+    pen.shadowBlur = 40;
+    pen.beginPath();
+    for (const [x, y] of g.outline) pen.lineTo(x, y);
+    pen.fill();
+  });
   ground.position.set(w / 2, 0.05, h / 2);
   all.add(ground, under, print);
   return all;

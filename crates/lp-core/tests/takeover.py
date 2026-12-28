@@ -97,6 +97,26 @@ def main():
     check('an app that uses ALSA\'s default arrives in LivePatch', until(lambda: plays_into() == [OURS[1]] * 2 or 'alsa_playback' in sh('pw-link', '-l'), 5), True)
     through.kill(), through.wait()
 
+    cards = Core(start=False).welcome['cards']
+    print(cards)
+    check('it says which cards it has', [c['taken'] and 48000 in c['rates'] for c in cards], [True, True])
+    settings = {'rate': None, 'quantum': None}
+    core.ask('setSettings', settings={**settings, 'leave': [cards[0]['id']]})
+    of_card = [d for d in before if cards[0]['id'] in d]
+    check('a card that is left alone is back for others', until(lambda: set(visible()) == {*of_card, *OURS}, 10) or visible(), True)
+    taken = lambda: [c['taken'] for c in Core(start=False).welcome['cards']]
+    check('and it says so', until(lambda: taken() == [False, True], 5) or taken(), True)
+    core.ask('setSettings', settings={**settings, 'leave': []})
+    check('it can be taken again', until(lambda: visible() == OURS and taken() == [True, True], 10) or (visible(), taken()), True)
+    check('and sounds again', until(lambda: min(flows(core)) > 0.4, 15) or flows(core), True)
+    core.ask('setSettings', settings={**settings, 'leave': [cards[0]['id']]})
+    time.sleep(1.5)
+
+    end(core, signal.SIGKILL)
+    core = Core()
+    check('it is left alone from the start', until(lambda: set(visible()) == {*of_card, *OURS}, 10) or visible(), True)
+    core.ask('setSettings', settings={**settings, 'leave': []})
+    until(lambda: visible() == OURS, 10)
     end(core, signal.SIGKILL)
     check('after a crash everything is back', until(lambda: visible() == before, 15) or visible(), True)
     check('and what plays is where it was', until(lambda: plays_into() == home, 5) or plays_into(), True)

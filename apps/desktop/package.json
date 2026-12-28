@@ -17,6 +17,7 @@
     "@sigstore/tuf": "^5.0.2",
     "@sigstore/verify": "^4.1.5",
     "@types/three": "0.180.0",
+    "dockview": "8.11.1",
     "electron": "45.8.2",
     "esbuild": "^0.25.0",
     "three": "0.180.0",

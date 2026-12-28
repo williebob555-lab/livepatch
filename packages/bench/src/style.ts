@@ -17,9 +17,17 @@ export const STYLE = `
 .lp-add > button { display: grid; grid-template-columns: 14px 1fr; column-gap: 10px; align-items: center; touch-action: none; }
 .lp-add i { width: 14px; height: 24px; border-radius: 3px; }
 .lp-add small, .lp-pop small { display: block; font-weight: 400; color: #a5b0be; font-size: 12px; }
-.lp-jack { width: 300px; gap: 10px; padding: 14px; }
+.lp-jack { width: 340px; max-height: 80%; overflow: auto; gap: 10px; padding: 14px; }
 .lp-jack label { display: grid; gap: 4px; }
 .lp-bench select, .lp-bench input { font: inherit; color: #fff; background: #0e1217; border: 1px solid #3d4653; border-radius: 6px; padding: 5px 8px; width: 100%; box-sizing: border-box; }
+.lp-set { display: grid; gap: 8px; }
+.lp-line { display: flex; gap: 6px; }
+.lp-line > input { flex: 1; min-width: 0; }
+.lp-which { min-width: 52px; }
+.lp-count { display: flex; gap: 8px; align-items: center; }
+.lp-count > span { flex: 1; font-weight: 700; }
+.lp-count > output { min-width: 22px; text-align: center; }
+.lp-channels { display: grid; gap: 6px; padding: 8px; background: #0e1217; border-radius: 6px; }
 .lp-row { display: flex; gap: 6px; }
 .lp-row > button { flex: 1; }
 .lp-bench button[aria-pressed=true] { background: #1f7ae0; border-color: #6db0fa; color: #fff; }

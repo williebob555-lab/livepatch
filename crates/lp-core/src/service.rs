@@ -2,7 +2,7 @@
 //! and the graph should be. Runs on the main thread.
 
 use crate::audio::{self, Audio, Simulation, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
-use crate::cards::{Cards, Line};
+use crate::cards::{Cards, Found};
 use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap};
 use crate::document::{self, find_param, problem};
 use crate::kinds::Kinds;
@@ -89,9 +89,9 @@ pub struct Service {
     real: [String; 2],
     stop_metering: Due,
     /// What is on the sound cards that are ours alone.
-    lines: Vec<Line>,
+    found: Found,
     /// After `audio`, which has to be done with them first.
-    _cards: Option<Cards>,
+    cards: Option<Cards>,
     simulation: Option<Simulation>,
 }
 
@@ -136,12 +136,15 @@ impl Service {
             save: Due::default(),
             unsaved: None,
             real: Default::default(),
-            lines: Vec::new(),
-            _cards: cards,
+            found: Found::default(),
+            cards,
             simulation,
             stop_metering: Due::default(),
         };
         service.read_files();
+        if service.simulation.is_some() {
+            service.found = Simulation::cards(&service.settings.leave);
+        }
         service.connect.within(Duration::ZERO);
         service
     }
@@ -261,8 +264,9 @@ impl Service {
             catalog: self.kinds.catalog().clone(),
             patch: self.patch.clone(),
             revision: self.revision,
-            settings: self.settings,
+            settings: self.settings.clone(),
             devices: self.devices.clone(),
+            cards: self.found.cards.clone(),
             status: self.status.clone(),
             layout: self.layout.clone(),
         })
@@ -421,13 +425,22 @@ impl Service {
     }
 
     fn set_settings(&mut self, settings: Settings) -> Result<Answer, Problem> {
-        if !possible(settings) {
+        if !possible(&settings) {
             return Err(problem(ProblemCode::Invalid, "This rate or buffer size is not possible."));
         }
-        self.settings = settings;
         if let Some(audio) = &mut self.audio {
-            audio.set_settings(settings);
+            audio.set_settings(settings.clone());
         }
+        if settings.leave != self.settings.leave {
+            if let Some(cards) = &mut self.cards {
+                cards.leave(settings.leave.clone());
+            }
+            if self.simulation.is_some() {
+                self.found(Simulation::cards(&settings.leave));
+            }
+            self.settle.within(ARRIVAL);
+        }
+        self.settings = settings.clone();
         self.save.within(Duration::from_secs(1));
         self.broadcast(Event::Settings { settings });
         Ok(Answer::Done)
@@ -446,7 +459,7 @@ impl Service {
             }
             return;
         }
-        match Audio::connect(&self.main, self.sound.clone(), self.settings, self.real.clone(), self.lines.clone(), self.tell.clone()) {
+        match Audio::connect(&self.main, self.sound.clone(), self.settings.clone(), self.real.clone(), self.found.lines.clone(), self.tell.clone()) {
             Ok(audio) => {
                 self.audio = Some(audio);
                 self.want_audio();
@@ -479,13 +492,20 @@ impl Service {
                 self.running = *running;
                 self.poll.within(FADE_POLL);
             }
-            audio::Event::Cards(lines) => self.lines = lines.clone(),
+            audio::Event::Cards(found) => self.found(found.clone()),
             _ => {}
         }
         if self.audio.as_mut().is_some_and(|audio| audio.handle(event)) {
             let wait = self.audio.as_ref().filter(|a| a.refused()).map_or(ARRIVAL, |a| a.patience());
             self.settle.within(wait);
         }
+    }
+
+    fn found(&mut self, found: Found) {
+        if found.cards != self.found.cards {
+            self.broadcast(Event::Cards { cards: found.cards.clone() });
+        }
+        self.found = found;
     }
 
     fn settle_audio(&mut self) {
@@ -586,7 +606,7 @@ impl Service {
         let Some(folder) = &self.folder else { return };
         if let Some(settings) = files::load(&folder.join("settings.json")) {
             // They go for the whole system, so nothing odd may come from a file.
-            self.settings = if possible(settings) { settings } else { Settings::default() };
+            self.settings = if possible(&settings) { settings } else { Settings::default() };
         }
         self.real = files::load(&folder.join("defaults.json")).unwrap_or_default();
         let names = files::load(&folder.join("names.json")).unwrap_or_default();
@@ -631,7 +651,7 @@ fn json(content: &impl serde::Serialize) -> Vec<u8> {
     wire::frame(wire::JSON, &serde_json::to_vec(content).expect("messages have no maps with odd keys"))
 }
 
-fn possible(settings: Settings) -> bool {
+fn possible(settings: &Settings) -> bool {
     settings.rate.is_none_or(|rate| (8_000..=768_000).contains(&rate))
         && settings.quantum.is_none_or(|quantum| (16..=8192).contains(&quantum))
 }

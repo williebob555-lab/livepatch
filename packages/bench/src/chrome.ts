@@ -1,6 +1,7 @@
 /* Everything on the bench that is text and buttons: the bar, lists, menus and names being typed. */
 import { LOOKS } from '@livepatch/gear';
 import { KINDS } from './gear.ts';
+import { MIXER_STYLE } from './mixer.ts';
 import { STYLE } from './style.ts';
 
 type Child = Node | string;
@@ -26,12 +27,13 @@ export class Chrome {
   private readonly empty: HTMLDivElement;
   private pop: HTMLElement | null = null;
   private quiet = 0;
+  private closed: (() => void) | null = null;
 
-  constructor(host: HTMLElement, private readonly add: (kind: string, at?: { x: number; y: number }) => void) {
+  constructor(host: HTMLElement, private readonly add: (kind: string, at?: { x: number; y: number }) => void, bar: boolean) {
     const more = el('button', { className: 'lp-main', textContent: '+ Add block', title: 'A' });
     more.onclick = () => this.blocks();
     this.empty = el('div', { className: 'lp-empty', hidden: true }, el('p', { textContent: 'The bench is empty. While LivePatch is on, apps are only heard through a cable to an output.' }), this.start);
-    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE }), this.canvas, el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.status), this.empty, this.said);
+    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.status)] : []), this.empty, this.said);
     host.append(this.root);
   }
   tell(text: string, bad: boolean): void {
@@ -54,6 +56,8 @@ export class Chrome {
   hide(): void {
     const { pop } = this;
     this.pop = null;
+    this.closed?.();
+    this.closed = null;
     // Keys go on working on the bench after a menu.
     const had = pop?.contains(document.activeElement);
     pop?.remove();
@@ -123,8 +127,9 @@ export class Chrome {
       return button;
     })), x, y);
   }
-  panel(x: number, y: number, ...children: Child[]): void {
+  panel(x: number, y: number, closed: () => void, ...children: Child[]): void {
     this.show(el('div', { className: 'lp-pop lp-jack' }, ...children), x, y);
+    this.closed = closed;
   }
   /** Lets a name be typed where it stands. */
   rename(name: string, box: { x: number; y: number; w: number; h: number }, done: (name: string) => void): void {

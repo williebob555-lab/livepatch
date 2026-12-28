@@ -17,12 +17,13 @@ use dbus::blocking::Connection;
 use dbus::blocking::stdintf::org_freedesktop_dbus::RequestNameReply;
 use dbus::channel::{BusType, Channel, MatchingReceiver, Sender};
 use dbus::message::MatchRule;
-use lp_protocol::DeviceDirection;
-use std::collections::BTreeMap;
+use lp_protocol::{Card, DeviceDirection};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
-use std::io::{PipeWriter, pipe};
+use std::io::{PipeReader, PipeWriter, Read, Write, pipe};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{JoinHandle, sleep, spawn};
 use std::time::Duration;
 use std::{fs, io};
@@ -57,9 +58,7 @@ impl Line {
 
     /// Whether a device of the session manager with this node name is on the same card.
     pub fn is_on_card_of(&self, node_name: &str) -> bool {
-        let kind = if self.direction == DeviceDirection::Input { "alsa_input." } else { "alsa_output." };
-        let rest = node_name.strip_prefix(kind).and_then(|rest| rest.strip_prefix(&self.id));
-        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        is_on_card(node_name, self.direction, &self.id)
     }
 
     /// The rate and the channels to open it with.
@@ -69,24 +68,44 @@ impl Line {
     }
 }
 
+pub fn is_on_card(node_name: &str, direction: DeviceDirection, id: &str) -> bool {
+    let kind = if direction == DeviceDirection::Input { "alsa_input." } else { "alsa_output." };
+    let rest = node_name.strip_prefix(kind).and_then(|rest| rest.strip_prefix(id));
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// All that is known about the cards.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Found {
+    /// Only on those that are ours.
+    pub lines: Vec<Line>,
+    pub cards: Vec<Card>,
+}
+
 /// The cards are ours as long as this exists.
 pub struct Cards {
+    /// The ids of those that others keep.
+    leave: Arc<Mutex<Vec<String>>>,
+    changed: PipeWriter,
     quit: Option<PipeWriter>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Cards {
     /// `tell` gets everything that is ours, whenever that changes.
-    pub fn take(tell: impl Fn(Vec<Line>) + Send + 'static) -> io::Result<Self> {
+    pub fn take(leave: Vec<String>, tell: impl Fn(Found) + Send + 'static) -> io::Result<Self> {
         let (told_to_quit, quit) = pipe()?;
+        let (mut told, changed) = pipe()?;
+        let leave = Arc::new(Mutex::new(leave));
+        let shared = leave.clone();
         let thread = spawn(move || {
             let mut complained = false;
             loop {
-                let why = match hold(told_to_quit.as_raw_fd(), &tell) {
+                let why = match hold(told_to_quit.as_raw_fd(), &mut told, &shared, &tell) {
                     Ok(()) => return,
                     Err(why) => why,
                 };
-                tell(Vec::new());
+                tell(Found::default());
                 if !complained {
                     eprintln!("The sound cards can not be taken: {why}. Trying again.");
                     complained = true;
@@ -96,7 +115,14 @@ impl Cards {
                 }
             }
         });
-        Ok(Self { quit: Some(quit), thread: Some(thread) })
+        Ok(Self { leave, changed, quit: Some(quit), thread: Some(thread) })
+    }
+
+    /// Others get these cards back, and all the rest is taken.
+    pub fn leave(&mut self, ids: Vec<String>) {
+        *self.leave.lock().unwrap_or_else(PoisonError::into_inner) = ids;
+        // It is only gone if the thread is.
+        let _ = self.changed.write_all(&[1]);
     }
 }
 
@@ -137,7 +163,16 @@ fn watch_cards() -> io::Result<OwnedFd> {
     Ok(fd)
 }
 
-fn hold(quit: RawFd, tell: &impl Fn(Vec<Line>)) -> Result<(), Box<dyn std::error::Error>> {
+fn hold(
+    quit: RawFd,
+    told: &mut PipeReader,
+    leave: &Mutex<Vec<String>>,
+    tell: &impl Fn(Found),
+) -> Result<(), Box<dyn std::error::Error>> {
+    let left = || -> Vec<i32> {
+        let leave = leave.lock().unwrap_or_else(PoisonError::into_inner);
+        there().into_iter().filter(|(_, id)| leave.contains(id)).map(|(card, _)| card).collect()
+    };
     let mut channel = Channel::get_private(BusType::Session)?;
     channel.set_watch_enabled(true);
     let bus = Connection::from(channel);
@@ -153,14 +188,9 @@ fn hold(quit: RawFd, tell: &impl Fn(Vec<Line>)) -> Result<(), Box<dyn std::error
     // name right on, so that nobody can take it in between. The session manager
     // otherwise tries at once, and then loses count of its own devices.
     let mut ours = [false; CARDS as usize];
-    for card in 0..CARDS {
-        ours[card as usize] = matches!(
-            bus.request_name(format!("{RESERVE}.Audio{card}"), false, false, false)?,
-            RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner
-        );
-        if !ours[card as usize] {
-            ask_to_leave(&bus, card);
-        }
+    let mut given = left();
+    for card in (0..CARDS).filter(|card| !given.contains(card)) {
+        ours[card as usize] = ask_for(&bus, card)?;
     }
 
     // The session manager now asks for them back, and only stops asking when it
@@ -169,31 +199,46 @@ fn hold(quit: RawFd, tell: &impl Fn(Vec<Line>)) -> Result<(), Box<dyn std::error
         while bus.process(Duration::ZERO)? {}
     }
 
-    let mut had: Option<Vec<Line>> = None;
+    let mut had: Option<Found> = None;
     let mut known = BTreeMap::new();
-    let mut there = Vec::new();
+    let mut plugged = Vec::new();
     let mut cards = watch_cards()?;
     loop {
-        for card in (0..CARDS).filter(|card| !ours[*card as usize]).collect::<Vec<_>>() {
+        let give = left();
+        for card in given.iter().copied().filter(|card| !give.contains(card)) {
+            ours[card as usize] = ask_for(&bus, card)?;
+        }
+        for card in (0..CARDS).filter(|card| !ours[*card as usize] && !give.contains(card)).collect::<Vec<_>>() {
             let dbus = bus.with_proxy("org.freedesktop.DBus", "/org/freedesktop/DBus", Duration::from_secs(2));
             let owner: Result<(String,), _> =
                 dbus.method_call("org.freedesktop.DBus", "GetNameOwner", (format!("{RESERVE}.Audio{card}"),));
             ours[card as usize] = owner.is_ok_and(|(owner,)| owner == me);
         }
-        let now: Vec<i32> = (0..CARDS).filter(|card| Path::new(&format!("/proc/asound/card{card}")).exists()).collect();
-        if there.iter().any(|card| ours[*card as usize] && !now.contains(card)) {
+        let now: Vec<i32> = there().into_iter().map(|(card, _)| card).collect();
+        if plugged.iter().any(|card| ours[*card as usize] && !now.contains(card)) {
             Note::Unplugged.write();
         }
-        there = now;
-        let (lines, complete) = scan(&ours, &mut known);
-        if had.as_ref() != Some(&lines) {
-            tell(lines.clone());
-            had = Some(lines);
+        plugged = now;
+        let (found, complete) = scan(&ours, &give, &mut known);
+        if had.as_ref() != Some(&found) {
+            tell(found.clone());
+            had = Some(found);
+        }
+        let new: Vec<i32> = give.iter().copied().filter(|card| !given.contains(card)).collect();
+        given = give;
+        if !new.is_empty() {
+            // Our devices on it have to be closed first.
+            sleep(Duration::from_millis(300));
+            for card in new {
+                bus.release_name(format!("{RESERVE}.Audio{card}"))?;
+                ours[card as usize] = false;
+            }
+            continue;
         }
         // Something that is in use, or not ours yet, may be free a moment later.
         let patience = if complete { -1 } else { 1000 };
         loop {
-            let said = wait(&[quit, bus_fd, cards.as_raw_fd()], patience);
+            let said = wait(&[quit, bus_fd, cards.as_raw_fd(), told.as_raw_fd()], patience);
             if said[0] {
                 return Ok(());
             }
@@ -206,7 +251,10 @@ fn hold(quit: RawFd, tell: &impl Fn(Vec<Line>)) -> Result<(), Box<dyn std::error
                 sleep(Duration::from_millis(200));
                 cards = watch_cards()?;
             }
-            if said[2] || !said[1] || ours.contains(&false) {
+            if said[3] {
+                let _ = told.read(&mut [0; 16])?;
+            }
+            if said[2] || said[3] || !said[1] || ours.contains(&false) {
                 break;
             }
         }
@@ -237,6 +285,16 @@ pub fn see_them_back() {
             let _ = bus.release_name(name.clone());
         }
     }
+}
+
+/// Whether it is ours at once. Otherwise it is as soon as its owner has left.
+fn ask_for(bus: &Connection, card: i32) -> Result<bool, dbus::Error> {
+    let reply = bus.request_name(format!("{RESERVE}.Audio{card}"), false, false, false)?;
+    if matches!(reply, RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) {
+        return Ok(true);
+    }
+    ask_to_leave(bus, card);
+    Ok(false)
 }
 
 fn ask_to_leave(bus: &Connection, card: i32) {
@@ -274,34 +332,47 @@ fn answer(message: &dbus::Message) -> Option<dbus::Message> {
 /// id of the card. Asking opens it, which is not possible while it is in use.
 type Known = BTreeMap<(i32, u32, bool, String), BTreeMap<u32, u32>>;
 
-/// Everything on the cards that are ours, and whether that is all there is.
-fn scan(ours: &[bool], known: &mut Known) -> (Vec<Line>, bool) {
-    let (mut lines, mut complete) = (Vec::new(), true);
-    let mut there = Vec::new();
-    for card in 0..CARDS {
-        if !Path::new(&format!("/proc/asound/card{card}")).exists() {
-            continue;
-        }
+/// The number and the id of every card.
+fn there() -> Vec<(i32, String)> {
+    let mut all: Vec<(i32, String)> = Vec::new();
+    let mut plain = Vec::new();
+    for card in (0..CARDS).filter(|card| Path::new(&format!("/proc/asound/card{card}")).exists()) {
+        let mut id = udev(card, "ID_ID").or_else(|| udev(card, "ID_PATH")).unwrap_or_else(|| {
+            let id = fs::read_to_string(format!("/proc/asound/card{card}/id"));
+            id.map_or_else(|_| "card".into(), |id| id.trim().to_string())
+        });
+        id = id.replace(|c: char| !(c.is_ascii_alphanumeric() || "_-.".contains(c)), "_");
+        let same = plain.iter().filter(|had| **had == id).count();
+        plain.push(id.clone());
+        all.push((card, if same > 0 { format!("{id}.{}", same + 1) } else { id }));
+    }
+    all
+}
+
+/// Everything on the cards, and whether that is all there is. Those in `given` are for others.
+fn scan(ours: &[bool], given: &[i32], known: &mut Known) -> (Found, bool) {
+    let (mut lines, mut cards, mut complete) = (Vec::new(), Vec::new(), true);
+    for (card, id) in there() {
         let control = CString::new(format!("/dev/snd/controlC{card}")).expect("no zero in it");
         // SAFETY: the path ends with a zero. Not ready yet, or for somebody else's session.
         let allowed = unsafe { libc::access(control.as_ptr(), libc::R_OK | libc::W_OK) } == 0;
         let ready = !Path::new("/run/udev/data").exists() || udev(card, "SOUND_INITIALIZED").is_some();
-        if !allowed || !ready || !ours[card as usize] {
+        if !allowed || !ready {
             complete = false;
             continue;
         }
         let Ok(control) = Ctl::new(&format!("hw:{card}"), false) else { continue };
         let Ok(info) = control.card_info() else { continue };
-        let mut id = udev(card, "ID_ID").or_else(|| udev(card, "ID_PATH")).unwrap_or_else(|| {
-            info.get_id().unwrap_or("card").to_string()
-        });
-        id = id.replace(|c: char| !(c.is_ascii_alphanumeric() || "_-.".contains(c)), "_");
-        let same = there.iter().filter(|had| **had == id).count();
-        there.push(id.clone());
-        if same > 0 {
-            id = format!("{id}.{}", same + 1);
-        }
         let name = info.get_name().unwrap_or("Sound card").to_string();
+        let taken = ours[card as usize] && !given.contains(&card);
+        let mut entry = Card { id: id.clone(), name: name.clone(), taken, rates: Vec::new() };
+        if !taken {
+            complete &= given.contains(&card);
+            let of_it = known.iter().filter(|((had, _, _, had_id), _)| *had == card && *had_id == id);
+            entry.rates = rates(of_it.map(|(_, channels)| channels));
+            cards.push(entry);
+            continue;
+        }
         let before = lines.len();
         for device in alsa::ctl::PcmDeviceIter::new(&control).flatten() {
             for (direction, plays) in [(DeviceDirection::Input, false), (DeviceDirection::Output, true)] {
@@ -346,6 +417,8 @@ fn scan(ours: &[bool], known: &mut Known) -> (Vec<Line>, bool) {
                 });
             }
         }
+        entry.rates = rates(lines[before..].iter().map(|line: &Line| &line.channels));
+        cards.push(entry);
         // Only a card with several devices needs their names. A screen has its own.
         let mine = &mut lines[before..];
         let several = mine.iter().any(|line| line.device != mine[0].device);
@@ -355,7 +428,12 @@ fn scan(ours: &[bool], known: &mut Known) -> (Vec<Line>, bool) {
         }
     }
     known.retain(|(card, ..), _| Path::new(&format!("/proc/asound/card{card}")).exists());
-    (lines, complete)
+    cards.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+    (Found { lines, cards }, complete)
+}
+
+fn rates<'a>(of: impl Iterator<Item = &'a BTreeMap<u32, u32>>) -> Vec<u32> {
+    of.flat_map(BTreeMap::keys).copied().collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 fn udev(card: i32, key: &str) -> Option<String> {

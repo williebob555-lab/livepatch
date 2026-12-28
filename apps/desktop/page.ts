@@ -1,4 +1,4 @@
-import { openBench } from '@livepatch/bench';
+import { openLivePatch } from '@livepatch/panels';
 import { connect } from '@livepatch/protocol';
 
-openBench(document.body, connect());
+openLivePatch(document.body, connect());

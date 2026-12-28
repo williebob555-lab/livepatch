@@ -5,11 +5,11 @@
 //! callbacks only put an [`Event`] into a queue, so none of them runs into the
 //! middle of something else.
 
-use crate::cards::Line;
+use crate::cards::{self, Found, Line};
 use crate::compile::Endpoint;
 use crate::put_back::Note;
 use lp_graph::Renderer;
-use lp_protocol::{Device, DeviceDirection, Settings};
+use lp_protocol::{Card, Device, DeviceDirection, Settings};
 use pipewire as pw;
 use pw::link::LinkState;
 use pw::node::NodeState;
@@ -46,6 +46,19 @@ const NO_DEVICE: &str = "auto_null";
 /// The node names of the devices on a sound card that is ours alone.
 const TAKEN: &str = "hardware.";
 
+/// What of the settings goes for the whole system.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Clock {
+    rate: Option<u32>,
+    quantum: Option<u32>,
+}
+
+impl From<&Settings> for Clock {
+    fn from(settings: &Settings) -> Self {
+        Self { rate: settings.rate, quantum: settings.quantum }
+    }
+}
+
 pub enum Event {
     Global(GlobalObject<PropertiesBox>),
     Gone(u32),
@@ -60,7 +73,7 @@ pub enum Event {
     /// From PipeWire's settings: the rate it uses if nobody asks for another.
     Rate(u32),
     /// All that there is on the sound cards that are ours alone.
-    Cards(Vec<Line>),
+    Cards(Found),
     /// An object that we made is gone or was refused. The number is ours.
     Lost(u32, Option<String>),
     /// A link that we made can carry sound now.
@@ -180,6 +193,20 @@ impl Simulation {
         meter.quantum.store(Self::FRAMES as u32, Relaxed);
     }
 
+    pub fn cards(leave: &[String]) -> Found {
+        let card = |id: &str, name: &str, rates: &[u32]| Card {
+            id: id.into(),
+            name: name.into(),
+            taken: !leave.iter().any(|left| left == id),
+            rates: rates.to_vec(),
+        };
+        let cards = vec![
+            card("usb-MOTU_828", "828", &[44_100, 48_000, 88_200, 96_000, 176_400, 192_000]),
+            card("pci-0000_08_00.1", "HDA ATI HDMI", &[44_100, 48_000, 96_000, 192_000]),
+        ];
+        Found { lines: Vec::new(), cards }
+    }
+
     pub fn devices() -> Vec<Device> {
         let device = |id: &str, name: &str, direction, channels, is_default| Device {
             id: id.into(),
@@ -262,7 +289,7 @@ pub struct Audio {
     settings: Settings,
     /// PipeWire's settings for the whole system, and what we have set there.
     clock: Option<(u32, pw::metadata::MetadataListener, pw::metadata::Metadata)>,
-    clock_set: Settings,
+    clock_set: Clock,
     pub least_quantum: u32,
     pub forced_quantum: u32,
     usual_rate: u32,
@@ -338,7 +365,7 @@ impl Audio {
             awake: false,
             settings,
             clock: None,
-            clock_set: Settings::default(),
+            clock_set: Clock::default(),
             least_quantum: 0,
             forced_quantum: 0,
             usual_rate: 48_000,
@@ -401,7 +428,7 @@ impl Audio {
             Event::Default { direction, chosen: true, name } => self.chosen[direction as usize] = name,
             Event::Default { direction, chosen: false, name } => self.now[direction as usize] = name,
             Event::Rate(rate) => self.usual_rate = rate,
-            Event::Cards(lines) => self.lines = lines,
+            Event::Cards(found) => self.lines = found.lines,
             Event::Target { stream, key, value: Some(value) } => {
                 self.targets.insert((stream, key), value);
                 return false;
@@ -457,8 +484,8 @@ impl Audio {
                     })
                     .register();
                 self.clock = Some((id, listener, metadata));
-                self.clock_set = Settings::default();
-                self.set_clock(self.settings);
+                self.clock_set = Clock::default();
+                self.set_clock(Clock::from(&self.settings));
                 return false;
             }
             let tell = self.tell.clone();
@@ -693,13 +720,13 @@ impl Audio {
     }
 
     pub fn set_settings(&mut self, settings: Settings) {
+        self.set_clock(Clock::from(&settings));
         self.settings = settings;
-        self.set_clock(settings);
     }
 
     /// Before the end. The next one to use the system finds it as it was.
     pub fn release(&mut self) {
-        self.set_clock(Settings::default());
+        self.set_clock(Clock::default());
         // The cards have to be free when others are told that they are.
         self.links.clear();
         self.devices.retain(|name, _| !name.starts_with(TAKEN));
@@ -711,9 +738,9 @@ impl Audio {
     /// Not with `node.force-rate`: another rate suspends all nodes, a suspended
     /// node has no say, the rate goes back, and that suspends them all again,
     /// for ever and without a sound (seen with PipeWire 1.4.7).
-    fn set_clock(&mut self, settings: Settings) {
+    fn set_clock(&mut self, settings: Clock) {
         let Some((_, _, clock)) = &self.clock else { return };
-        if settings != Settings::default() {
+        if settings != Clock::default() {
             Note::Clock.write();
         }
         for (key, value, had) in [
@@ -725,7 +752,7 @@ impl Audio {
             }
         }
         self.clock_set = settings;
-        if settings == Settings::default() {
+        if settings == Clock::default() {
             Note::Clock.remove();
         }
     }
@@ -768,6 +795,7 @@ impl Audio {
         let others: BTreeSet<u32> = [DeviceDirection::Input, DeviceDirection::Output]
             .into_iter()
             .flat_map(|direction| self.hardware(direction))
+            .filter(|&id| !self.is_left(self.prop(id, "node.name")))
             .collect();
         if others.iter().any(|&id| !self.prop(id, "node.name").starts_with(TAKEN)) && !self.noted_hidden {
             self.noted_hidden = true;
@@ -784,6 +812,11 @@ impl Audio {
                 had.extend(&hidden);
             }
         }
+    }
+
+    /// Whether this node of the session manager is on a card that other apps keep.
+    fn is_left(&self, name: &str) -> bool {
+        self.settings.leave.iter().any(|id| cards::is_on_card(name, DeviceDirection::Input, id) || cards::is_on_card(name, DeviceDirection::Output, id))
     }
 
     /// Sends whoever uses a device with an old title to the one with the new title,

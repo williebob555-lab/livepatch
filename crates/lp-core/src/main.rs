@@ -4,6 +4,7 @@ use lp_core::put_back::put_back;
 use lp_core::service::{Message, Service};
 use lp_core::audio::Event;
 use lp_core::{files, server};
+use lp_protocol::Settings;
 use pipewire as pw;
 use pw::loop_::{Signal, Timeout};
 use std::cell::RefCell;
@@ -61,9 +62,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         let put = put.clone();
         move |lines| put(Message::Audio(Event::Cards(lines)))
     });
+    // Before the first one is taken.
+    let settings = files::state().and_then(|folder| files::load::<Settings>(&folder.join("settings.json")));
+    let leave = settings.unwrap_or_default().leave;
     // Without them the devices of the session manager are used, beside other apps.
     let simulated = std::env::var_os("LIVEPATCH_SIMULATE").is_some();
-    let cards = (!simulated).then(|| Cards::take(move |lines| drop(sender.send(lines)))).and_then(|taken| {
+    let cards = (!simulated).then(|| Cards::take(leave, move |lines| drop(sender.send(lines)))).and_then(|taken| {
         taken.inspect_err(|error| eprintln!("The sound cards can not be taken: {error}")).ok()
     });
     let tell = Rc::new(move |event| put(Message::Audio(event)));

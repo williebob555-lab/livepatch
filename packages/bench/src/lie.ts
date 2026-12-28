@@ -1,7 +1,7 @@
 /* How cables lie: each as one loose, stiff curve. Of all the curves that leave both plugs straight it takes the one
    that is short and bends the least. A plug may be right-angled when a straight one would force the cable into a tight
    bend. Gear in the way matters only a little, because a cable can pass behind it. */
-import { ANGLE, CABLE_WIDTH, PLUG, type Path } from '@livepatch/gear';
+import { ANGLE, CABLE_WIDTH, inside, PLUG, type Line, type Path } from '@livepatch/gear';
 import type { End } from './gear.ts';
 
 /** 0 is a straight plug. The others are right-angled: seen along the plug, the cable leaves to the left or the right. */
@@ -11,6 +11,8 @@ export interface Box {
   y: number;
   w: number;
   h: number;
+  /** Its shape in this box, if it does not fill it. */
+  outline?: Line;
 }
 export interface Strand {
   id: string;
@@ -67,7 +69,7 @@ function curve(p: End, q: End, a: number, b: number, n: number): Path {
     ];
   });
 }
-const inBox = (b: Box, x: number, y: number, more = 0) => x > b.x - more && x < b.x + b.w + more && y > b.y - more && y < b.y + b.h + more;
+const inBox = (b: Box, x: number, y: number, more = 0) => x > b.x - more && x < b.x + b.w + more && y > b.y - more && y < b.y + b.h + more && (!b.outline || inside(b.outline, x - b.x, y - b.y));
 
 function price(path: Path, boxes: Box[], easy: number): number {
   let cost = 0;

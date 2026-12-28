@@ -1,6 +1,9 @@
 /* Cables, words, levels and marks: all that lies flat over the gear, in the same picture. A cable is one strip whose
    shader works out its roundness, so it is sharp at any zoom. */
-import type { Rgb } from './looks.ts';
+import { ShapeUtils, Vector2 } from 'three';
+import { JACK, lift } from './gear.ts';
+import type { Line } from './outline.ts';
+import { MM, type Rgb } from './looks.ts';
 import { program, type View } from './stage.ts';
 
 export type Path = [number, number][];
@@ -58,8 +61,8 @@ void main(){ float r = V.z * .5, d = abs(V.y) * (r + px);
   float s = pow(max(dot(n, normalize(L + vec3(0, 0, 1))), 0.), 30.); vec3 c = b * (.32 + .8 * max(dot(n, L), 0.) + T.a * .14) + .32 * s;
   float a = clamp(.5 + (r - d) / px, 0., 1.); o = vec4(c * a, a); }`;
 /** What cables pass behind: only the depth of it is drawn. */
-const HIDE_V = `layout(location=0) in vec2 corner; layout(location=1) in vec4 box;
-${VIEW} void main(){ gl_Position = put(box.xy + corner * box.zw); gl_Position.z = -.5; }`;
+const HIDE_V = `layout(location=0) in vec4 pos; uniform vec2 shift;
+${VIEW} void main(){ gl_Position = put(pos.xy - vec2(0., (pos.z * shift.x - ${JACK}.) * shift.y)); gl_Position.z = -.5; }`;
 const HIDE_F = `out vec4 o; void main(){ o = vec4(0.); }`;
 const TEXT_V = `layout(location=0) in vec2 corner; layout(location=1) in vec4 anchor; layout(location=2) in vec4 uv; layout(location=3) in vec4 color;
 ${VIEW} out vec2 at; flat out vec4 C;
@@ -191,8 +194,13 @@ export class Paint {
   }
 
   /** Gear that hides the cables which are not in front. */
-  hide(list: { x: number; y: number; w: number; h: number }[]): void {
-    this.fill('hide', list.flatMap((b) => [b.x, b.y, b.w, b.h]), 1, true);
+  hide(list: { x: number; y: number; w: number; h: number; high: number; outline?: Line }[]): void {
+    const data: number[] = [];
+    for (const { x, y, w, h, high, outline } of list) {
+      const line = (outline ?? [[0, 0], [w, 0], [w, h], [0, h]]).map(([px, py]) => new Vector2(px, py));
+      for (const three of ShapeUtils.triangulateShape(line, [])) for (const i of three) data.push(x + line[i]!.x, y + line[i]!.y, high, 1);
+    }
+    this.fill('hide', data, 1, false);
   }
   cables(name: 'cables' | 'front', list: CableShape[]): void {
     const data: number[] = [];
@@ -265,7 +273,7 @@ export class Paint {
       gl.uniform2f(p.at.get('size') ?? null, w, h);
       return p.at;
     };
-    const boxes = (name: List, what: 'mark' | 'text' | 'hide') => {
+    const boxes = (name: List, what: 'mark' | 'text') => {
       const list = this.lists.get(name);
       if (!list?.count) return;
       use(what);
@@ -291,14 +299,25 @@ export class Paint {
     gl.clearDepth(1);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.colorMask(false, false, false, false);
-    boxes('hide', 'hide');
+    const hiding = this.lists.get('hide');
+    if (hiding?.count) {
+      use('hide');
+      gl.bindVertexArray(hiding.vao);
+      // Its foot, and with a leaning camera also what stands on it.
+      const lean = view.lean ?? 0;
+      for (let k = 0; k < (lean ? 5 : 1); k++) {
+        gl.uniform2f(this.programs.hide.at.get('shift') ?? null, k / 4, Math.tan(lean) / MM);
+        gl.drawArrays(gl.TRIANGLES, 0, hiding.count);
+      }
+    }
     gl.colorMask(true, true, true, true);
     gl.depthMask(false);
-    strips('cables', 0.45, [6, 9], 1.5);
+    const ground = 9 - lift(0, view.lean);
+    strips('cables', 0.45, [6, ground], 1.5);
     strips('cables', 0, [0, 0], 1);
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(true);
-    strips('front', 0.45, [6, 9], 1.5);
+    strips('front', 0.45, [6, ground], 1.5);
     strips('front', 0, [0, 0], 1.06);
     boxes('marks', 'mark');
     gl.bindVertexArray(null);
