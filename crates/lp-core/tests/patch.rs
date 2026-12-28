@@ -2,7 +2,7 @@
 //! for these tests, and no blocks of LivePatch.
 
 use lp_core::compile::{Compiled, Effects, compile};
-use lp_core::document::{apply, check};
+use lp_core::document::{apply, fit};
 use lp_core::kinds::{KindOf, Kinds};
 use lp_graph::{Effect, End, Graph, Io, Processor, Values, What};
 use lp_protocol::*;
@@ -172,7 +172,7 @@ fn everything_can_be_taken_back() {
     for edit in &removals {
         let undo = apply(&mut patch, &kinds, std::slice::from_ref(edit)).unwrap();
         assert_ne!(patch, before, "{edit:?}");
-        check(&patch, &kinds).unwrap();
+        assert!(fit(patch.clone(), &kinds).unwrap().1.is_empty());
         apply(&mut patch, &kinds, &undo).unwrap();
         assert_eq!(patch, before, "{edit:?}");
     }
@@ -221,18 +221,18 @@ fn every_strip_gets_the_module() {
     assert!(!awake, "nothing goes to a speaker");
     // From the jack through the modules in their order into the strip's input.
     for (strip, input) in [("a", 0), ("b", 1)] {
-        let mut at = format!("desk/strip.{strip}");
-        for next in [format!("desk/strip.{strip}/mod.comp"), format!("desk/strip.{strip}/mod.eq")] {
+        let mut at = format!("desk/strip.{strip} desk");
+        for next in [format!("desk/strip.{strip}/mod.comp pedal"), format!("desk/strip.{strip}/mod.eq pedal")] {
             assert!(wiring.edges.values().any(|e| e.from.0 == at && e.to == End::Input(next.clone(), 0)), "{next}");
             at = next;
         }
-        assert!(wiring.edges.values().any(|e| e.from.0 == at && e.to == End::Input("desk [a b][]".into(), input)));
+        assert!(wiring.edges.values().any(|e| e.from.0 == at && e.to == End::Input("desk desk [a b][]".into(), input)));
     }
-    assert_eq!(wiring.nodes["desk/strip.b/mod.eq"].params, [0.75, 0.5]);
-    assert_eq!(wiring.nodes["desk/strip.a/mod.eq"].params, [0.5, 0.5]);
-    assert_eq!(wiring.nodes["desk [a b][]"].params, [0.5, 0.5, 0.25, 0.5, 0.5]);
+    assert_eq!(wiring.nodes["desk/strip.b/mod.eq pedal"].params, [0.75, 0.5]);
+    assert_eq!(wiring.nodes["desk/strip.a/mod.eq pedal"].params, [0.5, 0.5]);
+    assert_eq!(wiring.nodes["desk desk [a b][]"].params, [0.5, 0.5, 0.25, 0.5, 0.5]);
     let End::Param { node, param, .. } = &wiring.edges["cable cv"].to else { panic!() };
-    assert_eq!((node.as_str(), *param), ("desk/strip.b/mod.eq", 1));
+    assert_eq!((node.as_str(), *param), ("desk/strip.b/mod.eq pedal", 1));
     Graph::new(48_000).0.set(wiring).unwrap();
 }
 

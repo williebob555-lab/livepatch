@@ -144,9 +144,9 @@ def main():
         'edit': 'addBlock', 'id': id, 'block': {'kind': kind, 'name': name, 'config': config, **more}}
     cable = lambda id, a, b, out='out', to='in': {
         'edit': 'addCable', 'id': id, 'cable': {'from': {'block': a, 'port': out}, 'to': {'block': b, 'port': to}}}
-    core.edit(block('steady in', 'hardware-in', 'Steady', {'device': 'stress_in', 'channels': [INS]}),
-              block('steady out', 'hardware-out', 'Steady', {'device': 'stress_out', 'channels': [OUTS]}),
-              cable('steady', 'steady in', 'steady out'))
+    core.edit(block('steady_in', 'hardware-in', 'Steady', {'device': 'stress_in', 'channels': [INS]}),
+              block('steady_out', 'hardware-out', 'Steady', {'device': 'stress_out', 'channels': [OUTS]}),
+              cable('steady', 'steady_in', 'steady_out'))
     pw('pw-link', f'stress_in:capture_AUX{INS - 2}', f'stress_out:playback_AUX{OUTS - 2}')
     ear = Ear('stress_out.monitor', OUTS, OUTS - 1, STEP[INS - 1])
     source = Ear('stress_in', INS, INS - 1, STEP[INS - 1])

@@ -3,6 +3,8 @@
 use crate::kinds::Kinds;
 use lp_protocol::{Block, Cable, Direction, Edit, Jack, Kind, Param, Patch, Port, Problem, ProblemCode, Target};
 
+const LONGEST_NAME: usize = 100;
+
 pub fn problem(code: ProblemCode, message: impl Into<String>) -> Problem {
     Problem { code, message: message.into(), block: None }
 }
@@ -104,6 +106,7 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             if patch.blocks.contains_key(id) {
                 return Err(taken("block", id));
             }
+            check_id(id)?;
             check_block(kinds, block)?;
             patch.blocks.insert(id.clone(), block.clone());
             vec![Edit::RemoveBlock { id: id.clone() }]
@@ -115,9 +118,7 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             undo
         }
         Edit::RenameBlock { id, name } => {
-            if name.trim().is_empty() {
-                return Err(invalid("A block needs a name."));
-            }
+            check_block_name(name)?;
             let name = std::mem::replace(&mut block(patch, id)?.name, name.clone());
             vec![Edit::RenameBlock { id: id.clone(), name }]
         }
@@ -150,6 +151,7 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             if patch.cables.contains_key(id) {
                 return Err(taken("cable", id));
             }
+            check_id(id)?;
             check_cable(patch, kinds, cable)?;
             patch.cables.insert(id.clone(), cable.clone());
             vec![Edit::RemoveCable { id: id.clone() }]
@@ -170,6 +172,7 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
                 return Err(invalid(format!("\"{}\" has no channel strips.", block.name)));
             }
             check_id(&strip.id)?;
+            check_name(&strip.name)?;
             if block.strips.iter().any(|s| s.id == strip.id) {
                 return Err(taken("strip", &strip.id));
             }
@@ -191,6 +194,7 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             undo
         }
         Edit::RenameStrip { id, strip, name } => {
+            check_name(name)?;
             let place = block(patch, id)?;
             let found = place.strips.iter_mut().find(|s| s.id == *strip).ok_or_else(|| no_such("strip", strip))?;
             let name = std::mem::replace(&mut found.name, name.clone());
@@ -209,6 +213,7 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
                 return Err(invalid(format!("\"{}\" has no mixes.", block.name)));
             }
             check_id(&mix.id)?;
+            check_name(&mix.name)?;
             if block.mixes.iter().any(|m| m.id == mix.id) {
                 return Err(taken("mix", &mix.id));
             }
@@ -230,6 +235,7 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             undo
         }
         Edit::RenameMix { id, mix, name } => {
+            check_name(name)?;
             let place = block(patch, id)?;
             let found = place.mixes.iter_mut().find(|m| m.id == *mix).ok_or_else(|| no_such("mix", mix))?;
             let name = std::mem::replace(&mut found.name, name.clone());
@@ -308,10 +314,26 @@ fn forget_params(id: &str, block: &mut Block, inside: impl Fn(&str) -> bool) -> 
 }
 
 fn check_id(id: &str) -> Result<(), Problem> {
-    if id.is_empty() || id.contains(['/', ' ']) {
-        return Err(invalid(format!("\"{id}\" can not be an id: it is empty, or has a slash or a space.")));
+    let fits = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if id.is_empty() || id.len() > 64 || !id.chars().all(fits) {
+        return Err(invalid(format!("{id:?} can not be an id. It takes 1 to 64 letters, digits, - and _.")));
     }
     Ok(())
+}
+
+/// Other apps show it in their lists.
+fn check_name(name: &str) -> Result<(), Problem> {
+    if name.chars().count() > LONGEST_NAME || name.contains(char::is_control) {
+        return Err(invalid(format!("A name takes up to {LONGEST_NAME} characters, all in one line.")));
+    }
+    Ok(())
+}
+
+fn check_block_name(name: &str) -> Result<(), Problem> {
+    if name.trim().is_empty() {
+        return Err(invalid("A block needs a name."));
+    }
+    check_name(name)
 }
 
 fn check_module(kinds: &Kinds, id: &str, kind: &str) -> Result<(), Problem> {
@@ -341,14 +363,13 @@ fn check_block(kinds: &Kinds, block: &Block) -> Result<(), Problem> {
     if !kind.as_block {
         return Err(invalid(format!("\"{}\" can not stand on its own.", kind.title)));
     }
-    if block.name.trim().is_empty() {
-        return Err(invalid("A block needs a name."));
-    }
+    check_block_name(&block.name)?;
     if kind.mix.is_none() && !block.mixes.is_empty() {
         return Err(invalid(format!("\"{}\" has no mixes.", kind.title)));
     }
     for (i, mix) in block.mixes.iter().enumerate() {
         check_id(&mix.id)?;
+        check_name(&mix.name)?;
         if block.mixes[..i].iter().any(|m| m.id == mix.id) {
             return Err(taken("mix", &mix.id));
         }
@@ -358,6 +379,7 @@ fn check_block(kinds: &Kinds, block: &Block) -> Result<(), Problem> {
     }
     for (i, strip) in block.strips.iter().enumerate() {
         check_id(&strip.id)?;
+        check_name(&strip.name)?;
         if block.strips[..i].iter().any(|s| s.id == strip.id) {
             return Err(taken("strip", &strip.id));
         }
@@ -399,20 +421,47 @@ fn check_cable(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Result<(), Proble
     Ok(())
 }
 
-/// Checks a whole patch, such as one from a file.
-pub fn check(patch: &Patch, kinds: &Kinds) -> Result<(), Problem> {
+/// Takes a patch from a file as it comes: from another version, or changed by
+/// hand. Whatever does not fit any more is left out or moved into its range, and
+/// told in words. It is an error only if nothing can be made of it.
+pub fn fit(patch: Patch, kinds: &Kinds) -> Result<(Patch, Vec<String>), Problem> {
     if patch.format != Patch::FORMAT {
         return Err(invalid("This is not a LivePatch patch."));
     }
     if patch.version > Patch::VERSION {
         return Err(invalid("This patch was made by a newer version of LivePatch."));
     }
-    let mut built = Patch::default();
-    for (id, block) in &patch.blocks {
-        one(&mut built, kinds, &Edit::AddBlock { id: id.clone(), block: block.clone() })?;
+    let mut fitting = Patch { blocks: Default::default(), cables: Default::default(), ..patch };
+    let mut told = Vec::new();
+    for (id, mut block) in patch.blocks {
+        let name = block.name.clone();
+        block.modules.retain(|module| {
+            let known = kinds.get(&module.kind).is_some_and(|k| k.as_module);
+            if !known {
+                told.push(format!("{name}: there is no module \"{}\".", module.kind));
+            }
+            known
+        });
+        for (param, value) in std::mem::take(&mut block.params) {
+            match find_param(kinds, &block, &param).map(|spec| value.clamp(spec.min, spec.max)) {
+                None => told.push(format!("{name}: there is no control \"{param}\".")),
+                Some(within) => {
+                    if within != value {
+                        told.push(format!("{name}: {param} goes only to {within}, and was {value}."));
+                    }
+                    block.params.insert(param, within);
+                }
+            }
+        }
+        if let Err(why) = one(&mut fitting, kinds, &Edit::AddBlock { id, block }) {
+            told.push(format!("{name} is left out. {}", why.message));
+        }
     }
-    for (id, cable) in &patch.cables {
-        one(&mut built, kinds, &Edit::AddCable { id: id.clone(), cable: cable.clone() })?;
+    for (id, cable) in patch.cables {
+        let text = format!("The cable from {} to {}", cable.from.block, cable.to.block());
+        if let Err(why) = one(&mut fitting, kinds, &Edit::AddCable { id, cable }) {
+            told.push(format!("{text} is left out. {}", why.message));
+        }
     }
-    Ok(())
+    Ok((fitting, told))
 }

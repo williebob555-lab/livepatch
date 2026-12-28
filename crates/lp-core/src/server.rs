@@ -9,6 +9,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::thread;
+use std::time::Duration;
 
 pub enum FromClient {
     Joined(u64, Client),
@@ -54,7 +55,12 @@ pub fn listen(
     let _ = fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     thread::spawn(move || {
-        for (id, stream) in (1..).zip(listener.incoming().flatten()) {
+        for (id, stream) in (1..).zip(listener.incoming()) {
+            let Ok(stream) = stream else {
+                // Such as too many open files. It does not pass at once.
+                thread::sleep(Duration::from_millis(200));
+                continue;
+            };
             let tell = tell.clone();
             if let Err(error) = welcome(id, stream, tell) {
                 eprintln!("An interface could not connect: {error}");

@@ -1,7 +1,7 @@
 //! The mixer as it sounds, through the patch, the wiring and the graph.
 
 use lp_core::compile::{Effects, Endpoint, compile, param_place, tap, travel};
-use lp_core::document::{apply, check, find_param};
+use lp_core::document::{apply, fit, find_param};
 use lp_core::kinds::Kinds;
 use lp_graph::{Graph, Renderer};
 use lp_protocol::*;
@@ -68,7 +68,7 @@ impl Desk {
         }
         let patch = json!({ "format": "livepatch", "version": 1, "blocks": blocks, "cables": cables });
         desk.patch = serde_json::from_value(patch).unwrap();
-        check(&desk.patch, &desk.kinds).unwrap();
+        assert!(fit(desk.patch.clone(), &desk.kinds).unwrap().1.is_empty());
         desk.wire();
         desk.settle();
         desk
@@ -185,7 +185,7 @@ fn cv_moves_levels_and_flips_switches() {
     let mut desk = Desk::new();
     let cable = |to: &str| {
         let cable = json!({ "from": { "block": "cv", "port": "out" }, "to": { "block": "desk", "param": to } });
-        Edit::AddCable { id: to.into(), cable: serde_json::from_value(cable).unwrap() }
+        Edit::AddCable { id: to.replace(['/', '.'], "-"), cable: serde_json::from_value(cable).unwrap() }
     };
     desk.edit(&[cable("strip.a/mute"), cable("strip.b/mix.m1/level")]);
     desk.run(200, 0.4);
@@ -298,7 +298,7 @@ fn removing_a_mix_can_be_taken_back() {
     let undo = desk.edit(&[Edit::RemoveMix { id: "desk".into(), mix: "m1".into() }]);
     assert!(!desk.patch.cables.contains_key("out1"));
     assert!(desk.patch.blocks["desk"].params.is_empty());
-    check(&desk.patch, &desk.kinds).unwrap();
+    assert!(fit(desk.patch.clone(), &desk.kinds).unwrap().1.is_empty());
     desk.edit(&undo);
     assert_eq!(desk.patch, before);
 }

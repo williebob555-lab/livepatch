@@ -2,28 +2,49 @@ use crate::params::AtomicF32;
 use crate::plan::{Plan, PlanEdge, PlanNode, Work};
 use crate::processor::{Io, Place};
 use crate::{CHUNK, FADE_SECONDS};
-use rtrb::{Consumer, Producer};
+use rtrb::Producer;
+use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
 
 /// How fast a parameter follows the knob.
 const GLIDE_SECONDS: f32 = 0.008;
 
-/// What the audio thread tells the control thread.
+/// What the audio thread and the control thread tell each other.
 #[derive(Debug, Default)]
 pub struct Shared {
+    /// The plan that the audio thread is to take next, or null. Whoever swaps it
+    /// out owns it.
+    pub next: AtomicPtr<Plan>,
     /// The newest plan that has finished fading.
     pub settled: AtomicU64,
     pub cycles: AtomicU64,
     pub rate: AtomicU32,
+    /// Samples in a cycle.
+    pub frames: AtomicU32,
     /// Measuring costs time, so it is done only while somebody looks.
     pub metering: AtomicBool,
+}
+
+impl Shared {
+    /// Puts `plan` there, or nothing. Returns the one that nobody has taken.
+    pub fn exchange(&self, plan: Option<Box<Plan>>) -> Option<Box<Plan>> {
+        let old = self.next.swap(plan.map_or(ptr::null_mut(), Box::into_raw), AcqRel);
+        // SAFETY: only this function puts anything there, and what the swap
+        // returns, nobody else can get.
+        (!old.is_null()).then(|| unsafe { Box::from_raw(old) })
+    }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        self.exchange(None);
+    }
 }
 
 /// Belongs to the audio thread.
 pub struct Renderer {
     pub(crate) plan: Box<Plan>,
-    pub(crate) plans: Consumer<Box<Plan>>,
     pub(crate) used: Producer<Box<Plan>>,
     pub(crate) shared: Arc<Shared>,
 }
@@ -43,7 +64,8 @@ impl Renderer {
     ) {
         let _quick = QuickFloats::new();
         self.shared.rate.store(rate, Relaxed);
-        self.take_plans();
+        self.shared.frames.store(frames as u32, Relaxed);
+        self.take_plan();
         for &output in outputs {
             if !output.is_null() {
                 // SAFETY: promised by the caller.
@@ -65,31 +87,30 @@ impl Renderer {
         self.shared.cycles.fetch_add(1, Release);
     }
 
-    fn take_plans(&mut self) {
-        while self.used.slots() > 0 {
-            let Ok(mut next) = self.plans.pop() else { return };
-            for &(new, old) in &next.kept_nodes {
-                let (new, old) = (&mut next.nodes[new], &mut self.plan.nodes[old]);
-                std::mem::swap(&mut new.work, &mut old.work);
-                for (new, old) in new.params.iter_mut().zip(&old.params) {
-                    new.travel = old.travel;
-                    new.moved = old.moved;
-                }
-                new.values.copy_from_slice(&old.values);
+    fn take_plan(&mut self) {
+        // Without room for the one that is replaced, the next has to wait.
+        if self.used.slots() == 0 {
+            return;
+        }
+        let Some(mut next) = self.shared.exchange(None) else { return };
+        for &(new, old) in &next.kept_nodes {
+            let (new, old) = (&mut next.nodes[new], &mut self.plan.nodes[old]);
+            std::mem::swap(&mut new.work, &mut old.work);
+            for (new, old) in new.params.iter_mut().zip(&old.params) {
+                new.travel = old.travel;
+                new.moved = old.moved;
             }
-            for &(new, old) in &next.kept_edges {
-                next.edges[new].gain = self.plan.edges[old].gain;
-                if let (Some(new), Some(old)) =
-                    (&mut next.edges[new].amount, &self.plan.edges[old].amount)
-                {
-                    new.now = old.now;
-                }
+            new.values.copy_from_slice(&old.values);
+        }
+        for &(new, old) in &next.kept_edges {
+            next.edges[new].gain = self.plan.edges[old].gain;
+            if let (Some(new), Some(old)) = (&mut next.edges[new].amount, &self.plan.edges[old].amount) {
+                new.now = old.now;
             }
-            let used = std::mem::replace(&mut self.plan, next);
-            // There is room, or this loop would not have begun.
-            if let Err(rtrb::PushError::Full(used)) = self.used.push(used) {
-                std::mem::forget(used);
-            }
+        }
+        let used = std::mem::replace(&mut self.plan, next);
+        if let Err(rtrb::PushError::Full(used)) = self.used.push(used) {
+            std::mem::forget(used);
         }
     }
 }

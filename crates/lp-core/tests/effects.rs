@@ -1,7 +1,7 @@
 //! EQ, Compressor and Noise Gate, measured.
 
 use lp_core::compile::{Effects, Endpoint, compile, param_place, readings, travel};
-use lp_core::document::{apply, check, find_param};
+use lp_core::document::{apply, fit, find_param};
 use lp_core::kinds::Kinds;
 use lp_graph::{Graph, Renderer};
 use lp_protocol::*;
@@ -41,7 +41,7 @@ impl Bench {
             },
         }))
         .unwrap();
-        check(&patch, &kinds).unwrap();
+        assert!(fit(patch.clone(), &kinds).unwrap().1.is_empty());
         let (mut graph, renderer) = Graph::new(rate);
         let compiled = compile(&patch, &kinds, &mut Effects::default(), |_, endpoint| match endpoint {
             Endpoint::Hardware { channels, .. } => Some(channels[0]),
@@ -287,4 +287,37 @@ fn broken(bench: &mut Bench, bad: f32) {
     let to = out.each_mut().map(|c| c.as_mut_ptr());
     // SAFETY: all of them are `FRAMES` long, and apart from each other.
     unsafe { bench.renderer.process(FRAMES, bench.rate, &[left.as_ptr(), right.as_ptr()], &to) };
+}
+
+#[test]
+fn a_patch_from_another_version_is_made_to_fit() {
+    let mut bench = Bench::new("eq", 48_000);
+    let mut change = |id: &str, change: &dyn Fn(&mut Block)| change(bench.patch.blocks.get_mut(id).unwrap());
+    change("fx", &|b| b.params.extend([("low".into(), 99.0), ("gone".into(), 1.0)]));
+    change("desk", &|b| b.modules[0].kind = "phaser".into());
+    change("desk", &|b| b.params.extend([("strip.a/mod.x/low".into(), 3.0)]));
+    change("out2", &|b| b.kind = "tape".into());
+    let (fitting, told) = fit(bench.patch.clone(), &bench.kinds).unwrap();
+    assert_eq!(told.len(), 6, "{told:#?}");
+    assert_eq!(fitting.blocks["fx"].params, [("low".to_string(), 15.0)].into());
+    assert!(fitting.blocks["desk"].modules.is_empty() && !fitting.blocks.contains_key("out2"));
+    assert_eq!(fitting.cables.len(), 3);
+    assert_eq!(fit(fitting.clone(), &bench.kinds).unwrap(), (fitting, vec![]));
+}
+
+#[test]
+fn another_patch_does_not_keep_the_effects_of_the_last() {
+    let mut effects = Effects::default();
+    let mut names = Vec::new();
+    for kind in ["eq", "compressor"] {
+        let bench = Bench::new(kind, 48_000);
+        let compiled = compile(&bench.patch, &bench.kinds, &mut effects, |_, _| Some(0));
+        for (_, node) in readings(&bench.patch, &bench.kinds) {
+            let lp_graph::What::Effect(effect) = &compiled.wiring.nodes[&node].what else { panic!() };
+            assert_eq!(effect.params()[0].id, bench.kinds.get(kind).unwrap().params[0].id);
+            names.push(node);
+        }
+    }
+    names.dedup();
+    assert_eq!(names.len(), 4);
 }

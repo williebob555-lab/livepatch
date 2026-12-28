@@ -3,7 +3,7 @@ use crate::plan::{Amount, Plan, PlanEdge, PlanNode, PlanParam, PlanTap, Work};
 use crate::processor::{Effect, Place, Value};
 use crate::render::{self, Renderer};
 use crate::{CHUNK, MAX_CHANNELS};
-use rtrb::{Consumer, Producer, RingBuffer};
+use rtrb::{Consumer, RingBuffer};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::*;
@@ -75,10 +75,12 @@ const STALLED: Duration = Duration::from_millis(60);
 pub struct Graph {
     rate: u32,
     wanted: Option<Resolved>,
+    /// What was sent last.
     now: Resolved,
+    /// What the audio thread has for sure. The next plan starts from here.
+    taken: Resolved,
     serial: u64,
     shared: Arc<render::Shared>,
-    plans: Producer<Box<Plan>>,
     used: Consumer<Box<Plan>>,
     params: HashMap<String, Vec<Arc<Shared>>>,
     amounts: HashMap<String, Arc<AtomicF32>>,
@@ -115,6 +117,15 @@ impl Resolved {
         rest.taps.retain(|_, (node, _)| rest.nodes.contains_key(node));
         rest
     }
+
+    /// Whether it is the same, with nothing on its way out.
+    fn is_just(&self, other: &Self) -> bool {
+        self.leaving.is_empty()
+            && self.fading.is_empty()
+            && self.taps == other.taps
+            && self.nodes.keys().eq(other.nodes.keys())
+            && self.edges.keys().eq(other.edges.keys())
+    }
 }
 
 #[derive(Clone)]
@@ -136,9 +147,8 @@ struct ResolvedEdge {
 
 impl Graph {
     pub fn new(rate: u32) -> (Self, Renderer) {
-        let (plans, plans_there) = RingBuffer::new(8);
-        // One more than plans can be under way, so that it is never full.
-        let (used_there, used) = RingBuffer::new(9);
+        // It is emptied before the next plan is sent, so one would be enough.
+        let (used_there, used) = RingBuffer::new(4);
         let shared = Arc::new(render::Shared::default());
         shared.rate.store(rate, Relaxed);
         let empty = Box::new(Plan {
@@ -150,14 +160,14 @@ impl Graph {
             kept_nodes: Vec::new(),
             kept_edges: Vec::new(),
         });
-        let renderer = Renderer { plan: empty, plans: plans_there, used: used_there, shared: shared.clone() };
+        let renderer = Renderer { plan: empty, used: used_there, shared: shared.clone() };
         let graph = Self {
             rate,
             wanted: None,
             now: Resolved::default(),
+            taken: Resolved::default(),
             serial: 0,
             shared,
-            plans,
             used,
             params: HashMap::new(),
             amounts: HashMap::new(),
@@ -264,26 +274,25 @@ impl Graph {
             // It was accepted before, and the rate decides nothing about that.
             self.wanted = resolve(&self.wiring, rate).ok();
         }
-        let settled = self.shared.settled.load(Acquire) >= self.serial;
-        let stalled = self.seen.1.elapsed() > STALLED;
-        if !settled && !(stalled && self.plans.slots() > 1) {
+        if self.is_stalled() {
+            // Nobody hears it, so there is nothing to fade.
+            let next = self.wanted.take().unwrap_or_else(|| self.now.without_the_gone());
+            if !self.now.is_just(&next) {
+                self.send(next);
+                self.forget_the_gone();
+            }
+            return false;
+        }
+        if self.shared.settled.load(Acquire) < self.serial {
             return true;
         }
         if let Some(wanted) = self.wanted.take() {
+            if self.now.is_just(&wanted) {
+                return false;
+            }
             let mut both = self.now.without_the_gone();
             both.leaving = both.edges.keys().filter(|k| !wanted.edges.contains_key(*k)).cloned().collect();
             both.fading = both.nodes.keys().filter(|k| !wanted.nodes.contains_key(*k)).cloned().collect();
-            let changed = !both.leaving.is_empty()
-                || !both.fading.is_empty()
-                || wanted.edges.keys().any(|k| !both.edges.contains_key(k))
-                || wanted.nodes.keys().any(|k| !both.nodes.contains_key(k));
-            if !changed {
-                if !self.now.leaving.is_empty() || !self.now.fading.is_empty() {
-                    self.send(both);
-                    return true;
-                }
-                return false;
-            }
             let fading_out_first = both.clone();
             both.nodes.extend(wanted.nodes.clone());
             both.edges.extend(wanted.edges.clone());
@@ -300,30 +309,44 @@ impl Graph {
             return true;
         }
         if !self.now.leaving.is_empty() || !self.now.fading.is_empty() {
-            let rest = self.now.without_the_gone();
-            self.send(rest);
-            let names: BTreeSet<_> = self.now.nodes.values().map(|n| n.name.clone()).collect();
-            self.params.retain(|name, _| names.contains(name));
-            self.readings.retain(|name, _| names.contains(name));
-            let mut names: BTreeSet<_> = self.now.edges.values().map(|e| e.name.clone()).collect();
-            self.amounts.retain(|name, _| names.contains(name));
-            names.extend(self.now.taps.keys().cloned());
-            self.meters.retain(|name, _| names.contains(name));
+            self.send(self.now.without_the_gone());
+            self.forget_the_gone();
         }
         false
     }
 
+    /// Whether the audio thread is not running. It is given time for a few
+    /// cycles, however long they are.
+    fn is_stalled(&self) -> bool {
+        let frames = self.shared.frames.load(Relaxed) as f32;
+        self.seen.1.elapsed() > STALLED + Duration::from_secs_f32(3.0 * frames / self.rate as f32)
+    }
+
+    fn forget_the_gone(&mut self) {
+        let names: BTreeSet<_> = self.now.nodes.values().map(|n| n.name.clone()).collect();
+        self.params.retain(|name, _| names.contains(name));
+        self.readings.retain(|name, _| names.contains(name));
+        let mut names: BTreeSet<_> = self.now.edges.values().map(|e| e.name.clone()).collect();
+        self.amounts.retain(|name, _| names.contains(name));
+        names.extend(self.now.taps.keys().cloned());
+        self.meters.retain(|name, _| names.contains(name));
+    }
+
+    /// Gives the audio thread something else to do. If it has not even taken
+    /// what it got the last time, it gets this in place of that.
     fn send(&mut self, next: Resolved) {
+        if self.shared.exchange(None).is_none() {
+            self.taken = std::mem::take(&mut self.now);
+        }
         self.serial += 1;
         let plan = self.build(&next);
         self.now = next;
-        // `poll` has made sure that there is room.
-        let _ = self.plans.push(Box::new(plan));
+        self.shared.exchange(Some(Box::new(plan)));
     }
 
     fn build(&self, next: &Resolved) -> Plan {
         let order = order(next).unwrap_or_default();
-        let was = order_of(&self.now);
+        let was = order_of(&self.taken);
         let mut size = 0;
         let mut place = |width: usize| {
             let at = size;

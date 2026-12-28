@@ -80,6 +80,7 @@ pub struct Service {
     settle: Due,
     poll: Due,
     save: Due,
+    unsaved: Option<String>,
     stop_metering: Due,
 }
 
@@ -120,6 +121,7 @@ impl Service {
             settle: Due::default(),
             poll: Due::default(),
             save: Due::default(),
+            unsaved: None,
             stop_metering: Due::default(),
         };
         service.read_files();
@@ -147,6 +149,7 @@ impl Service {
         }
         if self.save.take() {
             self.write_files();
+            self.look();
         }
         let all = [&self.connect, &self.poll, &self.settle, &self.stop_metering, &self.save];
         all.into_iter().filter_map(|due| due.0).min()
@@ -302,7 +305,7 @@ impl Service {
     }
 
     fn load(&mut self, patch: Patch) -> Result<Answer, Problem> {
-        document::check(&patch, &self.kinds)?;
+        let (patch, left_out) = document::fit(patch, &self.kinds)?;
         self.adopt(patch)?;
         self.revision += 1;
         self.save.within(Duration::from_secs(1));
@@ -310,7 +313,7 @@ impl Service {
         let patch = self.patch.clone();
         self.broadcast(Event::Loaded { revision, patch });
         self.look();
-        Ok(Answer::Edited { revision, undo: vec![] })
+        Ok(Answer::Loaded { revision, left_out })
     }
 
     /// An edit that only turns a knob goes straight to the audio thread.
@@ -390,8 +393,7 @@ impl Service {
     }
 
     fn set_settings(&mut self, settings: Settings) -> Result<Answer, Problem> {
-        let fits = |value: Option<u32>, range: std::ops::RangeInclusive<u32>| value.is_none_or(|v| range.contains(&v));
-        if !fits(settings.rate, 8_000..=768_000) || !fits(settings.quantum, 16..=8192) {
+        if !possible(settings) {
             return Err(problem(ProblemCode::Invalid, "This rate or buffer size is not possible."));
         }
         self.settings = settings;
@@ -493,7 +495,9 @@ impl Service {
         let mut problems = Vec::new();
         for (id, block) in &self.patch.blocks {
             if compile::is_endpoint(block) && !self.compiled.endpoints.values().any(|(of, _)| of == id) {
-                let mut full = problem(ProblemCode::TooManyChannels, "There are not enough channels left for this block.");
+                let none = block.config.get("channels").and_then(|c| c.as_array()).is_some_and(|c| c.is_empty());
+                let why = if none { "This block has no channels yet." } else { "There are not enough channels left for this block." };
+                let mut full = problem(ProblemCode::TooManyChannels, why);
                 full.block = Some(id.clone());
                 problems.push(full);
             }
@@ -522,6 +526,7 @@ impl Service {
             forced_quantum: self.audio.as_ref().map_or(0, |a| a.forced_quantum),
             overloads: self.meter.overloads(),
             skipped: self.meter.skipped(),
+            unsaved: self.unsaved.clone(),
             problems,
         };
         if status != self.status {
@@ -535,27 +540,45 @@ impl Service {
     fn read_files(&mut self) {
         let Some(folder) = &self.folder else { return };
         if let Some(settings) = files::load(&folder.join("settings.json")) {
-            self.settings = settings;
+            // They go for the whole system, so nothing odd may come from a file.
+            self.settings = if possible(settings) { settings } else { Settings::default() };
         }
         let path = folder.join("patch.json");
-        if let Some(patch) = files::load::<Patch>(&path)
-            && let Err(why) = document::check(&patch, &self.kinds).and_then(|()| self.adopt(patch)) {
-                files::put_aside(&path, &why.message);
-            }
+        let Some(patch) = files::load::<Patch>(&path) else { return };
+        let taken = document::fit(patch, &self.kinds).and_then(|(patch, left_out)| {
+            self.adopt(patch)?;
+            Ok(left_out)
+        });
+        match taken {
+            Err(why) => files::put_aside(&path, &why.message),
+            Ok(left_out) if !left_out.is_empty() => files::keep_copy(&path, &left_out.join(" ")),
+            Ok(_) => {}
+        }
     }
 
     fn write_files(&mut self) {
         self.save = Due::default();
         let Some(folder) = &self.folder else { return };
         let patch = files::save(&folder.join("patch.json"), &self.patch);
-        if let Err(error) = patch.and_then(|()| files::save(&folder.join("settings.json"), &self.settings)) {
-            eprintln!("The patch could not be saved in {}: {error}", folder.display());
+        let result = patch.and_then(|()| files::save(&folder.join("settings.json"), &self.settings));
+        let why = result.err().map(|error| format!("The patch could not be saved in {}: {error}", folder.display()));
+        if let Some(why) = &why {
+            if self.unsaved.is_none() {
+                eprintln!("{why}");
+            }
+            self.save.within(Duration::from_secs(20));
         }
+        self.unsaved = why;
     }
 }
 
 fn json(content: &impl serde::Serialize) -> Vec<u8> {
     wire::frame(wire::JSON, &serde_json::to_vec(content).expect("messages have no maps with odd keys"))
+}
+
+fn possible(settings: Settings) -> bool {
+    settings.rate.is_none_or(|rate| (8_000..=768_000).contains(&rate))
+        && settings.quantum.is_none_or(|quantum| (16..=8192).contains(&quantum))
 }
 
 /// Whether the graph or the devices may be others afterwards.

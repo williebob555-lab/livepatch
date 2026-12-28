@@ -3,7 +3,7 @@
 
 export const PROTOCOL = 2;
 
-export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "done" };
+export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "done" };
 
 export type Block = { 
 /**
@@ -122,8 +122,8 @@ mix: MixKind | null, };
 
 /**
  * The order of the numbers in a frame of levels: a peak for every channel of
- * every cable and of every meter, then the readings, then for every parameter where it stands now
- * with its CV, as travel from 0 to 1.
+ * every cable and of every meter, then the readings, then for every parameter
+ * where it stands now with its CV, as travel from 0 to 1.
  */
 export type LevelsLayout = { id: number, cables: Array<CableChannels>, meters: Array<Meter>, readings: Array<Reading>, 
 /**
@@ -241,7 +241,11 @@ overloads: number,
  * Cycles that PipeWire ran without us while there was sound: a gap each.
  * One can happen when a device is added to a running patch.
  */
-skipped: number, problems: Array<Problem>, };
+skipped: number, 
+/**
+ * Why the patch could not be saved. The core goes on trying.
+ */
+unsaved?: string, problems: Array<Problem>, };
 
 export type Strip = { id: string, 
 /**

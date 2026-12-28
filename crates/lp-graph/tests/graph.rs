@@ -327,6 +327,79 @@ fn it_catches_up_after_standing_still() {
     assert_eq!(bench.last()[0], 0.5);
 }
 
+/// It asks for no attention while nothing runs, or an idle core would not rest.
+#[test]
+fn it_rests_while_nothing_runs() {
+    let mut bench = Bench::new(2);
+    bench.run(1);
+    bench.graph.poll();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    for i in 0..40 {
+        let from = capture(i % 2, 1);
+        bench.graph.set(wiring(&[("in", from), ("out", playback(0, 1))], &[("in", "out")])).unwrap();
+        assert!(!bench.graph.poll());
+    }
+    let played = bench.run(20);
+    assert_eq!(*played[0].last().unwrap(), 0.5);
+    // The device and the cable fade in at the same time.
+    assert_smooth(&played[0], 1.0, "the start");
+}
+
+/// The two threads for real, and the one with the sound stops now and then.
+#[test]
+fn threads_do_not_get_in_each_others_way() {
+    let Bench { mut graph, mut renderer, .. } = Bench::new(1);
+    let (tell, told) = std::sync::mpsc::channel::<()>();
+    let sound = std::thread::spawn(move || {
+        let input = [0.5f32; FRAMES];
+        let mut last = 0.0;
+        for cycle in 0u64.. {
+            let mut output = [0.0f32; FRAMES];
+            unsafe { renderer.process(FRAMES, RATE, &[input.as_ptr()], &[output.as_mut_ptr()]) };
+            last = output[FRAMES - 1];
+            if cycle % 3000 == 2999 {
+                std::thread::sleep(std::time::Duration::from_millis(90));
+            }
+            if told.try_recv().is_ok() {
+                break;
+            }
+        }
+        last
+    });
+    let effects: Vec<_> = (0..4).map(|_| gain()).collect();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut count = 0usize;
+    let mut set = |graph: &mut Graph, length: usize| {
+        let mut next = wiring(&[("in", capture(0, 1)), ("out", playback(0, 1))], &[]);
+        let mut from = "in".to_string();
+        for i in 0..length {
+            let name = format!("fx{}", (i + count) % 4);
+            next.nodes.insert(name.clone(), node(What::Effect(effects[(i + count) % 4].clone())));
+            next.edges.insert(format!("into {name}"), edge(&from, &name));
+            from = name;
+        }
+        next.edges.insert("last".into(), edge(&from, "out"));
+        graph.set(next).unwrap();
+        count += 1;
+    };
+    let mut length = 0;
+    while std::time::Instant::now() < end {
+        length = (length * 7 + 3) % 5;
+        set(&mut graph, length);
+        for _ in 0..length * 3 {
+            graph.poll();
+            std::thread::yield_now();
+        }
+    }
+    set(&mut graph, 2);
+    for _ in 0..300 {
+        graph.poll();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    tell.send(()).unwrap();
+    assert_eq!(sound.join().unwrap(), 0.5);
+}
+
 /// Thousands of changes at random moments, with a constant going in.
 /// What comes out has to stay smooth, and in the end it has to be right.
 #[test]

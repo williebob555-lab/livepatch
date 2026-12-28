@@ -17,7 +17,8 @@ pub enum Command {
     Hello { protocol: u32 },
     /// All or nothing. Answered with [`Answer::Edited`].
     Edit { edits: Vec<Edit> },
-    /// Another patch in place of this one. Also answered with `edited`, without an undo.
+    /// Another patch in place of this one, also one from an older version.
+    /// Answered with [`Answer::Loaded`].
     Load { patch: Patch },
     SetSettings { settings: Settings },
     /// Answered with a binary frame of levels, not with a reply. Ask for the
@@ -51,6 +52,8 @@ pub enum Answer {
     },
     /// Applying `undo` takes the edits back.
     Edited { revision: u32, undo: Vec<Edit> },
+    /// What did not fit and was left out or changed, in words for people.
+    Loaded { revision: u32, left_out: Vec<String> },
     Done,
 }
 
@@ -144,12 +147,16 @@ pub struct Status {
     /// Cycles that PipeWire ran without us while there was sound: a gap each.
     /// One can happen when a device is added to a running patch.
     pub skipped: u32,
+    /// Why the patch could not be saved. The core goes on trying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unsaved: Option<String>,
     pub problems: Vec<Problem>,
 }
 
 /// The order of the numbers in a frame of levels: a peak for every channel of
-/// every cable and of every meter, then the readings, then for every parameter where it stands now
-/// with its CV, as travel from 0 to 1.
+/// every cable and of every meter, then the readings, then for every parameter
+/// where it stands now with its CV, as travel from 0 to 1.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 pub struct LevelsLayout {
     pub id: u32,

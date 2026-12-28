@@ -127,7 +127,8 @@ def play(samples, channels, to):
 def record(ports, seconds=0.5):
     path = f'{TMP}/tape.wav'
     recorder = subprocess.Popen(['pw-cat', '-r', '--target', '0', '--rate', str(RATE), '--channels', str(len(ports)),
-                                 '--channel-map', aux(len(ports)), '--format', 'f32', *RAW, '-P', '{node.name=taper}', path])
+                                 '--channel-map', aux(len(ports)), '--format', 'f32', *RAW, '-P', '{node.name=taper}', '-' if RAW else path],
+                                stdout=open(path, 'wb') if RAW else None)
     until(lambda: sh('pw-link', '-i').count('taper:') == len(ports))
     for i, port in enumerate(ports):
         link(port, f'taper:input_AUX{i}')
@@ -135,6 +136,7 @@ def record(ports, seconds=0.5):
     recorder.send_signal(signal.SIGINT)
     recorder.wait()
     data = open(path, 'rb').read()
+    # Raw to a named file goes to nowhere useful with 1.4.7.
     if not RAW:
         data = data[data.index(b'data') + 8:]
     samples = array.array('f')
@@ -146,86 +148,92 @@ def levels(ports):
     return [round(channel[-300], 3) for channel in record(ports)]
 
 
-device('test_828_out', 'Audio/Sink', 24)
-device('test_828_in', 'Audio/Source/Virtual', 22)
-outputs = [f'test_828_out:monitor_AUX{i}' for i in range(24)]
-steps = [round((i + 1) / 40, 3) for i in range(22)]
-constant = array.array('h', [round(s * 32768) for s in steps] * RATE)
-core = Core()
-try:
-    core.ask('setSettings', settings={'rate': RATE, 'quantum': 256})
-    player = play(constant, 22, 'test_828_in')
-    everything = list(range(1, 23))
-    core.edit(block('in', 'hardware-in', 'In', device='test_828_in', channels=everything),
-              block('out', 'hardware-out', 'Out', device='test_828_out', channels=everything), cable('1', 'in', 'out'))
-    time.sleep(0.3)
-    check('all 22 inputs arrive in order', levels(outputs), steps + [0, 0])
-    status = core.status()
-    check('at 96 kHz and the buffer that was set', (status['rate'], status['quantum']), (RATE, 256))
-    core.edit(block('rev', 'hardware-out', 'Reversed', device='test_828_out', channels=list(range(24, 2, -1))),
-              {'edit': 'removeBlock', 'id': 'out'}, cable('2', 'in', 'rev'))
-    time.sleep(0.3)
-    check('reversed', levels(outputs), [0, 0] + steps[::-1])
-
-    core.edit({'edit': 'removeBlock', 'id': 'rev'}, block('mic', 'hardware-in', 'Mic', device='test_828_in', channels=[5]),
-              block('d', 'app-out', 'Discord Mic'), cable('3', 'mic', 'd'))
-    names = lambda: [n for n in sh('pw-dump').split('"') if n in ('Discord Mic', 'Stream Mic')]
-    check('a block is a device with its name', until(lambda: 'Discord Mic' in names()), True)
-    # pw-cat itself can fall silent when another device begins to set the pace.
-    player.kill()
-    until(lambda: 'feeder' not in sh('pw-link', '-o'))
-    player = play(constant, 22, 'test_828_in')
-    microphone = [f'livepatch.microphone.discord_20mic:capture_{c}' for c in ('FL', 'FR')]
-    check('one channel reaches both sides of the microphone', levels(microphone), [steps[4]] * 2)
-    # Two microphones into a mixer, one mix for the room and one for Discord.
-    desk = block('desk', 'mixer', 'Mixer')
-    desk['block'] |= {'strips': [{'id': 'a'}, {'id': 'b'}], 'mixes': [{'id': 'room'}, {'id': 'voice'}],
-                      'params': {'strip.a/mix.room/level': -90, 'strip.b/mix.voice/level': -90}}
-    core.edit({'edit': 'removeCable', 'id': '3'}, desk, block('mic2', 'hardware-in', 'Mic 2', device='test_828_in', channels=[9]),
-              block('room', 'hardware-out', 'Room', device='test_828_out', channels=[1, 2]),
-              cable('m1', 'mic', 'desk', to='strip.a/in'), cable('m2', 'mic2', 'desk', to='strip.b/in'),
-              cable('m3', 'desk', 'd', out='mix.voice/out'), cable('m4', 'desk', 'room', out='mix.room/out'))
-    time.sleep(0.3)
-    check('the mixer sends each mix its own way', levels(outputs[:3] + microphone), [steps[8]] * 2 + [0] + [steps[4]] * 2)
-    core.edit(*({'edit': 'removeBlock', 'id': id} for id in ('desk', 'mic2', 'room')), cable('3', 'mic', 'd'))
-    player.kill()
-    check('it sleeps when nobody records', until(lambda: not core.status()['running']), True)
-    core.edit({'edit': 'renameBlock', 'id': 'd', 'name': 'Stream Mic'})
-    check('renamed', until(lambda: set(names()) == {'Stream Mic'}), True)
-
-    core.edit(block('o', 'hardware-out', 'Out', device='test_tv'), cable('4', 'mic', 'o'))
-    missing = lambda: [p['code'] for p in core.status()['problems']]
-    check('a missing device is reported', missing(), ['deviceMissing'])
-    device('test_tv', 'Audio/Sink', 2)
-    check('and used when it arrives', until(lambda: not missing() and '|<- LivePatch' in sh('pw-link', '-l', '-i')), True)
-    destroy('test_tv')
-    check('and reported when it leaves', until(lambda: missing() == ['deviceMissing']), True)
-
-    # A click per second through the core, and beside it.
-    clicks = array.array('h', [0, 0] * RATE)
-    clicks[1000] = 30000
-    core.edit({'edit': 'setConfig', 'id': 'mic', 'key': 'channels', 'value': [1]},
-              {'edit': 'setConfig', 'id': 'o', 'key': 'device', 'value': 'test_828_out'})
-    player = play(clicks, 2, 'test_828_in')
-    link('test_828_in:capture_AUX0', 'test_828_out:playback_AUX9')
-    core_side, beside = record([outputs[0], outputs[9]], 1.5)
-    at = lambda channel: [i for i, s in enumerate(channel) if s > 0.4]
-    check('the core adds no delay', (at(core_side), len(at(beside)) > 0), (at(beside), True))
-    player.kill()
-
-    core.process.send_signal(signal.SIGKILL)
-    core.process.wait()
+def main():
+    device('test_828_out', 'Audio/Sink', 24)
+    device('test_828_in', 'Audio/Source/Virtual', 22)
+    outputs = [f'test_828_out:monitor_AUX{i}' for i in range(24)]
+    steps = [round((i + 1) / 40, 3) for i in range(22)]
+    constant = array.array('h', [round(s * 32768) for s in steps] * RATE)
     core = Core()
-    check('the patch is still there after a crash', sorted(core.welcome['patch']['blocks']), ['d', 'in', 'mic', 'o'])
-    second = subprocess.run([BIN], env=ENV, capture_output=True, text=True)
-    check('a second core does not start', (second.returncode, 'running already' in second.stderr), (1, True))
-    core.ask('quit')
-    check('it ends when told to', core.process.wait(3), 0)
-    check('and leaves the clock as it was', [s.count("value:'0'") for s in [sh('pw-metadata', '-n', 'settings', '0', f'clock.force-{w}') for w in ('rate', 'quantum')]], [1, 1])
-    check('and takes its devices along', until(lambda: not names()), True)
-finally:
-    for process in [core.process, *players]:
-        process.kill()
-    for name in ('test_828_out', 'test_828_in', 'test_tv'):
-        destroy(name)
-sys.exit(failures > 0)
+    try:
+        core.ask('setSettings', settings={'rate': RATE, 'quantum': 256})
+        player = play(constant, 22, 'test_828_in')
+        everything = list(range(1, 23))
+        core.edit(block('in', 'hardware-in', 'In', device='test_828_in', channels=everything),
+                  block('out', 'hardware-out', 'Out', device='test_828_out', channels=everything), cable('1', 'in', 'out'))
+        time.sleep(0.3)
+        check('all 22 inputs arrive in order', levels(outputs), steps + [0, 0])
+        status = core.status()
+        check('at 96 kHz and the buffer that was set', (status['rate'], status['quantum']), (RATE, 256))
+        core.edit(block('rev', 'hardware-out', 'Reversed', device='test_828_out', channels=list(range(24, 2, -1))),
+                  {'edit': 'removeBlock', 'id': 'out'}, cable('2', 'in', 'rev'))
+        time.sleep(0.3)
+        check('reversed', levels(outputs), [0, 0] + steps[::-1])
+
+        core.edit({'edit': 'removeBlock', 'id': 'rev'}, block('mic', 'hardware-in', 'Mic', device='test_828_in', channels=[5]),
+                  block('d', 'app-out', 'Discord Mic'), cable('3', 'mic', 'd'))
+        names = lambda: [n for n in sh('pw-dump').split('"') if n in ('Discord Mic', 'Stream Mic')]
+        check('a block is a device with its name', until(lambda: 'Discord Mic' in names()), True)
+        # pw-cat itself can fall silent when another device begins to set the pace.
+        player.kill()
+        until(lambda: 'feeder' not in sh('pw-link', '-o'))
+        player = play(constant, 22, 'test_828_in')
+        microphone = [f'livepatch.microphone.discord_20mic:capture_{c}' for c in ('FL', 'FR')]
+        check('one channel reaches both sides of the microphone', levels(microphone), [steps[4]] * 2)
+        # Two microphones into a mixer, one mix for the room and one for Discord.
+        desk = block('desk', 'mixer', 'Mixer')
+        desk['block'] |= {'strips': [{'id': 'a'}, {'id': 'b'}], 'mixes': [{'id': 'room'}, {'id': 'voice'}],
+                          'params': {'strip.a/mix.room/level': -90, 'strip.b/mix.voice/level': -90}}
+        core.edit({'edit': 'removeCable', 'id': '3'}, desk, block('mic2', 'hardware-in', 'Mic 2', device='test_828_in', channels=[9]),
+                  block('room', 'hardware-out', 'Room', device='test_828_out', channels=[1, 2]),
+                  cable('m1', 'mic', 'desk', to='strip.a/in'), cable('m2', 'mic2', 'desk', to='strip.b/in'),
+                  cable('m3', 'desk', 'd', out='mix.voice/out'), cable('m4', 'desk', 'room', out='mix.room/out'))
+        time.sleep(0.3)
+        check('the mixer sends each mix its own way', levels(outputs[:4]) + levels(microphone), [steps[8]] * 2 + [0, 0] + [steps[4]] * 2)
+        core.edit(*({'edit': 'removeBlock', 'id': id} for id in ('desk', 'mic2', 'room')), cable('3', 'mic', 'd'))
+        player.kill()
+        check('it sleeps when nobody records', until(lambda: not core.status()['running']), True)
+        core.edit({'edit': 'renameBlock', 'id': 'd', 'name': 'Stream Mic'})
+        check('renamed', until(lambda: set(names()) == {'Stream Mic'}), True)
+
+        core.edit(block('o', 'hardware-out', 'Out', device='test_tv'), cable('4', 'mic', 'o'))
+        missing = lambda: [p['code'] for p in core.status()['problems']]
+        check('a missing device is reported', missing(), ['deviceMissing'])
+        device('test_tv', 'Audio/Sink', 2)
+        check('and used when it arrives', until(lambda: not missing() and '|<- LivePatch' in sh('pw-link', '-l', '-i')), True)
+        destroy('test_tv')
+        check('and reported when it leaves', until(lambda: missing() == ['deviceMissing']), True)
+
+        # A click per second through the core, and beside it.
+        clicks = array.array('h', [0, 0] * RATE)
+        clicks[1000] = 30000
+        core.edit({'edit': 'setConfig', 'id': 'mic', 'key': 'channels', 'value': [1]},
+                  {'edit': 'setConfig', 'id': 'o', 'key': 'device', 'value': 'test_828_out'})
+        player = play(clicks, 2, 'test_828_in')
+        link('test_828_in:capture_AUX0', 'test_828_out:playback_AUX9')
+        core_side, beside = record([outputs[0], outputs[9]], 1.5)
+        at = lambda channel: [i for i, s in enumerate(channel) if s > 0.4]
+        check('the core adds no delay', (at(core_side), len(at(beside)) > 0), (at(beside), True))
+        player.kill()
+
+        core.process.send_signal(signal.SIGKILL)
+        core.process.wait()
+        core = Core()
+        check('the patch is still there after a crash', sorted(core.welcome['patch']['blocks']), ['d', 'in', 'mic', 'o'])
+        second = subprocess.run([BIN], env=ENV, capture_output=True, text=True)
+        check('a second core does not start', (second.returncode, 'running already' in second.stderr), (1, True))
+        core.ask('quit')
+        check('it ends when told to', core.process.wait(3), 0)
+        check('and leaves the clock as it was', [line for line in sh('pw-metadata', '-n', 'settings').splitlines() if 'force-' in line],
+              lambda lines: len(lines) == 2 and all("value:'0'" in line for line in lines))
+        check('and takes its devices along', until(lambda: not names()), True)
+    finally:
+        for process in [core.process, *players]:
+            process.kill()
+        for name in ('test_828_out', 'test_828_in', 'test_tv'):
+            destroy(name)
+    sys.exit(failures > 0)
+
+
+if __name__ == '__main__':
+    main()

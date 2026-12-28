@@ -291,7 +291,10 @@ impl Audio {
                 self.devices.retain(|_, made| made.number != number);
                 if let Some(why) = refusal {
                     self.refusals += 1;
-                    eprintln!("PipeWire refused a connection or a device: {why}");
+                    // Once is normal: the device went while we were connecting to it.
+                    if self.refusals > 1 {
+                        eprintln!("PipeWire refused a connection or a device: {why}");
+                    }
                 }
             }
             Event::Ready(number) => {

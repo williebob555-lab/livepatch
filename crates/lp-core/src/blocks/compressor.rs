@@ -20,6 +20,9 @@ const MAKE_UPS: (f64, f64) = (0.0, 24.0);
 /// It begins this far below the threshold and works fully this far above it.
 const KNEE: f32 = 3.0;
 
+/// So few decibels are none.
+const UNHEARD: f32 = 1e-4;
+
 const THRESHOLD: usize = 0;
 const RATIO: usize = 1;
 const ATTACK: usize = 2;
@@ -68,18 +71,20 @@ impl Processor for Compressing {
         let (attack, release) = (fall(values[ATTACK].to, self.rate), fall(values[RELEASE].to, self.rate));
         let make_up = both(values[MAKE_UP], amplitude);
         let ratio = values[RATIO];
+        // Most of the time a channel is below it, and then there is little to compute.
+        let quiet = amplitude(values[THRESHOLD].from.min(values[THRESHOLD].to) - KNEE);
         let mut gains = [0.0f32; lp_graph::CHUNK];
         let (inputs, mut outputs) = io.split();
         for (i, gain) in gains[..frames].iter_mut().enumerate() {
             let level = loudest(&inputs, i);
-            let wanted = if level > 0.0 && level.is_finite() {
+            let wanted = if level > quiet && level.is_finite() {
                 wanted(20.0 * level.log10() - values[THRESHOLD].at(i, frames), ratio.at(i, frames))
             } else {
                 0.0
             };
             self.held = wanted.max(release * self.held + (1.0 - release) * wanted);
             self.down = attack * self.down + (1.0 - attack) * self.held;
-            *gain = make_up.at(i, frames) * amplitude(-self.down);
+            *gain = make_up.at(i, frames) * if self.down < UNHEARD { 1.0 } else { amplitude(-self.down) };
         }
         for channel in 0..outputs.channels(0) {
             let samples = outputs.get(0, channel).iter_mut().zip(inputs.get(0, channel));
