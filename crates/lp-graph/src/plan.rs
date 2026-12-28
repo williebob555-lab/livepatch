@@ -1,7 +1,7 @@
 //! What the audio thread works through. Built on the control thread, and freed there.
 
 use crate::graph::Sway;
-use crate::params::{AtomicF32, Range, Shared, SharedSway};
+use crate::params::{AtomicF32, Range, Shared, SharedSway, Way};
 use crate::processor::{Midi, Place, Processor, Value};
 use std::sync::Arc;
 
@@ -64,6 +64,7 @@ pub struct PlanParam {
     pub shared: Arc<Shared>,
     pub range: Range,
     pub travel: f32,
+    pub way: Way,
     /// With CV.
     pub moved: f32,
     pub edges: std::ops::Range<usize>,

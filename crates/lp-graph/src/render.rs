@@ -1,4 +1,4 @@
-use crate::params::AtomicF32;
+use crate::params::{AtomicF32, Way};
 use crate::plan::{Amount, Late, Plan, PlanEdge, PlanNode, Work};
 use crate::processor::{Io, Midi, Place, push};
 use crate::{CHUNK, FADE_SECONDS, LOOP_CEILING, LOOP_DELAY};
@@ -117,6 +117,7 @@ impl Renderer {
             std::mem::swap(&mut new.work, &mut old.work);
             for (new, old) in new.params.iter_mut().zip(&old.params) {
                 new.travel = old.travel;
+                new.way = old.way;
                 new.moved = old.moved;
             }
             new.values.copy_from_slice(&old.values);
@@ -168,7 +169,7 @@ unsafe fn chunk(
                 mix(memory, edge, *place, n, fade, metering);
             }
         }
-        params(node, edges, memory, n, fade, glide, metering);
+        params(node, edges, memory, n, fade, glide, n as f32 / rate, metering);
         match &mut node.work {
             Work::Capture { first, open } => {
                 let place = node.outputs[0];
@@ -364,6 +365,7 @@ fn mix(memory: &mut [f32], edge: &mut PlanEdge, to: Place, n: usize, fade: f32, 
     }
 }
 
+#[allow(clippy::too_many_arguments, reason = "called from one place")]
 fn params(
     node: &mut PlanNode,
     edges: &mut [PlanEdge],
@@ -371,11 +373,19 @@ fn params(
     n: usize,
     fade: f32,
     glide: f32,
+    seconds: f32,
     metering: bool,
 ) {
     for (param, value) in node.params.iter_mut().zip(&mut node.values) {
-        let target = param.shared.target.load();
-        if param.travel != target {
+        let to = param.shared.target.load();
+        if param.way.to != to {
+            param.way = Way::begin(param.travel, to);
+        }
+        let target = to.0;
+        if param.travel == target {
+        } else if let Some(travel) = param.way.after(seconds) {
+            param.travel = travel;
+        } else {
             param.travel += (target - param.travel) * glide;
             if (target - param.travel).abs() < 1e-5 {
                 param.travel = target;

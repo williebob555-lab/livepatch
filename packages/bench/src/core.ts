@@ -1,4 +1,5 @@
 import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Status } from '@livepatch/protocol';
+import { TRAVEL_SECONDS } from './motors.ts';
 
 export const newId = (letter: string) => letter + Math.random().toString(36).slice(2, 9);
 
@@ -96,17 +97,18 @@ export class Mirror {
   }
 
   /** Changes the patch, and is done when the change has arrived here too. */
-  async edit(edits: Edit[]): Promise<boolean> {
-    const undo = await this.send(edits);
+  /** With `seconds` its values glide to where they go, and `undo` lets them glide back. */
+  async edit(edits: Edit[], seconds = 0): Promise<boolean> {
+    const undo = await this.send(edits, seconds);
     if (!undo) return false;
     this.undos.push(undo);
     this.redos = [];
     return true;
   }
-  private async send(edits: Edit[]): Promise<Edit[] | null> {
+  private async send(edits: Edit[], seconds = 0): Promise<Edit[] | null> {
     if (!edits.length) return null;
     try {
-      const a = await this.core.request({ command: 'edit', edits });
+      const a = await this.core.request({ command: 'edit', edits, ...(seconds ? { seconds } : {}) });
       if (a.answer !== 'edited') return null;
       if (a.revision > this.revision) {
         await new Promise<void>((go) => {
@@ -163,7 +165,9 @@ export class Mirror {
   }
   async step(back: boolean): Promise<void> {
     const edits = (back ? this.undos : this.redos).pop();
-    const other = edits && (await this.send(edits));
+    // Many values at once came from a scene.
+    const glides = !!edits && edits.length > 1 && edits.every((e) => e.edit === 'setParam');
+    const other = edits && (await this.send(edits, glides ? TRAVEL_SECONDS : 0));
     if (other) (back ? this.redos : this.undos).push(other);
   }
 

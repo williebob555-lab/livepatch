@@ -1,12 +1,13 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
 import { formOf, GRID, inside, lift, Paint, seatOf, Stage, rgb, type CableShape, type Mark, type Meter, type Path, type Plug, type Socket, type Text } from '@livepatch/gear';
-import { fromTravel, toTravel, type Block, type Core, type Edit, type Source, type Target } from '@livepatch/protocol';
+import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Source, type Target } from '@livepatch/protocol';
 import { Calm } from './calm.ts';
 import { Chrome, type Item } from './chrome.ts';
 import { fresh, nextJack, unused } from './blocks.ts';
 import { condition, Mirror, newId } from './core.ts';
 import { blockSettings, hasSettings, type Settings } from './block-settings.ts';
-import { isHardware, KINDS, piece, pieces, valueOf, type Action, type End, type Piece } from './gear.ts';
+import { isHardware, KINDS, lookOf, nameOf, piece, pieces, titleOf, unitOf, valueOf, width, type Action, type End, type Piece } from './gear.ts';
+import { Motors } from './motors.ts';
 import { Lay, limb, type Box, type Strand, type Turn } from './lie.ts';
 import { load } from './fonts.ts';
 
@@ -15,7 +16,7 @@ export { fresh } from './blocks.ts';
 export { el } from './chrome.ts';
 export { condition, Mirror } from './core.ts';
 export { load } from './fonts.ts';
-export { fits, isHardware, KINDS, lookOf, piece, pieces, say, valueOf, type Look, type Piece, type Style } from './gear.ts';
+export { fits, isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, valueOf, type Look, type Piece, type Style } from './gear.ts';
 
 /** Where an end of a cable is: in a jack, called `<block>:<port>`, or lying somewhere. */
 type Spot = { jack: string } | { x: number; y: number };
@@ -30,8 +31,11 @@ interface Point {
 }
 type Hand =
   | { type: 'pan'; last: Point; button: number }
-  | { type: 'gear'; piece: Piece; off: Point }
-  | { type: 'value'; action: Extract<Action, { does: 'param' }>; control: string; travel: number; fader: number; last: Point; was: number }
+  /** `rest` moves along with the piece that was grabbed. */
+  | { type: 'gear'; piece: Piece; off: Point; rest: { piece: Piece; by: Point }[] }
+  /** Draws a box around what is to be picked, besides what was picked `before`. */
+  | { type: 'box'; from: Point; to: Point; before: Set<string> }
+  | { type: 'value'; piece: string; action: Extract<Action, { does: 'param' }>; control: string; travel: number; fader: number; last: Point; was: number }
   | { type: 'cable'; id: string; wire: Wire; side: Side; at: Point; fresh: boolean; target: string | null }
   | { type: 'press'; go(): void };
 type Under =
@@ -84,6 +88,8 @@ export interface Around {
   pin(id: string): void;
   isPinned(id: string): boolean;
 }
+/** What was copied last: pieces of gear and the cables between them. */
+let copied: { blocks: [string, Block][]; cables: Cable[]; corner: Point; times: number } | null = null;
 type Inside = Omit<Bench, 'bay' | 'on' | 'onPicked'>;
 
 /** Fills `host` with the workspace. */
@@ -161,6 +167,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   let hand: Hand | null = null;
   let hover: Under | null = null;
   let picked: Under | null = null;
+  /** The pieces that are picked, when they are more than one. `picked` is null then. */
+  let many = new Set<string>();
   let mouse: Point = { x: 0, y: 0 };
   let seen = false;
   const dirty = { gear: true, cables: true, words: true, marks: true };
@@ -256,13 +264,22 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }, 250);
   }
 
+  const motors = new Motors();
+  let driving = false;
+  /** The gear in the hand, each piece where it is held. */
+  function inHand(): Piece[] {
+    if (hand?.type !== 'gear') return [];
+    const { piece, rest } = hand;
+    return [piece, ...rest.map((q) => ({ ...q.piece, x: piece.x + q.by.x, y: piece.y + q.by.y }))];
+  }
   /** Takes the patch apart into gear and cables, as they are to be seen now. */
   function survey(): void {
     list = pieces(mirror, level);
+    driving = motors.run(list, hand?.type === 'value' ? { piece: hand.piece, control: hand.control } : null, performance.now());
     if (carried) list.push(carried);
     sockets.clear();
     for (const p of list) {
-      const at = hand?.type === 'gear' && hand.piece.id === p.id ? hand.piece : moving.get(p.id);
+      const at = inHand().find((q) => q.id === p.id) ?? moving.get(p.id);
       if (at) Object.assign(p, { x: at.x, y: at.y });
       for (const socket of p.sockets) sockets.set(socket.id, { piece: p, socket });
     }
@@ -317,9 +334,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const loosened = (id: string) => {
     if (hand?.type === 'cable') return hand.id === id;
     if (hand?.type !== 'gear') return false;
-    const { piece } = hand;
+    return ends(id, new Set(inHand().map((q) => q.id)));
+  };
+  /** Is this cable plugged into any of these pieces? */
+  const ends = (id: string, those: ReadonlySet<string>) => {
     const wire = wires.get(id)!;
-    return [wire.from, wire.to].some((s) => 'jack' in s && sockets.get(s.jack)?.piece.id === piece.id);
+    return [wire.from, wire.to].some((s) => 'jack' in s && those.has(sockets.get(s.jack)?.piece.id ?? ''));
   };
   const wide = (id: string, wire: Wire) => mirror.wide.get(id) ?? ('jack' in wire.from ? sockets.get(wire.from.jack)?.socket.wide : undefined) ?? 1;
   const tone = (wire: Wire) => {
@@ -329,15 +349,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** The cables of what is under the pointer or picked. */
   function lit(id: string): boolean {
     if (hand?.type === 'cable') return hand.id === id;
-    const what = hand?.type === 'gear' ? ({ on: 'gear', piece: hand.piece } as const) : hand ? null : hover && hover.on !== 'control' && hover.on !== 'gear' ? hover : picked;
-    if (!what) return false;
+    if (hand?.type === 'gear') return loosened(id);
+    const what = hand ? null : hover && hover.on !== 'control' && hover.on !== 'gear' ? hover : picked;
+    if (!what) return !hand && many.size > 0 && ends(id, many);
     if (what.on === 'cable' || what.on === 'plug') return what.id === id;
     const wire = wires.get(id)!;
     return [wire.from, wire.to].some((s) => 'jack' in s && (what.on === 'socket' ? s.jack === what.jack : what.on === 'gear' && sockets.get(s.jack)?.piece.id === what.piece.id));
   }
 
   function build(seconds: number, ratio: number): void {
-    const lifted = hand?.type === 'gear' ? hand.piece.id : carried?.id;
+    const lifted = new Set([...inHand(), ...(carried ? [carried] : [])].map((q) => q.id));
     if (dirty.gear || dirty.cables) survey();
     if (dirty.gear) {
       stage.gear(list, lifted);
@@ -358,7 +379,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           const jack = 'jack' in spot ? spot.jack : null;
           if (jack && taken.has(jack)) continue;
           if (jack) taken.add(jack);
-          const high = jack && lifted === sockets.get(jack)?.piece.id ? 14 : 0;
+          const high = jack && lifted.has(sockets.get(jack)?.piece.id ?? '') ? 14 : 0;
           plugs.push({ ...e, turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
             high: jack ? high : view.lean ? 0 : hand?.type === 'cable' && hand.id === id && hand.side === side ? 14 : -8,
           });
@@ -377,15 +398,15 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (dirty.gear || dirty.words) paint.words(words(), ratio);
     if (dirty.gear || dirty.marks || dirty.cables) paint.marks('marks', marks());
     if (dirty.marks) tellPicked();
-    if (dirty.gear) shown.clear();
+    if (dirty.gear) fallen = true;
     levels();
     dirty.gear = dirty.cables = dirty.words = dirty.marks = false;
+    if (driving) touch('gear');
   }
   /** Gear in the hand covers what lies below it. */
   function covered(p: Piece, x: number, y: number): boolean {
-    if (hand?.type !== 'gear' || p.id === hand.piece.id) return false;
-    const q = hand.piece;
-    return x > q.x && x < q.x + q.w && y > q.y && y < q.y + q.h;
+    const held = inHand();
+    return !held.some((q) => q.id === p.id) && held.some((q) => x > q.x && x < q.x + q.w && y > q.y && y < q.y + q.h);
   }
   function words(): Text[] {
     return list.flatMap((p) =>
@@ -408,6 +429,11 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const p = list.find((q) => picked?.on === 'gear' && q.id === picked.piece.id);
       if (p) around(p);
     }
+    if (hand?.type !== 'gear') for (const p of list) if (many.has(p.id)) around(p);
+    if (hand?.type === 'box') {
+      const { x, y, w, h } = frameOf(hand);
+      all.push({ kind: 'ring', x, y, w, h, r: 2, color: WHITE, line: 1.6 });
+    }
     if (hand?.type === 'cable') {
       // Where it could go.
       for (const [jack, { socket }] of sockets) if (socket.output === (hand.side === 'from') && jack !== hand.target) ring(jack, 0.8);
@@ -419,7 +445,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   // ------------------------------------------------------------------- levels
   let hearing = false;
   /** How many lamps are lit in each row of each meter, and where its level stands. */
-  const shown = new Map<string, { lamps: number; level: number }>();
+  const shown = new Map<string, { lamps: number; level: number; peak: number; since: number; clipped: number }>();
   let lamps: Mark[] = [];
   async function hear(): Promise<void> {
     if (hearing || document.hidden || signal.aborted || !mirror.up) return;
@@ -436,6 +462,15 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     // Between two layouts there are no levels for a moment.
     if (mirror.up && mirror.status?.running && !document.hidden) setTimeout(() => void hear(), 200);
   }
+  /** Where a level stands on a meter, 0 to 1. */
+  function standing(m: Meter, decibels: number): number {
+    if (!m.scale) return Math.max(0, Math.min(1, 1 + decibels / 60));
+    const i = m.scale.findIndex(([mark]) => decibels >= mark);
+    if (i === 0) return 1;
+    if (i < 0) return 0;
+    const [[low, from], [high, to]] = [m.scale[i]!, m.scale[i - 1]!];
+    return from + ((to - from) * (decibels - low)) / (high - low);
+  }
   function rows(p: Piece, m: Meter): number[] {
     if (m.reduction) return [Math.min(1, (mirror.reading(p.blocks[0]!) || 0) / 24)];
     if (m.id === 'gate') return [mirror.reading(p.blocks[0]!) > 0.5 ? 1 : 0];
@@ -449,41 +484,69 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       }
     }
     if (!peaks.length) return [0];
-    return peaks.slice(0, 8).map((v) => Math.max(0, Math.min(1, 1 + (20 * Math.log10(Math.max(v, 1e-6))) / 60)));
+    return peaks.slice(0, 8).map((v) => standing(m, 20 * Math.log10(Math.max(v, 1e-6))));
   }
   let leaned = 0;
+  /** The gear was drawn anew, so its lamps have to be too. */
+  let fallen = false;
+  /** How long a peak stays, and the lamp that says it was too loud, in milliseconds. */
+  const [HOLD, CLIP] = [1500, 3000];
   function levels(): void {
     const fresh: Mark[] = [];
-    let changed = dirty.gear || view.lean !== wanted || leaned !== view.lean;
+    const time = performance.now();
+    let changed = fallen || view.lean !== wanted || leaned !== view.lean;
     leaned = view.lean;
+    fallen = false;
+    const live = new Set<string>();
     for (const p of list) {
       for (const m of p.meters) {
         const all = rows(p, m);
+        let clipped = false;
         const raised = up(p, m.x + m.w / 2, m.y + m.h / 2);
         const long = m.upright ? m.h : m.w;
         const n = Math.max(1, m.id === 'gate' ? 1 : Math.round(long / (m.step ?? 8)));
         const wide = (m.upright ? m.w : m.h) / all.length;
-        const thick = Math.min(wide - (all.length > 1 ? 2 : 0), 14);
+        const thick = Math.min(wide - (all.length > 1 ? Math.min(2, wide * 0.25) : 0), 14);
         all.forEach((value, i) => {
           const key = `${p.id} ${m.id} ${i}`;
           const before = shown.get(key);
           const level = Math.max(value, (before?.level ?? 0) - 0.03);
           const count = Math.round(level * n);
-          if (before?.lamps !== count) changed = true;
-          shown.set(key, { lamps: count, level });
+          let [peak, since] = [before?.peak ?? 0, before?.since ?? 0];
+          if (count >= peak || time - since > HOLD) [peak, since] = [count, time];
+          const loud = m.clip && value >= 1 ? time : (before?.clipped ?? -Infinity);
+          if (time - loud < CLIP) clipped = true;
+          if (before?.lamps !== count || (m.scale && before.peak !== peak)) changed = true;
+          live.add(key);
+          shown.set(key, { lamps: count, level, peak, since, clipped: loud });
           const across = wide * (i + 0.5) - thick / 2;
           for (let k = 0; k < n; k++) {
-            const on = k < count;
+            const on = k < count || (!!m.scale && k === peak - 1);
             const step = long / n;
             const share = (k + 1) / n;
-            const color = m.reduction ? '#ff9a2e' : share > 0.99 && m.id !== 'gate' ? '#ff4a3a' : share > 0.8 && m.id !== 'gate' ? '#ffc93c' : '#3ddc84';
+            const color = m.reduction ? '#ff9a2e' : m.scale ? (share > standing(m, -3) + 0.01 ? '#ff8a2a' : share > standing(m, -12) + 0.01 ? '#ffc93c' : '#3ddc84') : share > 0.99 && m.id !== 'gate' ? '#ff4a3a' : share > 0.8 && m.id !== 'gate' ? '#ffc93c' : '#3ddc84';
             const along = m.upright || m.reduction ? long - (k + 1) * step + 0.8 : k * step + 0.8;
             const [x, y, w, h] = m.upright ? [across, along, thick, step - 1.6] : [along, across, step - 1.6, thick];
-            if (!covered(p, p.x + m.x + x, p.y + m.y + y)) fresh.push({ kind: 'bar', x: p.x + m.x + x, y: p.y + m.y + y - raised, w, h, r: 1, color: rgb(on ? color : '#2a3036') });
+            if (!covered(p, p.x + m.x + x, p.y + m.y + y)) fresh.push({ kind: 'bar', x: p.x + m.x + x, y: p.y + m.y + y - (m.scale ? up(p, m.x + x, m.y + y + h / 2) : raised), w, h, r: 1, color: rgb(on ? color : '#2a3036') });
           }
         });
+        for (const [, at] of (!m.unmarked && m.scale) || []) {
+          const [x, y, w, h] = m.upright ? [m.x - 5, m.y + m.h * (1 - at) - 0.5, 3.5, 1] : [m.x + m.w * at - 0.5, m.y + m.h + 1.5, 1, 3];
+          if (!covered(p, p.x + x, p.y + y)) fresh.push({ kind: 'bar', x: p.x + x, y: p.y + y - up(p, x, y), w, h, r: 0, color: rgb('#8b95a0') });
+        }
+        if (m.clip) {
+          const { x, y, w, h } = m.clip;
+          const key = `${p.id} ${m.id} clip`;
+          live.add(key);
+          if (!!shown.get(key)?.lamps !== clipped) changed = true;
+          shown.set(key, { lamps: clipped ? 1 : 0, level: 0, peak: 0, since: 0, clipped: 0 });
+          if (!covered(p, p.x + x, p.y + y)) fresh.push({ kind: 'bar', x: p.x + x, y: p.y + y - up(p, x, y), w, h, r: 1.5, color: rgb(clipped ? '#ff3b2f' : '#4a1d1c') });
+        }
       }
     }
+    for (const key of shown.keys()) if (!live.has(key)) shown.delete(key);
+    // When the sound has stopped, the lamps still fall, and held ones go out.
+    if (!hearing && [...shown.values()].some((q) => q.lamps || q.peak)) touch();
     if (!changed && lamps.length === fresh.length) return;
     lamps = fresh;
     paint.marks('levels', lamps);
@@ -537,16 +600,20 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
 
   // -------------------------------------------------------------- changes
-  /** The nearest free place on the grid for this gear. Plugs need room too, so nothing stands right before a jack. */
-  function free(p: Piece, x: number, y: number, ahead = ROOM): Point {
+  /** The nearest free place on the grid for this gear. Plugs need room too, so nothing stands right before a jack. What
+      is `along` keeps its place beside it, and the place is free for all of them. */
+  function free(p: Piece, x: number, y: number, ahead = ROOM, along: Piece[] = []): Point {
     const body = (q: Piece): Box => ({ x: q.x, y: q.y, w: q.w, h: q.h });
     const room = (q: Piece): Box[] => q.sockets.map(({ x: sx, y: sy, dx, dy }) => ({ x: q.x + sx + (dx < 0 ? -ahead : dx ? 0 : -50), y: q.y + sy + (dy < 0 ? -ahead : dy ? 0 : -50), w: dx ? ahead : 100, h: dy ? ahead : 100 }));
-    const mine = [body({ ...p, x: 0, y: 0 }), ...room({ ...p, x: 0, y: 0 })];
-    const others = list.filter((q) => q.id !== p.id && q !== carried).map((q) => [body(q), ...room(q)]);
+    const mine = [p, ...along].map((q) => ({ ...q, x: q === p ? 0 : q.x - p.x, y: q === p ? 0 : q.y - p.y })).map((q) => [body(q), ...room(q)]);
+    const own = new Set([p, ...along].map((q) => q.id));
+    const others = list.filter((q) => !own.has(q.id) && q !== carried).map((q) => [body(q), ...room(q)]);
     const apart = (a: Box, b: Box, gap: number) => a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y;
     const clear = (px: number, py: number) => {
-      const here = mine.map((b) => ({ ...b, x: b.x + px, y: b.y + py }));
-      return others.every((other) => here.every((a, i) => other.every((b, k) => apart(a, b, i || k ? 0 : GRID * 2))));
+      return mine.every((one) => {
+        const here = one.map((b) => ({ ...b, x: b.x + px, y: b.y + py }));
+        return others.every((other) => here.every((a, i) => other.every((b, k) => apart(a, b, i || k ? 0 : GRID * 2))));
+      });
     };
     const [cx, cy] = [Math.round(x / GRID), Math.round(y / GRID)];
     for (let r = 0; r < 200; r++) {
@@ -567,8 +634,74 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     survey();
     const piece = list.find((p) => p.id === id);
     picked = piece ? { on: 'gear', piece } : null;
+    many = new Set();
     touch('marks', 'cables');
   };
+  /** The pieces that are picked, one or more. */
+  const chosen = (): Piece[] => list.filter((p) => many.has(p.id) || (picked?.on === 'gear' && picked.piece.id === p.id));
+  function choose(ids: Iterable<string>): void {
+    const those = list.filter((p) => new Set(ids).has(p.id));
+    picked = those.length === 1 ? { on: 'gear', piece: those[0]! } : null;
+    many = new Set(those.length > 1 ? those.map((p) => p.id) : []);
+    touch('marks', 'cables');
+  }
+  const frameOf = ({ from, to }: { from: Point; to: Point }): Box => ({ x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), w: Math.abs(to.x - from.x), h: Math.abs(to.y - from.y) });
+  function copy(those: Piece[]): void {
+    if (!those.length) return;
+    const ids = new Set(those.flatMap((p) => p.blocks));
+    copied = {
+      blocks: [...ids].map((id) => [id, structuredClone(mirror.patch.blocks[id]!)]),
+      cables: Object.values(mirror.patch.cables).filter(({ from, to }) => 'block' in from && 'block' in to && ids.has(from.block) && ids.has(to.block)).map((c) => structuredClone(c)),
+      corner: { x: Math.min(...those.map((p) => p.x)), y: Math.min(...those.map((p) => p.y)) },
+      times: 0,
+    };
+  }
+  /** Puts what was copied where the pointer is, or beside the last one, with the same cables between them. */
+  async function paste(): Promise<void> {
+    if (!copied || !mirror.up) return;
+    const { blocks, cables, corner } = copied;
+    const by = GRID * 2 * ++copied.times;
+    const to = over ? bench(mouse) : { x: corner.x + by, y: corner.y + by };
+    const names = new Map(blocks.map(([id]) => [id, newId('b')]));
+    const units = new Map<string, string>();
+    const taken = new Set(Object.values(mirror.patch.blocks).map((b) => b.name));
+    const fresh = blocks.map(([id, was]): [string, Block] => {
+      const { within: _, ...b } = structuredClone(was);
+      // Two blocks of one name would be two devices of one name in other apps.
+      const [, stem, n] = b.name.match(/^(.*?)(?: (\d+))?$/)!;
+      for (let k = +(n ?? 1); taken.has(b.name); k++) b.name = `${stem} ${k + 1}`;
+      taken.add(b.name);
+      const mine = names.get(id)!;
+      if (isHardware(b.kind)) {
+        const unit = unitOf(id, was);
+        if (!units.has(unit)) units.set(unit, mine);
+        b.look = { ...lookOf(b), unit: units.get(unit)! };
+      }
+      return [mine, level ? { ...b, within: level } : b];
+    });
+    survey();
+    const parts = new Map<string, [string, Block][]>();
+    for (const [id, b] of fresh) parts.set(unitOf(id, b), [...(parts.get(unitOf(id, b)) ?? []), [id, b]]);
+    const [first, ...rest] = [...parts].map(([id, list]) => piece(mirror, id, list));
+    if (!first) return;
+    const at = free(first, first.x + to.x - corner.x, first.y + to.y - corner.y, ROOM, rest);
+    const move = { x: at.x - first.x, y: at.y - first.y };
+    const moved = (end: Source | Target) => ('block' in end ? { ...end, block: names.get(end.block)! } : end);
+    const done = await mirror.edit([
+      ...fresh.map(([id, block]): Edit => ({ edit: 'addBlock', id, block: { ...block, at: { x: Math.round(block.at.x) + move.x, y: Math.round(block.at.y) + move.y } } })),
+      ...cables.map((c): Edit => ({ edit: 'addCable', id: newId('c'), cable: { ...c, from: moved(c.from) as Source, to: moved(c.to) as Target } })),
+    ]);
+    if (!done) return;
+    survey();
+    choose([first, ...rest].map((p) => p.id));
+  }
+  function removeAll(those: Piece[]): void {
+    if (!those.length) return;
+    picked = hover = null;
+    many = new Set();
+    void mirror.edit(those.flatMap((p) => p.blocks.map((id) => ({ edit: 'removeBlock', id }))));
+    touch('marks', 'cables');
+  }
   async function add(kind: string, at?: Point): Promise<void> {
     if (!mirror.up) return chrome.say("LivePatch's sound is off, so nothing can be added.");
     const id = newId('b');
@@ -614,25 +747,25 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   function remove(what: Under | null): void {
     if (!what || what.on === 'socket' || what.on === 'control') return;
+    if (what.on === 'gear') return removeAll([what.piece]);
     picked = hover = null;
-    if (what.on === 'gear') void mirror.edit(what.piece.blocks.map((id) => ({ edit: 'removeBlock', id })));
-    else void mirror.edit([{ edit: 'removeCable', id: what.id }]);
+    void mirror.edit([{ edit: 'removeCable', id: what.id }]);
     touch('marks', 'cables');
   }
-  function rename(pieceId: string, key: string): void {
+  /** Lets a name be typed. When it stands in several places, that is where it is nearest to `at`. */
+  function rename(pieceId: string, key: string, at?: Point): void {
     survey();
     const p = list.find((q) => q.id === pieceId);
     const who = p?.names.get(key);
-    const word = p?.words.find((t) => t.names === key);
+    const all = p?.words.filter((t) => t.names === key) ?? [];
+    const word = p && at ? all.sort((a, b) => Math.hypot(a.x + p.x - at.x, a.y + p.y - at.y) - Math.hypot(b.x + p.x - at.x, b.y + p.y - at.y))[0] : all[0];
     const block = who && mirror.patch.blocks[who.block];
     if (!p || !who || !word || !block) return;
-    const strip = block.strips?.find((s) => s.id === who.strip);
     const h = Math.max(28, word.size * view.scale * 1.6);
     const w = Math.max(120, 150 * view.scale);
     const x = (p.x + word.x - view.x) * view.scale - (word.align === 'left' ? 8 : word.align === 'right' ? w - 8 : w / 2);
-    chrome.rename(strip ? strip.name : block.name, { x, y: (p.y + word.y - up(p, word.x, word.y) - view.y) * view.scale - h / 2, w, h }, (name) => {
-      void mirror.edit([strip ? { edit: 'renameStrip', id: who.block, strip: strip.id, name } : { edit: 'renameBlock', id: who.block, name }]);
-    });
+    const { now, usual, edits } = nameOf(mirror, p, who);
+    chrome.rename(now, { x, y: (p.y + word.y - up(p, word.x, word.y) - view.y) * view.scale - h / 2, w, h }, usual, (name) => void mirror.edit(edits(name)));
   }
   /** An update can make a kind of gear larger. When an older patch opens, such a piece goes where it does not lie on others. */
   async function makeRoom(): Promise<void> {
@@ -734,10 +867,22 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const name = (u: Under | null) => u && [u.on, 'id' in u ? u.id : '', 'jack' in u ? u.jack : '', 'side' in u ? u.side : '', 'piece' in u ? u.piece.id : ''].join();
     return name(a) === name(b);
   };
+  /** The name that stands right there. */
+  function wordAt(p: Piece, at: Point): string | null {
+    const word = p.words.find((t) => {
+      if (!t.names) return false;
+      const w = width(t.text, t.size, t.font ?? 'plain');
+      const x = at.x - p.x - t.x + (t.align === 'left' ? 0 : t.align === 'right' ? w : w / 2);
+      return x > -5 && x < w + 5 && Math.abs(at.y - p.y - t.y + up(p, t.x, t.y)) < Math.max(8, t.size * 0.7);
+    });
+    return word?.names ?? null;
+  }
   /** Which name a double click or a menu is about. */
   function named(p: Piece, at: Point): string | null {
+    const word = wordAt(p, at);
+    if (word) return word;
     const [x, y] = [at.x - p.x, at.y - p.y + lift(formOf(p).high, view.lean)];
-    if (isHardware(p.kind)) return p.blocks.find((id) => p.sockets.some((s) => s.id.startsWith(`${id}:`) && Math.abs(s.y - y) < 20)) ?? null;
+    if (isHardware(p.kind)) return p.blocks.find((id) => p.sockets.some((s) => s.id.startsWith(`${id}:`) && Math.abs(s.y - y) < 20)) ?? 'title';
     if (p.kind === 'mixer') {
       const s = p.sockets.find((q) => q.dy && Math.abs(q.x - x) < 40);
       return s ? (s.id.match(/strip\.([^/]+)/)?.[1] ?? null) : 'name';
@@ -765,14 +910,23 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const u = under(at);
     pressed = { at: mouse, under: u, moved: false, id: e.pointerId };
     canvas.setPointerCapture(e.pointerId);
-    if (e.button !== 0 || !u) hand = { type: 'pan', last: mouse, button: e.button };
-    else if (u.on === 'gear') hand = { type: 'gear', piece: u.piece, off: { x: at.x - u.piece.x, y: at.y - u.piece.y } };
+    if (e.button !== 0 || (!u && e.pointerType === 'touch')) hand = { type: 'pan', last: mouse, button: e.button };
+    else if (!u) hand = { type: 'box', from: at, to: at, before: new Set(e.shiftKey ? chosen().map((p) => p.id) : []) };
+    else if (u.on === 'gear') {
+      const { piece } = u;
+      const rest = many.has(piece.id) ? chosen().filter((q) => q.id !== piece.id) : [];
+      hand = { type: 'gear', piece, off: { x: at.x - piece.x, y: at.y - piece.y }, rest: rest.map((q) => ({ piece: q, by: { x: q.x - piece.x, y: q.y - piece.y } })) };
+    }
     else if (u.on === 'control') {
       const c = control(u);
       const action = u.piece.actions.get(u.id);
       if (action?.does === 'param' && (c?.type === 'knob' || c?.type === 'fader')) {
         const was = valueOf(mirror.patch.blocks[action.block]!, action.param, action.spec);
-        hand = { type: 'value', action, control: u.id, travel: toTravel(action.spec, was), fader: c.type === 'fader' ? c.length : 0, last: mouse, was };
+        // A hand stops a motor, and has the control where it is then.
+        const caught = !!c.motor && Math.abs(c.value - toTravel(action.spec, was)) > 1e-4;
+        const travel = caught ? c.value : toTravel(action.spec, was);
+        hand = { type: 'value', piece: u.piece.id, action, control: u.id, travel, fader: c.type === 'fader' ? c.length : 0, last: mouse, was };
+        if (caught) mirror.hold([{ edit: 'setParam', id: action.block, param: action.param, value: fromTravel(action.spec, travel) }]);
       } else hand = { type: 'press', go: () => act(u.piece, u.id) };
     }
     touch('marks');
@@ -813,7 +967,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       view.x -= (mouse.x - hand.last.x) / view.scale;
       view.y -= (mouse.y - hand.last.y) / view.scale;
       hand.last = mouse;
+      canvas.style.cursor = 'grabbing';
       touch();
+    } else if (hand.type === 'box') {
+      hand.to = at;
+      const { before } = hand;
+      const f = frameOf(hand);
+      choose([...before, ...list.filter((p) => p.x < f.x + f.w && p.x + p.w > f.x && p.y < f.y + f.h && p.y + p.h > f.y).map((p) => p.id)]);
     } else if (hand.type === 'gear') {
       hand.piece = { ...hand.piece, x: at.x - hand.off.x, y: at.y - hand.off.y };
       give(inBay(e) ? hand.piece : null);
@@ -862,9 +1022,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!moved) {
       if (h?.type === 'pan' && h.button === 2) menu(u);
       else if (h?.type === 'press') h.go();
-      else if (h?.type !== 'value') picked = !u || same(u, picked) || u.on === 'control' || u.on === 'socket' ? null : u.on === 'plug' ? { on: 'cable', id: u.id } : u;
-    } else if (h?.type === 'gear' && returning) remove({ on: 'gear', piece: h.piece });
-    else if (h?.type === 'gear') void drop(h.piece);
+      else if (e.shiftKey && e.button === 0 && u?.on === 'gear') {
+        const ids = new Set(chosen().map((p) => p.id));
+        if (!ids.delete(u.piece.id)) ids.add(u.piece.id);
+        choose(ids);
+      } else if (h?.type !== 'value' && h?.type !== 'pan' && !(e.shiftKey && !u)) many = new Set();
+      if (h?.type !== 'value' && h?.type !== 'pan' && h?.type !== 'press' && !e.shiftKey) picked = !u || same(u, picked) || u.on === 'control' || u.on === 'socket' ? null : u.on === 'plug' ? { on: 'cable', id: u.id } : u;
+    } else if (h?.type === 'gear' && returning) removeAll([h.piece, ...h.rest.map((q) => q.piece)]);
+    else if (h?.type === 'gear') void drop(h.piece, h.rest);
     else if (h?.type === 'cable') void plugIn(h);
     if (h?.type === 'value') void mirror.release();
     give(null);
@@ -890,12 +1055,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       touch('marks');
     }
   });
-  async function drop(p: Piece): Promise<void> {
-    const at = free(p, p.x, p.y);
-    moving.set(p.id, at);
+  async function drop(p: Piece, rest: Extract<Hand, { type: 'gear' }>['rest'] = []): Promise<void> {
+    const along = rest.map(({ piece, by }) => ({ ...piece, x: p.x + by.x, y: p.y + by.y }));
+    const at = free(p, p.x, p.y, ROOM, along);
+    const to = [p, ...along].map((q): [Piece, Point] => [q, { x: at.x + q.x - p.x, y: at.y + q.y - p.y }]);
+    for (const [q, there] of to) moving.set(q.id, there);
     touch('gear', 'cables');
-    await mirror.edit(p.blocks.map((id) => ({ edit: 'moveBlock', id, at })));
-    if (moving.get(p.id) === at) moving.delete(p.id);
+    await mirror.edit(to.flatMap(([q, there]) => q.blocks.map((id): Edit => ({ edit: 'moveBlock', id, at: there }))));
+    for (const [q, there] of to) if (moving.get(q.id) === there) moving.delete(q.id);
     touch('gear', 'cables');
   }
   async function plugIn(h: Extract<Hand, { type: 'cable' }>): Promise<void> {
@@ -918,15 +1085,19 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   function menu(u: Under | null): void {
     const items: Item[] = [];
     if (u?.on === 'cable' || u?.on === 'plug') items.push({ text: 'Remove cable', go: () => remove({ on: 'cable', id: u.id }) });
-    if (u?.on === 'gear' || u?.on === 'control') {
+    if (u?.on === 'gear' && many.has(u.piece.id)) {
+      const those = chosen();
+      items.push({ text: `Copy ${those.length} blocks`, go: () => copy(those) }, { text: `Remove ${those.length} blocks`, go: () => removeAll(those) });
+    } else if (u?.on === 'gear' || u?.on === 'control') {
       const p = u.piece;
-      const key = named(p, bench(mouse));
-      if (key) items.push({ text: 'Rename', go: () => rename(p.id, key) });
+      const here = bench(mouse);
+      const key = named(p, here);
+      if (key) items.push({ text: 'Rename', go: () => rename(p.id, key, here) });
       if (hasSettings(mirror.patch.blocks[p.blocks[0]!])) items.push({ text: p.kind === 'mixer' ? 'Channels and mixes…' : isHardware(p.kind) ? 'Jacks…' : 'Settings…', go: () => setUp(p) });
-      if (key && isHardware(p.kind) && p.blocks.length > 1) {
+      if (key && key !== 'title' && isHardware(p.kind) && p.blocks.length > 1) {
         items.push({ text: `Remove ${mirror.patch.blocks[key]?.name}`, go: () => void mirror.edit([{ edit: 'removeBlock', id: key }]) });
       }
-      if (key && key !== 'name' && p.kind === 'mixer') items.push({ text: 'Remove this channel', go: () => void mirror.edit([{ edit: 'removeStrip', id: p.blocks[0]!, strip: key }]) });
+      if (key && p.kind === 'mixer' && mirror.patch.blocks[p.blocks[0]!]?.strips?.some((s) => s.id === key)) items.push({ text: 'Remove this channel', go: () => void mirror.edit([{ edit: 'removeStrip', id: p.blocks[0]!, strip: key }]) });
       if (around) {
         items.push({
           text: 'Customize',
@@ -937,17 +1108,25 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         });
         if (p.meters.length) items.push({ text: around.isPinned(p.id) ? 'Stop keeping its levels in view' : 'Keep its levels in view', go: () => around.pin(p.id) });
       }
-      const name = isHardware(p.kind) ? KINDS[p.kind]!.title : mirror.patch.blocks[p.blocks[0]!]?.name;
+      items.push({ text: 'Copy', go: () => copy([p]) });
+      const name = isHardware(p.kind) ? titleOf(mirror.patch.blocks[p.blocks[0]!]!) : mirror.patch.blocks[p.blocks[0]!]?.name;
       items.push({ text: `Remove ${name}`, go: () => remove({ on: 'gear', piece: p }) });
     }
+    if (!u && copied) items.push({ text: 'Paste', go: () => void paste() });
     chrome.menu(items, mouse.x, mouse.y);
   }
   on('contextmenu', (e) => e.preventDefault());
+  // Without this the middle button scrolls the page by itself on some systems.
+  on('mousedown', (e) => e.button === 1 && e.preventDefault());
   on('dblclick', (e) => {
     const at = bench(here(e));
     survey();
     const u = under(at);
-    if (u?.on === 'control') {
+    // A name right beside a jack is still a name, though the plug can be pulled there too.
+    const on = u?.on === 'gear' || u?.on === 'control' ? u.piece : list.findLast((q) => at.x > q.x && at.x < q.x + q.w && at.y > q.y && at.y < q.y + q.h);
+    const word = on && wordAt(on, at);
+    if (on && word) rename(on.id, word, at);
+    else if (u?.on === 'control') {
       const action = u.piece.actions.get(u.id);
       const type = control(u)?.type;
       if (action?.does === 'param' && (type === 'knob' || type === 'fader')) void mirror.edit([{ edit: 'setParam', id: action.block, param: action.param, value: null }]);
@@ -981,11 +1160,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           canvas.focus();
         } else {
           picked = null;
+          many = new Set();
           touch('marks', 'cables');
         }
       } else if (command && (key === 'z' || key === 'y')) void mirror.step(key === 'z' && !e.shiftKey);
+      else if (command && !chrome.open && key === 'c' && chosen().length) copy(chosen());
+      else if (command && !chrome.open && key === 'v') void paste();
       else if (chrome.open || command || e.altKey) return;
-      else if (e.key === 'Delete' || e.key === 'Backspace') remove(picked);
+      else if (e.key === 'Delete' || e.key === 'Backspace') many.size ? removeAll(chosen()) : remove(picked);
       else if (key === 'a') around ? around.open('library') : chrome.blocks();
       else if (key === 'f') fit();
       else return;
@@ -1050,6 +1232,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     enter: (group) => {
       level = group;
       picked = hover = null;
+      many = new Set();
       fit();
       touch('gear', 'cables', 'words', 'marks');
     },

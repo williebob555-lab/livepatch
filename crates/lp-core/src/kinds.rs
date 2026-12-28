@@ -32,6 +32,7 @@ pub trait KindOf: Send + Sync {
     /// Inputs, outputs and parameters are those of the kind, then those of each
     /// strip, then those of each mix. A strip's own parameters are followed by
     /// its sends to each mix. The first input of a strip arrives after its modules.
+    /// An output of a strip is not one of them: it has what leaves the modules.
     /// Jacks for MIDI are counted in the same order, but by themselves.
     fn effect(&self, strips: &[Strip], mixes: &[Mix]) -> Arc<dyn Effect>;
 

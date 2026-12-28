@@ -1,0 +1,9 @@
+/* What a block brings along is shown in Customize, and typing survives changes that arrive late. */
+(async()=>{const t=await require('./lib.js')();const {p,ok,c}=t;p.setDefaultTimeout(4000);const S=(f,a)=>p.evaluate(f,a);
+const pick=async k=>{await S(k=>{const m=lp.bench.mirror.patch.blocks;lp.bench.show(Object.keys(m).find(i=>m[i].kind===k)??lp.bench.picked())},k);await p.waitForTimeout(600)};
+for(const k of ['mixer','compressor'])if(!await S(k=>Object.values(lp.bench.mirror.patch.blocks).some(b=>b.kind===k),k)){await S(k=>lp.bench.add(k),k);await p.waitForTimeout(500)}
+await pick('mixer');const rows=()=>p.locator('.pn-block-settings .lp-rows .lp-row').count();const n=await rows();ok('mixer settings',n>1,n);await p.click('.pn-block-settings [aria-label="Add a channel"]');await p.waitForTimeout(400);ok('adds a channel',await rows()===n+1);await p.screenshot({path:'/tmp/ms.png'});
+await pick('compressor');ok('gone for a pedal',!await p.locator('.pn-block-settings').isVisible());
+const name=p.locator('.pn-form label input:not([type=range])').first();const m=()=>S(()=>Object.values(lp.bench.mirror.patch.blocks).filter(b=>b.kind==='compressor')[0].name);
+for(let i=0;i<8;i++){await p.click(`.pn-colors button:nth-child(${i%4+3})`);await name.fill('Half');await S(i=>{const m=lp.bench.mirror;const [id]=Object.entries(m.patch.blocks).find(([,b])=>b.kind==='compressor');return m.edit([{edit:'setLook',id,look:{style:{color:i%2?'#138a58':'#cf2f26'}}}])},i);await p.waitForTimeout(60);await name.press('End');await p.keyboard.type(' '+i);await p.keyboard.press('Enter');await p.waitForTimeout(250);const got=await m();if(got!=='Half '+i){ok('typed name '+i,false,got);break}if(i===7)ok('typed names all saved',true)}
+await S(()=>{const m=lp.bench.mirror.patch.blocks;lp.bench.show(Object.entries(m).find(([,b])=>b.kind==='hardware-out')[0])});await p.waitForTimeout(500);await p.screenshot({path:'/tmp/hs.png'});await t.end()})()

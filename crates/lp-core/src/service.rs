@@ -218,7 +218,7 @@ impl Service {
         let quit = command == Command::Quit;
         let answer = match command {
             Command::Hello { protocol } => self.hello(from, protocol),
-            Command::Edit { edits } => self.edit(edits),
+            Command::Edit { edits, seconds } => self.edit(edits, seconds),
             Command::Load { patch } => self.load(patch),
             Command::SetSettings { settings } => self.set_settings(settings),
             Command::Levels => return self.levels(from),
@@ -308,7 +308,10 @@ impl Service {
 
     // ---- the patch -----------------------------------------------------------
 
-    fn edit(&mut self, edits: Vec<Edit>) -> Result<Answer, Problem> {
+    fn edit(&mut self, edits: Vec<Edit>, seconds: Option<f32>) -> Result<Answer, Problem> {
+        if seconds.is_some_and(|seconds| !(0.0..=10.0).contains(&seconds)) {
+            return Err(problem(ProblemCode::Invalid, "A change takes 0 to 10 seconds."));
+        }
         let mut patch = self.patch.clone();
         let undo = document::apply(&mut patch, &self.kinds, &edits)?;
         if edits.iter().any(changes_structure) {
@@ -316,13 +319,14 @@ impl Service {
             self.adopt(patch, names)?;
         } else {
             self.patch = patch;
-            edits.iter().for_each(|edit| self.turn(edit));
+            edits.iter().for_each(|edit| self.turn(edit, seconds.unwrap_or(0.0)));
         }
         self.revision += 1;
         self.save.within(Duration::from_secs(1));
         let revision = self.revision;
         let patch = (!edits.iter().all(Edit::is_small)).then(|| self.patch.clone());
-        self.broadcast(Event::Edited { revision, edits, patch });
+        let seconds = seconds.filter(|_| !edits.iter().any(changes_structure));
+        self.broadcast(Event::Edited { revision, edits, patch, seconds });
         self.look();
         Ok(Answer::Edited { revision, undo })
     }
@@ -341,13 +345,14 @@ impl Service {
     }
 
     /// An edit that only turns a knob goes straight to the audio thread.
-    fn turn(&mut self, edit: &Edit) {
+    fn turn(&mut self, edit: &Edit, seconds: f32) {
         match edit {
             Edit::SetParam { id, param, .. } => {
                 let block = &self.patch.blocks[id];
                 let place = param_place(&self.patch, &self.kinds, id, param);
                 if let (Some((node, index)), Some(spec)) = (place, find_param(&self.kinds, block, param)) {
-                    self.graph.set_param(&node, index, compile::travel(block, param, spec));
+                    let seconds = if spec.unit == Unit::Switch { 0.0 } else { seconds };
+                    self.graph.move_param(&node, index, compile::travel(block, param, spec), seconds);
                 }
             }
             Edit::SetAmount { id, .. } | Edit::SetLimits { id, .. } => {

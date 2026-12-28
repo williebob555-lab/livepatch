@@ -21,7 +21,11 @@ export interface Control {
   lit?: Rgb;
   /** One of the form's own parts, instead of the usual one of its type. */
   model?: string;
-  /** Where a fader has printed marks, 0 to 1. */
+  /** How far the cap of a fader tips to the front, in radians. */
+  rock?: number;
+  /** Has a motor of this name, which can stand for one parameter after another. */
+  motor?: string;
+  /** Where a fader has printed marks, 0 to 1. For a knob, how many equal steps there are between its marks. */
   marks?: number[];
 }
 export interface Socket {
@@ -65,6 +69,12 @@ export interface Meter {
   reduction?: boolean;
   /** Length of one of its lamps. */
   step?: number;
+  /** Decibels with a printed mark, and where they stand, 0 to 1, from the loudest down. Such a meter also holds its peaks. */
+  scale?: readonly (readonly [decibels: number, at: number])[];
+  /** Its marks are not drawn, because another one's stand for it too. */
+  unmarked?: boolean;
+  /** The lamp that says that it was too loud. */
+  clip?: { x: number; y: number; w: number; h: number };
 }
 export interface Gear {
   id: string;
@@ -83,6 +93,10 @@ export interface Gear {
   meters: Meter[];
   /** Thin printed lines: x0, y0, x1, y1. */
   rules: [number, number, number, number][];
+  /** Colour of the part of the face that is not the body, as in `#rrggbb`. */
+  panel?: string;
+  /** Colour of knobs and fader caps. Without it they are black. */
+  coat?: Rgb;
   /** Glass that has more behind it than one meter. */
   panes?: { x: number; y: number; w: number; h: number }[];
   /** Parts of the form that nobody turns, such as a coloured plate below a name. */

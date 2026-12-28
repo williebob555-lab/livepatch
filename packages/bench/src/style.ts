@@ -33,6 +33,9 @@ export const STYLE = `
 .lp-bench button[aria-pressed=true] { background: #1f7ae0; border-color: #6db0fa; color: #fff; }
 .lp-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; max-height: 220px; overflow: auto; }
 .lp-list button { padding: 5px 4px; }
+.lp-list.lp-named { grid-template-columns: repeat(2, 1fr); max-height: 300px; }
+.lp-named button { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 5px 9px; text-align: left; }
+.lp-bench .lp-named small { display: inline; color: inherit; opacity: .65; font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
 .lp-bench input.lp-name { position: absolute; width: auto; z-index: 3; text-align: center; border-color: #8cc4ff; }
 .lp-ghost { position: absolute; pointer-events: none; padding: 8px 14px; border-radius: 6px; font-weight: 700; color: #fff; transform: translate(-50%, -50%); box-shadow: 0 8px 20px #0008; z-index: 3; }
 .lp-say { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); max-width: 70%; padding: 9px 16px; border-radius: 8px; background: #12161cf2; border: 1px solid #3d4653; }

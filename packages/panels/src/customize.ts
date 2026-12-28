@@ -1,6 +1,6 @@
 /* How the picked block looks: its shape, its colour, its lettering and where its controls are. */
-import { fitPoints, formOf, LOOKS, Paint, rgb, SHAPES, simplify, Stage, trace, type Mark, type ShapePoint } from '@livepatch/gear';
-import { el, fits, KINDS, lookOf, pieces, type Bench, type Piece, type Style } from '@livepatch/bench';
+import { fitPoints, formOf, Paint, rgb, SHAPES, simplify, Stage, trace, type Mark, type ShapePoint } from '@livepatch/gear';
+import { el, fits, KINDS, lookOf, nameOf, pieces, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
 import type { Edit } from '@livepatch/protocol';
 import { keep, recall } from './store.ts';
 
@@ -16,8 +16,6 @@ const path = (points: ShapePoint[], w: number, h: number) => `M${trace(points, w
 const SQUARE: ShapePoint[] = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
 /** Shapes that a person drew and kept, on this computer. */
 const own = () => recall<{ name: string; points: ShapePoint[] }[]>('shapes', [], (list) => Array.isArray(list) && list.every((s) => Array.isArray(s?.points) && s.points.length > 2));
-/** A case that is modelled as a whole, like the Mixer's, has only one shape. */
-const fixed = (p: Piece) => !!formOf(p).body;
 const section = (title: string, ...children: Node[]) => el('section', {}, el('h3', { className: 'pn-section-title', textContent: title }), ...children);
 
 export class Customize {
@@ -30,12 +28,19 @@ export class Customize {
   }
 }
 
+/** A case that is modelled as a whole, like the Mixer's, has only one shape. */
+const fixed = (p: Piece) => !!formOf(p).body;
+
 function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void } {
   const canvas = el('canvas');
   const over = svg('svg', { class: 'pn-over' });
   const hint = el('p', { className: 'pn-help' });
   const none = el('p', { className: 'pn-none', textContent: 'Click a block on the bench to change how it looks.' });
-  const side = el('div', { className: 'pn-form' });
+  const heading = el('h2');
+  /** What the block itself lets one set, such as the channels of the Mixer. */
+  const settingsBox = el('section', { className: 'pn-block-settings' });
+  const looks = el('div');
+  const side = el('div', { className: 'pn-form' }, heading, settingsBox, looks);
   const mode = (textContent: string, title: string) => el('button', { type: 'button', textContent, title });
   const [move, bendIt, draw] = [mode('Controls', 'Move the controls and jacks'), mode('Shape', 'Change the outline'), mode('Draw', 'Draw a new outline')];
   const bar = el('div', { className: 'pn-modes' }, el('div', { className: 'pn-segments' }, move, bendIt, draw));
@@ -52,6 +57,9 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
   let hand: { part: string; from: [number, number]; at: [number, number] } | { corner: number; points: ShapePoint[] } | { line: [number, number][] } | null = null;
   let cancel: (() => void) | null = null;
   let panel = '';
+  /** The gear that the fields are for. */
+  let shown = '';
+  let settings: { of: string; mirror: Mirror; close?(): void } | null = null;
 
   const stop = bench.on((what) => {
     if (what === 'picked') {
@@ -59,6 +67,7 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
       // Nothing picked: the last one stays, so that it can still be changed.
       if (!id || id === picked) return;
       picked = id;
+      doing = 'move';
       hand = null;
     } else if (what !== 'patch' && what !== 'values') return;
     touch();
@@ -96,7 +105,7 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
     const { mirror } = bench;
     p = picked && mirror ? pieces(mirror).find((q) => q.id === picked || q.blocks.includes(picked!)) : undefined;
     none.hidden = !!p;
-        const w = left.clientWidth;
+    const w = left.clientWidth;
     const h = left.clientHeight;
     if (!w || !h) return;
     if (p) Object.assign(p, { x: 0, y: 0 });
@@ -126,9 +135,8 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
   /** What can be taken hold of, over the picture. */
   function handles(): void {
     over.replaceChildren();
-    if (!p) return;
-    bar.hidden = hint.hidden = fixed(p);
-    if (bar.hidden) return;
+    bar.hidden = hint.hidden = !p || fixed(p);
+    if (!p || fixed(p)) return;
     const canMove = p.parts.size > 0;
     move.disabled = !canMove;
     if (doing === 'move' && !canMove) doing = 'shape';
@@ -264,11 +272,23 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
   function sidebar(): void {
     const { mirror } = bench;
     if (!p || !mirror) return;
-    const block = mirror.patch.blocks[p.blocks[0]!]!;
+    const { blocks } = p;
+    const block = mirror.patch.blocks[blocks[0]!]!;
+    heading.textContent = blocks.length > 1 ? KINDS[p.kind]!.title : block.name;
+    if (settings?.of !== p.id || settings.mirror !== mirror) {
+      settings?.close?.();
+      const its = bench.settings(p.id);
+      settings = { of: p.id, mirror, ...(its ? { close: its.close } : {}) };
+      settingsBox.replaceChildren(...(its ? [el('h3', { className: 'pn-section-title', textContent: 'Settings' }), its.element] : []));
+      settingsBox.hidden = !its;
+    }
     const now = JSON.stringify([p.id, block.name, p.style, own()]);
-    // While a slider or a field is in use it must not be replaced.
-    if (now === panel || (side.contains(root.ownerDocument.activeElement) && root.ownerDocument.activeElement instanceof HTMLInputElement && panel.startsWith(`["${p.id}"`))) return;
+    // What is being typed or dragged must not be replaced, also when an earlier change arrives only now.
+    const busy = root.ownerDocument.activeElement;
+    if (now === panel || (shown === p.id && busy instanceof HTMLInputElement && looks.contains(busy))) return;
+    const top = shown === p.id ? side.scrollTop : 0;
     panel = now;
+    shown = p.id;
     const { style } = p;
     const kind = KINDS[p.kind]!;
     const shape = JSON.stringify(style.shape ?? null);
@@ -277,7 +297,6 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
       button.append(svg('svg', { viewBox: '-3 -3 46 54' }, svg('path', { d: path(list ?? SQUARE, 40, 48) })));
       button.onclick = () => {
         change({ shape: list ?? undefined });
-        panel = '';
       };
       return button;
     };
@@ -289,26 +308,35 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
     keeper.onclick = () => {
       const rest = mine.filter((s) => JSON.stringify(s.points) !== shape);
       keep('shapes', isMine || !style.shape ? rest : [...rest, { name: `My shape ${rest.length + 1}`, points: style.shape }]);
-      panel = '';
       touch();
     };
     const size = el('input', { type: 'range', min: '1', max: '2', step: '0.05', value: String(style.size ?? 1) });
     size.oninput = () => live({ size: +size.value > 1 ? +size.value : undefined });
     size.onchange = done;
-    const body = style.color ?? LOOKS[kind.look].body;
-    const colors = el('div', { className: 'pn-colors' }, ...COLORS.map((c) => {
-      const button = el('button', { type: 'button', title: c, ariaLabel: c, ariaPressed: String(c === body) });
-      button.style.background = c;
-      button.onclick = () => {
-        change({ color: c === LOOKS[kind.look].body ? undefined : c });
-        panel = '';
-      };
-      return button;
-    }));
-    const any = el('input', { type: 'color', value: body, title: 'Any color', ariaLabel: 'Any color' });
-    any.oninput = () => live({ color: any.value });
-    any.onchange = done;
-    colors.append(any);
+    // Each part that takes a colour of its own. The standard one is not saved, so that it can change with the app.
+    const painted = (id: string, usual: string, color: string): Partial<Style> => {
+      const now = color === usual ? undefined : color;
+      if (id === 'body') return { color: now };
+      const { [id]: _, ...rest } = p!.style.colors ?? {};
+      return { colors: now ? { ...rest, [id]: now } : rest };
+    };
+    const swatches = ({ id, title, usual }: Piece['coats'][number]) => {
+      const is = (id === 'body' ? style.color : style.colors?.[id]) ?? usual;
+      const row = el('div', { className: 'pn-colors', role: 'group', ariaLabel: title }, ...[...new Set([usual, ...COLORS])].map((c) => {
+        const button = el('button', { type: 'button', title: c === usual ? 'Standard' : c, ariaLabel: c === usual ? 'Standard' : c, ariaPressed: String(c === is) });
+        button.style.background = c;
+        button.onclick = () => {
+          change(painted(id, usual, c));
+        };
+        return button;
+      }));
+      const any = el('input', { type: 'color', value: is, title: 'Any color', ariaLabel: `Any color for ${title}` });
+      any.oninput = () => live(painted(id, usual, any.value));
+      any.onchange = done;
+      row.append(any);
+      row.dataset['part'] = id;
+      return p!.coats.length > 1 ? [el('h4', { textContent: title }), row] : [row];
+    };
     const field = (label: string, value: string, usual: string, save: (text: string) => void) => {
       const input = el('input', { className: 'pn-field', value, placeholder: usual, maxLength: 40, spellcheck: false });
       input.onchange = () => save(input.value.trim());
@@ -321,18 +349,19 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
       ...(mirror.kind(p.kind)?.params ?? []).filter((q) => q.unit !== 'switch').map((q): [string, string] => [q.id, q.title]),
       ...p.sockets.map((s): [string, string] => (s.output ? ['jack out', 'OUT'] : ['jack in', 'IN'])),
     ];
-    const names = p.blocks.length > 1 ? [] : [field('Name', block.name, kind.title, (name) => name && void bench.mirror?.edit([{ edit: 'renameBlock', id: p!.blocks[0]!, name }]))];
+    const { now: called, usual: standard, edits: renamed } = nameOf(bench.mirror!, p, p.names.get('title') ?? { block: blocks[0]! });
+    const names = [field('Name', called, standard ?? kind.title, (name) => (name || standard !== null) && void bench.mirror?.edit(renamed(name)))];
+    // A rack with one jack has two names: its own and that of the jack.
+    if (p.names.has('title') && p.blocks.length === 1) names.push(field('Jack', block.name, block.name, (name) => name && void bench.mirror?.edit([{ edit: 'renameBlock', id: blocks[0]!, name }])));
     const labels = titles.map(([id, usual]) => field(usual, style.labels?.[id] ?? '', usual, (text) => {
       const { [id]: _, ...rest } = p!.style.labels ?? {};
       change({ labels: text && text !== usual ? { ...rest, [id]: text } : rest });
     }));
     const reset = el('button', { type: 'button', className: 'pn-button', textContent: 'Back to the standard look', disabled: !Object.keys(style).length });
-    reset.onclick = () => change({ color: undefined, shape: undefined, size: undefined, labels: undefined, places: undefined });
-    const top = side.scrollTop;
-    side.replaceChildren(
-      el('h2', { textContent: p.blocks.length > 1 ? kind.title : block.name }),
+    reset.onclick = () => change({ color: undefined, colors: undefined, shape: undefined, size: undefined, labels: undefined, places: undefined });
+    looks.replaceChildren(
       ...(fixed(p) ? [] : [section('Shape', shapes, keeper, el('label', {}, el('span', { textContent: 'Room' }), size))]),
-      section('Color', colors),
+      section('Color', ...p.coats.flatMap(swatches)),
       ...(names.length || labels.length ? [section('Labels', ...names, ...labels)] : []),
       el('section', {}, reset),
     );
@@ -345,6 +374,7 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
     close: () => {
       closed = true;
       cancel?.();
+      settings?.close?.();
       stop();
       stage.close();
       root.remove();

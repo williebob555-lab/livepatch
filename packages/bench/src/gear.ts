@@ -1,6 +1,6 @@
 /* What each block looks like. Everything about its controls comes from the core's catalog. */
 import { dress, edge, formOf, FADER, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Rgb, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
-import { toTravel, type Block, type Device, type Param, type Source, type Target } from '@livepatch/protocol';
+import { toTravel, type Block, type Device, type Edit, type Param, type Source, type Target } from '@livepatch/protocol';
 import type { Room } from './block-settings.ts';
 import type { Mirror } from './core.ts';
 import { buildMixer, mixerSettings } from './mixer.ts';
@@ -33,7 +33,10 @@ export const unitOf = (id: string, b: Block) => (isHardware(b.kind) && lookOf(b)
 
 /** What a person changed about how a block looks. It is in the block's `look`, which the core keeps. */
 export interface Style {
+  /** The body. */
   color?: string;
+  /** Its other parts, by the ids in `Piece.coats`. */
+  colors?: Record<string, string>;
   shape?: ShapePoint[];
   /** 1 is just large enough. */
   size?: number;
@@ -44,9 +47,48 @@ export interface Style {
 export interface Look {
   unit?: string;
   row?: number;
+  /** What a person calls the whole rack. */
+  title?: string;
   style?: Style;
 }
 export const lookOf = (b: Block) => (b.look ?? {}) as Look;
+/** What stands on a rack above its jacks. */
+export const titleOf = (b: Block) => lookOf(b).title || KINDS[b.kind]!.title;
+
+/** A name on a piece: of a block, or of a channel or mix in it, of the whole rack, or the print beside a control. */
+export interface Name {
+  block: string;
+  strip?: string;
+  mix?: string;
+  title?: true;
+  label?: { id: string; usual: string };
+}
+/** What a name is now, how to change it, and what stands there without one. That is null where there has to be one. */
+export function nameOf(m: Mirror, p: Piece, { block, strip, mix, title, label }: Name): { now: string; usual: string | null; edits(name: string): Edit[] } {
+  const b = m.patch.blocks[block]!;
+  const looks = (change: (look: Look) => Look): Edit[] => p.blocks.map((id) => ({ edit: 'setLook', id, look: change(lookOf(m.patch.blocks[id]!)) }));
+  if (strip) return { now: b.strips?.find((s) => s.id === strip)?.name ?? '', usual: p.words.find((w) => w.names === strip)?.text ?? '', edits: (name) => [{ edit: 'renameStrip', id: block, strip, name }] };
+  if (mix) return { now: b.mixes?.find((q) => q.id === mix)?.name ?? '', usual: null, edits: (name) => [{ edit: 'renameMix', id: block, mix, name }] };
+  if (title) {
+    const usual = KINDS[b.kind]!.title;
+    return { now: titleOf(b), usual, edits: (name) => looks(({ title: _, ...look }) => (name && name !== usual ? { ...look, title: name } : look)) };
+  }
+  if (label) {
+    const { id, usual } = label;
+    return {
+      now: p.style.labels?.[id] ?? usual,
+      usual,
+      edits: (name) => looks(({ style, ...look }) => {
+        const { labels, ...others } = style ?? {};
+        const { [id]: _, ...rest } = labels ?? {};
+        const now = name && name !== usual ? { ...rest, [id]: name } : rest;
+        const next = { ...others, ...(Object.keys(now).length ? { labels: now } : {}) };
+        return Object.keys(next).length ? { ...look, style: next } : look;
+      }),
+    };
+  }
+  return { now: b.name, usual: null, edits: (name) => [{ edit: 'renameBlock', id: block, name }] };
+}
 
 /** What a control does, besides how it looks. */
 export type Action =
@@ -60,8 +102,10 @@ export interface Piece extends Gear {
   blocks: string[];
   actions: Map<string, Action>;
   /** Places that show and rename a name. */
-  names: Map<string, { block: string; strip?: string }>;
+  names: Map<string, Name>;
   style: Style;
+  /** The parts that can have a colour of their own. `body` is `Style.color`, the others are in `Style.colors`. */
+  coats: { id: string; title: string; usual: string }[];
   /** The parts of the face that can be moved, with the room each one needs. */
   parts: Map<string, { title: string; at: [number, number]; needs: Area }>;
   /** While the pointer is in this place on it, or a cable in the hand comes near, the camera leans this far. */
@@ -77,7 +121,7 @@ export interface End {
 }
 
 let pen: OffscreenCanvasRenderingContext2D | null = null;
-function width(text: string, size: number, font: 'plain' | 'heavy'): number {
+export function width(text: string, size: number, font: 'plain' | 'heavy'): number {
   pen ??= new OffscreenCanvas(8, 8).getContext('2d');
   if (!pen) return text.length * size * 0.6;
   pen.font = font === 'heavy' ? '900 100px "LivePatch Archivo", sans-serif' : '700 100px "LivePatch Inter", sans-serif';
@@ -166,11 +210,16 @@ export function piece(m: Mirror, id: string, blocks: [string, Block][]): Piece {
   const style = lookOf(b).style ?? {};
   const p: Piece = {
     id, kind: b.kind, look: style.color ? dress(style.color, LOOKS[look].metal) : LOOKS[look], form: 'pedal', x: Math.round(b.at.x), y: Math.round(b.at.y), w: 200, h: 260,
-    controls: [], sockets: [], words: [], meters: [], rules: [], blocks: list.map((q) => q[0]), actions: new Map(), names: new Map(), style, parts: new Map(), face: { x: 0, y: 0 },
+    controls: [], sockets: [], words: [], meters: [], rules: [], blocks: list.map((q) => q[0]), actions: new Map(), names: new Map(), style, coats: [], parts: new Map(), face: { x: 0, y: 0 },
   };
-  if (isHardware(b.kind)) rack(p, list, m, title);
+  if (isHardware(b.kind)) rack(p, list, m);
   else if (KINDS[b.kind]!.build) KINDS[b.kind]!.build!(p, first, b, m);
   else pedal(p, first, b, m, title);
+  if (!p.coats.length) {
+    p.coats.push({ id: 'body', title: 'Case', usual: LOOKS[look].body });
+    if (p.controls.some((c) => c.type === 'knob' && !c.model)) p.coats.push({ id: 'controls', title: 'Knobs', usual: '#25282d' });
+  }
+  if (style.colors?.['controls']) p.coat = rgb(style.colors['controls']);
   finish(p);
   return p;
 }
@@ -283,7 +332,8 @@ export function knob(p: Piece, block: string, b: Block, path: string, spec: Para
   const value = valueOf(b, path, spec);
   p.controls.push({ id: path, part: path, type: 'knob', x, y, r, length: 0, value: toTravel(spec, value) });
   p.actions.set(path, { does: 'param', block, param: path, spec });
-  p.words.push(fitted(word(p, p.style.labels?.[path] ?? spec.title, x, y + r + 13, 9.5, { part: path }), 60, 7), word(p, say(spec, value), x, y + r + 24, 9.5, { part: path, color: p.look.soft }));
+  p.names.set(`label ${path}`, { block, label: { id: path, usual: spec.title } });
+  p.words.push(fitted(word(p, p.style.labels?.[path] ?? spec.title, x, y + r + 13, 9.5, { part: path, names: `label ${path}` }), 60, 7), word(p, say(spec, value), x, y + r + 24, 9.5, { part: path, color: p.look.soft }));
 }
 
 function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
@@ -294,7 +344,9 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   for (const port of kind?.ports ?? []) {
     const out = port.direction === 'out';
     p.sockets.push(socket(`${id}:${port.id}`, out ? p.w : 0, middle, out ? 1 : -1, 0, out));
-    p.words.push(fitted(word(p, p.style.labels?.[out ? 'jack out' : 'jack in'] ?? (out ? 'OUT' : 'IN'), out ? p.w - 21 : 21, middle, 8.5, { part: out ? 'jack out' : 'jack in', align: out ? 'right' : 'left' }), 18, 6));
+    const [jack, usual] = out ? ['jack out', 'OUT'] : ['jack in', 'IN'];
+    p.names.set(`label ${jack}`, { block: id, label: { id: jack!, usual: usual! } });
+    p.words.push(fitted(word(p, p.style.labels?.[jack!] ?? usual!, out ? p.w - 21 : 21, middle, 8.5, { part: jack!, align: out ? 'right' : 'left', names: `label ${jack}` }), 18, 6));
   }
   if (app) {
     p.meters.push({ id: 'level', part: 'level', x: b.kind === 'app-in' ? 20 : 52, y: 42, w: 128, h: 36, upright: false });
@@ -328,13 +380,16 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
 }
 
 /** The 828: a row for each jack in use, with its name, the channels behind it and its level. */
-function rack(p: Piece, list: [string, Block][], m: Mirror, title: string): void {
+function rack(p: Piece, list: [string, Block][], m: Mirror): void {
   const input = p.kind === 'hardware-in';
   const [HEAD, ROW] = [60, 40];
   Object.assign(p, { form: 'rack', w: 340, h: HEAD + ROW * list.length + 12 });
-  p.words.push(word(p, title.toUpperCase(), input ? 18 : p.w - 18, 31, 22, { font: 'heavy', align: input ? 'left' : 'right' }));
-  const device = deviceOf(list[0]![1], m.devices);
-  if (!device || !/828/.test(`${device.id} ${device.name}`)) {
+  const [first, b] = list[0]!;
+  const device = deviceOf(b, m.devices);
+  const other = !device || !/828/.test(`${device.id} ${device.name}`);
+  p.names.set('title', { block: first, title: true });
+  p.words.push(fitted(word(p, lookOf(b).title || titleOf(b).toUpperCase(), input ? 18 : p.w - 18, 31, 22, { font: 'heavy', align: input ? 'left' : 'right', names: 'title' }), other ? 150 : p.w - 36, 12));
+  if (other) {
     p.words.push(fitted(word(p, device ? device.name : 'Not connected', input ? p.w - 18 : 18, 31, 10, { align: input ? 'right' : 'left', color: device ? p.look.soft : rgb('#ff8a7a') }), 170, 9));
   }
   list.forEach(([id, b], i) => {

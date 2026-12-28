@@ -4,18 +4,20 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Form, Gear } from './gear.ts';
-import { MM } from './looks.ts';
+import { inkOn, MM, rgb, softOn, type Rgb } from './looks.ts';
 import * as shapes from './shapes.ts';
 
 /** Width of a cheek, and of one channel. */
 export const CHEEK = 20;
 export const STRIP = 80;
 /** Width of the section at the right with the mixes. */
-export const MAIN = 180;
+export const MAIN = 280;
 /** Travel of its faders. */
 export const THROW = 150;
 /** From the back to the front. Rows of modules go in between `KNOBS` and `NAMES` and push the rest to the front. */
 export const DEPTH = 500;
+/** Usual colour of the channels. */
+export const PANEL = '#2b3038';
 const LIP = 16;
 const BRIDGE = 124;
 const SURFACE = 274;
@@ -69,22 +71,56 @@ function seated<T extends THREE.Object3D>(one: T, x: number, y: number, up = 0):
 const rubber = new THREE.MeshStandardMaterial({ color: '#15181c', roughness: 0.8 });
 const glass = new THREE.MeshStandardMaterial({ color: '#04060a', roughness: 0.12, metalness: 0.2 });
 const dark = new THREE.MeshStandardMaterial({ color: '#020304', roughness: 1 });
-let paint: THREE.MeshStandardMaterial | null = null;
-let deeper: THREE.MeshStandardMaterial | null = null;
-/** The lacquer of the channels, and a darker one for the mixes. */
-function lacquer(main: boolean): THREE.Material {
-  const grain = () => {
-    const map = shapes.grain(70);
-    map.wrapS = map.wrapT = THREE.RepeatWrapping;
-    map.repeat.set(0.07, 0.07);
-    return { roughness: 0.46, metalness: 0.35, normalMap: map, normalScale: new THREE.Vector2(0.35, 0.35) };
-  };
-  if (main) return (deeper ??= new THREE.MeshStandardMaterial({ color: '#1a1f27', ...grain() }));
-  return (paint ??= new THREE.MeshStandardMaterial({ color: '#2b3038', ...grain() }));
+let grain: THREE.Texture | null = null;
+const lacquers = new Map<string, THREE.MeshStandardMaterial>();
+/** The lacquer of the channels, and a deeper one for the mixes. */
+function lacquer(panel: string, main: boolean): THREE.Material {
+  const key = `${panel} ${main}`;
+  const known = lacquers.get(key);
+  if (known) return known;
+  if (!grain) {
+    grain = shapes.grain(70);
+    grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
+    grain.repeat.set(0.07, 0.07);
+  }
+  const color = new THREE.Color(panel);
+  if (main) color.multiplyScalar(inkOn(rgb(panel))[0] > 0.5 ? 0.4 : 0.8);
+  const made = new THREE.MeshStandardMaterial({ color, roughness: 0.46, metalness: 0.35, normalMap: grain, normalScale: new THREE.Vector2(0.35, 0.35) });
+  // While somebody looks for a colour there are many of them. An old one may still be on a mixer, so it is only forgotten.
+  if (lacquers.size > 30) lacquers.delete(lacquers.keys().next().value!);
+  lacquers.set(key, made);
+  return made;
 }
 
+/** What the solid parts are made of. The colours come later, so that a new colour needs no new shape. */
+const FRAME = new THREE.MeshStandardMaterial();
+const CHANNEL = new THREE.MeshStandardMaterial();
+const MIXES = new THREE.MeshStandardMaterial();
+const solids = new Map<string, THREE.Mesh[]>();
+function solid(g: Gear): THREE.Mesh[] {
+  const key = JSON.stringify([g.w, g.panes, g.controls.map((c) => c.type === 'fader' && [c.x, c.y, c.length])]);
+  let made = solids.get(key);
+  if (!made) {
+    made = build(g);
+    if (solids.size > 5) solids.delete(solids.keys().next().value!);
+    solids.set(key, made);
+  }
+  return made;
+}
 /** The console without what moves. `skin` is the finish of the cheeks and the hand rest. */
 export function consoleBody(g: Gear, skin: THREE.Material): THREE.Object3D {
+  const panel = g.panel ?? PANEL;
+  const wear = new Map<THREE.Material, THREE.Material>([[FRAME, skin], [CHANNEL, lacquer(panel, false)], [MIXES, lacquer(panel, true)]]);
+  const all = new THREE.Group();
+  // Each has its own copy, because a stage frees the geometry of a body that it drops, and there can be two stages.
+  for (const { geometry, material } of solid(g)) all.add(mesh(geometry.clone(), wear.get(material as THREE.Material) ?? (material as THREE.Material)));
+  all.add(...scales(g));
+  const ground = shapes.dim(g.w * MM + 90, DEPTH * MM + 90, (pen: CanvasRenderingContext2D) => shapes.halo(pen, g.w * MM - 4, DEPTH * MM - 4, 16, 0.85));
+  ground.position.set((g.w * MM) / 2, 0.05, (DEPTH * MM) / 2);
+  all.add(ground);
+  return all;
+}
+function build(g: Gear): THREE.Mesh[] {
   const m = shapes.materials();
   const still = new THREE.Group();
   const end = g.w - CHEEK - MAIN;
@@ -98,7 +134,7 @@ export function consoleBody(g: Gear, skin: THREE.Material): THREE.Object3D {
   const upper = FACE.filter(([y]) => y <= REST - STEP);
   const strip = (x: number, wide: number, main: boolean) => {
     const gap = 1.7;
-    still.add(mesh(slice([[1, 5], [1, FACE[0]![1]], ...upper.slice(1), [REST - STEP, 5]], wide * MM - gap, 0.7), lacquer(main), x * MM + gap / 2));
+    still.add(mesh(slice([[1, 5], [1, FACE[0]![1]], ...upper.slice(1), [REST - STEP, 5]], wide * MM - gap, 0.7), main ? MIXES : CHANNEL, x * MM + gap / 2));
   };
   for (let i = 0; i < count; i++) strip(CHEEK + STRIP * i, STRIP, false);
   strip(end, MAIN, true);
@@ -108,12 +144,12 @@ export function consoleBody(g: Gear, skin: THREE.Material): THREE.Object3D {
   for (let i = 0; i <= 8; i++) rest.push([REST + 6 - 6 * Math.cos((i / 8) * (Math.PI / 2)), 30 + 3 * Math.sin((i / 8) * (Math.PI / 2))]);
   for (let i = 0; i <= 10; i++) rest.push([DEPTH - 16 + 16 * Math.sin((i / 10) * (Math.PI / 2)), 10 + 23 * Math.cos((i / 10) * (Math.PI / 2))]);
   rest.push([DEPTH, 5]);
-  still.add(mesh(slice(rest, (g.w - 2 * CHEEK) * MM + 1, 0.2), skin, CHEEK * MM - 0.5));
+  still.add(mesh(slice(rest, (g.w - 2 * CHEEK) * MM + 1, 0.2), FRAME, CHEEK * MM - 0.5));
 
   // The cheeks stand above the face all along, and follow it in one line.
   const top = new THREE.SplineCurve([[-3, 78], [2, 86], [LIP + 8, 87], [BRIDGE - 20, 73], [BRIDGE + 40, 57], [SURFACE - 10, 47], [SURFACE + 80, 41], [REST - 20, 37.5], [DEPTH - 14, 34.5], [DEPTH, 27], [DEPTH + 4, 14]].map(([y, high]) => new THREE.Vector2(y, high)));
   const cheek: [number, number][] = [[-1, 3], [-3, 6], ...top.getPoints(90).map((q): [number, number] => [q.x, q.y]), [DEPTH + 3, 3]];
-  for (const x of [0, g.w - CHEEK]) still.add(mesh(slice(cheek, CHEEK * MM, 1.6), skin, x * MM));
+  for (const x of [0, g.w - CHEEK]) still.add(mesh(slice(cheek, CHEEK * MM, 1.6), FRAME, x * MM));
 
   // Glass on the bridge in a frame, a plate for each name, and a slot below each fader.
   for (const q of g.panes ?? []) {
@@ -129,18 +165,14 @@ export function consoleBody(g: Gear, skin: THREE.Material): THREE.Object3D {
       seated(mesh(new THREE.PlaneGeometry(3.4, long).rotateX(-Math.PI / 2), dark), c.x, c.y, 0.12),
     );
   }
-  const all = new THREE.Group();
-  all.add(...shapes.merged(still).children.slice());
-  all.add(...scales(g));
-
-  const ground = shapes.dim(g.w * MM + 90, DEPTH * MM + 90, (pen: CanvasRenderingContext2D) => shapes.halo(pen, g.w * MM - 4, DEPTH * MM - 4, 16, 0.85));
-  ground.position.set((g.w * MM) / 2, 0.05, (DEPTH * MM) / 2);
-  all.add(ground);
-  return all;
+  return shapes.merged(still).children.slice() as THREE.Mesh[];
 }
 
 /** The printed marks around knobs and beside faders, each on the part of the face that it belongs to, and dimness at the feet. */
 function scales(g: Gear): THREE.Object3D[] {
+  const panel = rgb(g.panel ?? PANEL);
+  const css = (c: Rgb) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')})`;
+  const [strong, soft] = [css(inkOn(panel)), css(softOn(panel))];
   const made: THREE.Object3D[] = [];
   for (const [from, to] of [[BRIDGE, SURFACE - STEP], [SURFACE, REST - STEP]] as const) {
     const middle = (from + to) / 2;
@@ -157,7 +189,7 @@ function scales(g: Gear): THREE.Object3D[] {
       for (const c of own) if (c.type === 'knob') shapes.blob(pen, c.x + 1, c.y + 2, c.r * 1.4, 0.7);
       // Dimness below the step.
       const shade = pen.createLinearGradient(0, from, 0, from + 26);
-      shade.addColorStop(0, 'rgb(0 0 0 / 0.55)');
+      shade.addColorStop(0, `rgb(0 0 0 / ${inkOn(panel)[0] > 0.5 ? 0.55 : 0.25})`);
       shade.addColorStop(1, 'rgb(0 0 0 / 0)');
       pen.fillStyle = shade;
       pen.fillRect(CHEEK, from, g.w - 2 * CHEEK, 26);
@@ -178,17 +210,19 @@ function scales(g: Gear): THREE.Object3D[] {
         };
         for (const c of own) {
           if (c.type === 'knob') {
-            for (let i = 0; i <= 10; i++) {
-              const a = (i / 5 - 1) * shapes.TURN;
+            // A knob with values around it has a long mark at each of them.
+            const [steps, long] = c.marks ? [8, 2] : [10, 5];
+            for (let i = 0; i <= steps; i++) {
+              const a = ((2 * i) / steps - 1) * shapes.TURN;
               const r = c.r + 4;
-              const out = r + (i % 5 ? 2.5 : 5);
-              line(c.x + Math.sin(a) * r, c.y - Math.cos(a) * r, c.x + Math.sin(a) * out, c.y - Math.cos(a) * out, i % 5 ? 1.1 : 1.8, '#e8ecf0');
+              const out = r + (i % long ? 2.5 : 5);
+              line(c.x + Math.sin(a) * r, c.y - Math.cos(a) * r, c.x + Math.sin(a) * out, c.y - Math.cos(a) * out, i % long ? 1.1 : 1.8, strong);
             }
           } else if (c.type === 'fader') {
             for (const mark of c.marks ?? []) {
               const y = c.y + (0.5 - mark) * c.length;
               const zero = Math.abs(mark - 0.75) < 0.001;
-              line(c.x + 9, y, c.x + (zero ? 17 : 14), y, zero ? 2 : 1.1, zero ? '#ffffff' : '#b9c1ca');
+              line(c.x + 9, y, c.x + (zero ? 17 : 14), y, zero ? 2 : 1.1, zero ? strong : soft);
             }
           }
         }
@@ -205,13 +239,34 @@ function scales(g: Gear): THREE.Object3D[] {
 
 /** `moving` is what a hand moves. */
 type Moving = THREE.Group & { moving?: THREE.Object3D };
+/** A material that wears the colour of the knobs. The stage gives every one its own. */
+function coatOf(from: { roughness: number; metalness: number }): THREE.MeshStandardMaterial {
+  const made = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: from.roughness, metalness: from.metalness });
+  made.userData['coat'] = true;
+  return made;
+}
+/** White, which the stage tints. */
+const lineOf = () => new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5 });
+/** The same part, but with everything glossy black in the colour of the knobs. */
+export function coated<T extends THREE.Object3D>(one: T): T {
+  const { gloss, white } = shapes.materials();
+  const coat = coatOf(gloss);
+  const line = lineOf();
+  one.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    if (o.material === gloss) o.material = coat;
+    if (o.material === white) o.material = line;
+  });
+  return one;
+}
 const lathe = (points: [number, number][], steps = 48) => new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(Math.max(r, 1e-3), y)), steps);
 /** A tall ribbed black knob on a skirt, with a white line. Radius 10. */
 export function dial(): Moving {
   const m = shapes.materials();
   const all: Moving = new THREE.Group();
   all.add(mesh(lathe([[0, 0.1], [7, 0.1], [7, 1], [0, 1]]), m.recess));
-  const black = new THREE.MeshStandardMaterial({ color: '#25282d', roughness: 0.42, metalness: 0.1 });
+  const black = coatOf({ roughness: 0.42, metalness: 0.1 });
+  const line = lineOf();
   const cap = new THREE.Group();
   cap.position.y = 0.8;
   const side = new THREE.CylinderGeometry(8.1, 8.7, 12.5, 96, 1, true);
@@ -226,11 +281,11 @@ export function dial(): Moving {
   const ribs = side.toNonIndexed();
   ribs.computeVertexNormals();
   cap.add(
-    mesh(lathe([[0, 0], [9.6, 0], [10, 0.5], [9.9, 1.4], [8.9, 2.2], [0, 2.4]]), m.gloss),
+    mesh(lathe([[0, 0], [9.6, 0], [10, 0.5], [9.9, 1.4], [8.9, 2.2], [0, 2.4]]), black),
     mesh(ribs, black),
     mesh(lathe([[8.1, 14.3], [8, 15], [7.5, 15.5], [6.8, 15.6], [6.5, 15.3], [0, 15.1]]), black),
-    mesh(new THREE.BoxGeometry(1.5, 0.5, 6.4), m.white, 0, 15.35, -4.6),
-    mesh(new THREE.BoxGeometry(1.5, 13, 0.6), m.white, 0, 8.4, -8.35),
+    mesh(new THREE.BoxGeometry(1.5, 0.5, 6.4), line, 0, 15.35, -4.6),
+    mesh(new THREE.BoxGeometry(1.5, 13, 0.6), line, 0, 8.4, -8.35),
   );
   all.add(cap);
   all.moving = cap;
@@ -263,7 +318,7 @@ export function cap(): Moving {
   const body = new THREE.ExtrudeGeometry(side, { depth: 9.4, bevelEnabled: true, bevelThickness: 0.7, bevelSize: 0.5, bevelSegments: 2 });
   body.translate(0, 0, -4.7);
   body.rotateY(Math.PI / 2);
-  const black = new THREE.MeshStandardMaterial({ color: '#30343a', roughness: 0.38, metalness: 0.1 });
+  const black = coatOf({ roughness: 0.38, metalness: 0.1 });
   const line = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.5 });
   top.add(mesh(new THREE.BoxGeometry(1.6, 6, 5), m.nickel, 0, 2, 0), mesh(body, black, 0, 3.6, 0), mesh(new THREE.BoxGeometry(11.5, 1.6, 2.6), line, 0, 3.6 + y(0) + 0.6, 0));
   all.add(top);
@@ -277,13 +332,16 @@ export function plate(): Moving {
   all.add(mesh(shapes.slab(37, 17, 1.2, 1.6, 0.4), m.recess), mesh(shapes.slab(35, 15, 2, 1.2, 0.5), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.42 })));
   return all;
 }
-/** A wide key for a mix. */
-export function wideKey(): Moving {
+/** A rubber key with a name on it, so wide and so high in units. */
+const wideKey = (w: number, h: number) => (): Moving => {
   const all: Moving = new THREE.Group();
   const m = shapes.materials();
-  all.add(mesh(shapes.slab(37, 13.4, 1, 2, 0.4), m.recess), mesh(shapes.slab(34.6, 11, 3.4, 1.8, 0.9), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 })));
+  all.add(mesh(shapes.slab(w * MM + 2, h * MM + 2, 1, 2, 0.4), m.recess), mesh(shapes.slab(w * MM, h * MM, 3.4, 1.8, 0.9), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 })));
   return all;
-}
+};
+/** Width and height of the keys for the mixes and for the scenes. */
+export const MIX_KEY = [60, 22] as const;
+export const SCENE_KEY = [100, 17] as const;
 
 /** The whole form, for the stage. `most` is how many of a part there can be on the bench. */
 export const CONSOLE: Form = {
@@ -292,9 +350,10 @@ export const CONSOLE: Form = {
   body: consoleBody,
   at: (_, __, y) => consoleAt(y),
   parts: {
-    dial: { make: dial, most: 200, tinted: false },
+    dial: { make: dial, most: 200, tinted: true },
     cap: { make: cap, most: 200, tinted: true },
     plate: { make: plate, most: 200, tinted: true },
-    wideKey: { make: wideKey, most: 60, tinted: true },
+    mixKey: { make: wideKey(...MIX_KEY), most: 100, tinted: true },
+    sceneKey: { make: wideKey(...SCENE_KEY), most: 120, tinted: true },
   },
 };

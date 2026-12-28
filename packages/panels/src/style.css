@@ -722,6 +722,15 @@
 .pn-shapes button[aria-pressed='true'] path {
   fill: var(--accent);
 }
+.pn-form h4 {
+  margin: var(--space-3) 0 var(--space-2);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.pn-section-title + h4 {
+  margin-top: 0;
+}
 .pn-colors {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(1.75rem, 1fr));
@@ -958,6 +967,54 @@
 .pn-pin:is([data-corner='top-right'], [data-corner='bottom-left']) .pn-pin-resize {
   cursor: nesw-resize;
 }
+@media (prefers-reduced-motion: reduce) {
+  .pn-frame *,
+  .dv-popout-window * {
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* What a block brings along itself. Its own look is the bench's, so here it takes the one of the panels. */
+.pn-block-settings :is(input:not([type='checkbox']), select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 1.75rem;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-sunken);
+  box-shadow: var(--recess);
+  color: var(--ink);
+  font: inherit;
+}
+.pn-block-settings button {
+  min-height: 1.75rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: linear-gradient(color-mix(in srgb, var(--control), white 12%), color-mix(in srgb, var(--control), black 8%));
+  box-shadow: var(--key);
+  color: var(--ink);
+  font: inherit;
+}
+.pn-block-settings button:disabled {
+  opacity: 0.45;
+}
+.pn-block-settings button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--panel-sunken);
+}
+.pn-block-settings .lp-channels {
+  background: var(--panel-sunken);
+}
+.pn-block-settings .lp-named button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0 var(--space-2);
+}
+
 .pn-settings .pn-news {
   margin-top: var(--space-3);
   max-height: 9rem;
@@ -971,11 +1028,4 @@
 .pn-update {
   background: var(--accent);
   color: var(--panel-sunken);
-}
-@media (prefers-reduced-motion: reduce) {
-  .pn-frame *,
-  .dv-popout-window * {
-    transition-duration: 1ms !important;
-    scroll-behavior: auto !important;
-  }
 }
