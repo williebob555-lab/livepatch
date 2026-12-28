@@ -295,7 +295,7 @@ fn a_knob_takes_its_time_and_can_be_taken_over() {
     bench.graph.set_param("fx", 0, 0.5);
     let held = bench.run(100).remove(0);
     assert!((held.last().unwrap() - 0.25).abs() < 1e-4);
-    bench.graph.move_param("fx", 0, 0.0, whole);
+    bench.graph.move_param("fx", 0, 0.0, 1.6 * whole);
     assert!(bench.run(50)[0].last().unwrap() > &0.1);
     assert!(bench.run(60)[0].last().unwrap().abs() < 1e-6);
 }

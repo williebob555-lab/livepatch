@@ -17,9 +17,10 @@ pub enum Command {
     Hello { protocol: u32 },
     /// All or nothing. Answered with [`Answer::Edited`].
     ///
-    /// With `seconds`, up to 10, every parameter that is set takes that long to
-    /// get there, all together: `from + (to - from) * u * u * (3 - 2 * u)` of its
-    /// travel, where `u` goes from 0 to 1. Switches switch at the start. Setting
+    /// With `seconds`, up to 10, every parameter that is set moves like a fader
+    /// with a motor, all starting together. A whole travel takes that long, and one
+    /// of `d` takes `seconds * (0.25 + 0.75 * d)`. Meanwhile it is at
+    /// `from + (to - from) * u * u * (3 - 2 * u)`, where `u` goes from 0 to 1. Switches switch at the start. Setting
     /// one of them again meanwhile takes that one over from where it is. If an
     /// edit among them adds or removes something, nothing takes time.
     Edit {

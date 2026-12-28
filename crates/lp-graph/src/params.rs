@@ -20,8 +20,8 @@ impl AtomicF32 {
     }
 }
 
-/// Where a parameter goes, and how many seconds it takes. With 0 it goes there
-/// as fast as it can without a click. Both are in one number, so that the audio
+/// Where a parameter goes, and how many seconds it would take from one end to the
+/// other. With 0 it goes there as fast as it can without a click. Both are in one number, so that the audio
 /// thread never sees one without the other.
 #[derive(Debug)]
 pub struct Target(AtomicU64);
@@ -44,21 +44,24 @@ impl Target {
 pub struct Way {
     from: f32,
     pub to: (f32, f32),
+    /// Seconds that this way takes.
+    whole: f32,
     passed: f32,
 }
 
 impl Way {
     pub fn at_its_end(to: (f32, f32)) -> Self {
-        Self { from: to.0, to, passed: f32::INFINITY }
+        Self { from: to.0, to, whole: 0.0, passed: f32::INFINITY }
     }
     pub fn begin(from: f32, to: (f32, f32)) -> Self {
-        Self { from, to, passed: 0.0 }
+        // As a motor with a top speed: a short way is over sooner.
+        Self { from, to, whole: to.1 * (0.25 + 0.75 * (to.0 - from).abs()), passed: 0.0 }
     }
     /// Where the parameter is after another `seconds`, or `None` when the way is over.
     pub fn after(&mut self, seconds: f32) -> Option<f32> {
         self.passed += seconds;
-        let (to, whole) = self.to;
-        let part = self.passed / whole;
+        let to = self.to.0;
+        let part = self.passed / self.whole;
         // Also for a way of no length.
         (part < 1.0).then_some(self.from + (to - self.from) * part * part * (3.0 - 2.0 * part))
     }
