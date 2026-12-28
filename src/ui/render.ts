@@ -71,13 +71,6 @@ import {
   visualsFrame,
 } from './visuals';
 import { cvRipplePoints, flowPrune } from './visuals/flow';
-// MINIONS (src/ui/minions) — optional animated characters that tidy the patch.
-// Deletable exactly like the live-visuals layer: this import and the single
-// `MINIONS`-marked draw call below are the only renderer references. See
-// docs/07-ui.md.
-import { drawMinions } from './minions/layer';
-import { drawVirus } from './virusfx';
-import { minionsAnimating, minionsFrame } from './minions/clock';
 
 export interface View {
   x: number;
@@ -141,14 +134,6 @@ export interface Overlay {
   hoverPort?: { blockId: string; portId: string } | null;
   hoverWire?: { wireId: string; t: number; pt: Vec2 } | null;
   draggingWireEnd?: boolean;
-  /** The wire whose end is in the user's hand, if any. Derived from the drag
-   *  state — see the getter in `Editor`. Read by the minions layer, which must
-   *  never plug in a cable you are still holding. */
-  heldWireId?: string | null;
-  /** What the user has hold of, if anything. Also derived from the drag state;
-   *  read by the minions layer to decide whether someone coming towards it is
-   *  offering it something. */
-  handDrag?: 'wire' | 'block' | null;
   hotWidget?: { blockId: string; ref: string } | null;
   snapWire?: string | null;
   /**
@@ -493,8 +478,6 @@ export class Renderer {
     visualsFrame();
     // REWIRE: same contract — one clock tick per drawn frame, never its own loop.
     rewireFrame();
-    // MINIONS: advance their frame clock alongside the visuals clock.
-    minionsFrame();
     if (V.flow) flowPrune();
 
     // Geometry (hit-testing, wire routing) resolves theme shape defaults from
@@ -614,36 +597,6 @@ export class Renderer {
       g.restore();
     }
 
-    // VIRUS: spores travelling the wires and the motes a colonised block gives
-    // off. Over the finished wires and blocks, still in world space. One
-    // guarded call — deleting `virusfx.ts`, `core/virus.ts` and this line
-    // removes the feature.
-    drawVirus(g, graph, this.paths, theme);
-
-    // MINIONS: the characters, their tools and their work marks, over the
-    // finished blocks and ports. Still in world space (the transform set at the
-    // top of the frame). One guarded call — deleting the folder and this line
-    // removes the feature. `vw/vh` in UI px would be wrong here: the minions
-    // live in world coordinates, so the visible rect is expressed that way.
-    drawMinions(
-      g,
-      theme,
-      this.paths,
-      {
-        x: this.view.x,
-        y: this.view.y,
-        w: vw / this.view.scale,
-        h: vh / this.view.scale,
-        scale: this.view.scale,
-      },
-      {
-        pointer: overlay.pointer ?? null,
-        view: { x: this.view.x, y: this.view.y, w: vw / this.view.scale, h: vh / this.view.scale },
-        heldWireId: overlay.heldWireId ?? null,
-        handDrag: overlay.handDrag ?? null,
-      },
-    );
-
     // ---- overlays ----
     if (overlay.hoverWire && overlay.mode === 'patch' && !overlay.draggingWireEnd) {
       const { pt } = overlay.hoverWire;
@@ -726,9 +679,6 @@ export class Renderer {
     // `dirty` or audio is on. Without this the animation would freeze halfway
     // the moment audio stopped.
     if (visualsAnimating()) this.dirty = true;
-    // MINIONS: a character mid-motion (walking, a shatter cooling) keeps the
-    // canvas live the same way, and by the same on-demand rule.
-    if (minionsAnimating()) this.dirty = true;
     // REWIRE: a run in flight. Same on-demand rule — it is the only thing that
     // keeps the canvas awake for the ~½ second after an automatic rewire.
     if (rewireAnimating()) this.dirty = true;

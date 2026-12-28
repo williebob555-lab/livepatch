@@ -17,7 +17,6 @@ import { ParamSpec, VisualKind, cvInputsByParam, getDef, paramSpec } from '../co
 import { doc } from '../core/graph';
 import { runtime } from '../engine/runtime';
 import { getCassettePeaks } from '../core/cassettes';
-import { type ViralLook, viralLook, virusOn, virusValue } from '../core/virus';
 import { resolveAssetFor } from './tape';
 import { MARK_H, SWAPPABLE_WIDGETS, linkTarget, widgetSize } from './layout';
 import { PANEL_GLYPHS, drawPanelGlyph } from './glyphs';
@@ -186,16 +185,6 @@ export function controlOfStyle(spec: ParamSpec, cs?: ControlStyle): { kind: Para
 export function modOf(b: Block, paramId: string, nodeId: string, container: Block | null): number | null {
   if (cvPatched(b, paramId, container) || builtinCvPatched(b, paramId) || b.midiMaps?.[paramId])
     return runtime.modValueFor(nodeId, paramId);
-  // THE VIRUS (src/core/virus.ts). Checked last, and only when nothing real is
-  // driving the param: a patched cable always outranks an infection, and the
-  // sim will not take a patched param in the first place. The value comes back
-  // already through `cvValue`, so it is clamped to the param's own range like
-  // every other marker here.
-  const vspec = paramSpec(b, paramId);
-  if (vspec) {
-    const vv = virusValue(nodeId, paramId, vspec, Number(b.params[paramId] ?? vspec.def ?? 0));
-    if (vv != null) return vv;
-  }
   return null;
 }
 
@@ -204,18 +193,10 @@ export function modSrcOf(
   b: Block,
   paramId: string,
   container: Block | null,
-  nodeId?: string,
-): 'cv' | 'midi' | 'virus' | null {
+): 'cv' | 'midi' | null {
   if (cvPatched(b, paramId, container) || builtinCvPatched(b, paramId)) return 'cv';
   if (b.midiMaps?.[paramId]) return 'midi';
-  return nodeId && virusOn(nodeId, paramId) ? 'virus' : null;
-}
-
-/** Everything the painter needs to draw an infection, derived from the strain's
- *  own genome. Null for anything that is not infected. */
-export function modLookOf(nodeId: string, paramId: string): ViralLook | null {
-  const inf = virusOn(nodeId, paramId);
-  return inf ? viralLook(inf) : null;
+  return null;
 }
 
 /**
@@ -501,9 +482,8 @@ export function paintFaceWidget(
     mod2,
     eff.variant,
     o.cs,
-    modSrcOf(t, spec.id, r.container, r.nodeId),
+    modSrcOf(t, spec.id, r.container),
     axes?.y,
-    modLookOf(r.nodeId, spec.id),
   );
   if (!o.noBadges) drawBindingBadges(g, t, spec.id, rect, theme, r.container);
   paintMark();

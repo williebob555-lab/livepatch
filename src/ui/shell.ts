@@ -30,9 +30,6 @@ import { setEqDisplayRate } from './widgets';
 // panel (`buildLiveVisuals` in `panels.ts`); shell only clears fault heat on a
 // scene load.
 import { clearFaults } from './visuals';
-// MINIONS (src/ui/minions) — clear live characters/marks on scene load, same
-// contract as clearFaults. Deletable with the folder.
-import { clearMinions } from './minions/layer';
 
 let ed: Editor;
 let modeBtn: HTMLButtonElement;
@@ -80,9 +77,6 @@ function afterSceneLoad(): void {
   // and block ids repeat across saves of the same scene, so it would land on
   // an unrelated block rather than harmlessly on nothing.
   clearFaults();
-  // MINIONS: same reasoning — a work mark or a character's job belongs to the
-  // scene that was on screen, and block ids repeat across saves.
-  clearMinions();
 }
 
 export async function doLoad(name?: string): Promise<void> {

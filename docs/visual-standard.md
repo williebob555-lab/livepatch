@@ -1,12 +1,12 @@
 # The visual standard
 
-_Last verified 2026-08-07._
+_Last verified 2026-12-28._
 
 This file is the codified answer to one question: **what does "correct" mean for
 anything drawn in this app?** It exists because judging visuals by eye — mine
 especially — is unreliable: the maker of a change rationalises it into "looks
 fine." So "correct" is not a feeling here. It is this checklist, applied the same
-way to a block, a panel, an icon, a layout, or a minion.
+way to a block, a panel, an icon, or a layout.
 
 Two rules about the rules:
 
@@ -51,7 +51,7 @@ it through and a fix can't be claimed without moving that number.
   the same side (upper-left in this app) across every element. No element lit
   from the opposite side of its neighbours.
 
-## Characters / figures (e.g. minions)
+## Characters / figures
 
 - **C1 · Limbs taper; joints don't bulge.** A limb narrows along its length and
   the two bones meeting at a joint are the same width there — the joint is not
