@@ -17,6 +17,7 @@ behaviour is added here because the old version had it.
 crates/                 Rust. Everything that touches sound.
   lp-protocol/          the patch document and all messages. Types only.
   lp-graph/             the audio graph. No I/O, no PipeWire, no threads.
+  lp-start/             starts the newest version that works. Nothing else depends on it.
   lp-core/              the service: PipeWire, devices, the document, the socket.
 packages/               TypeScript. Everything that can be seen.
   protocol/             generated from lp-protocol, and the framing.
@@ -133,6 +134,11 @@ as through a direct link.
 - **A block's device** is a `support.null-audio-sink` node with the block's name.
   Its node name is made from that name alone, so apps find it again after a
   restart and in another patch. It goes when the block or the core goes.
+- **A renamed block** keeps its device for apps (`names.rs`): the node name stays
+  what it was, and only the description changes. PipeWire shows a new description
+  only for a new node, so a second one with the same node name is made, connected
+  and given the apps, and then the first one goes. Nobody hears it. This goes by
+  the block's name and not its id, so "Music" stays the same device in every patch.
 - **Hardware** is found by node name, and `device` empty means the system's
   default. A named device that is missing stays silent and is reported. Sound
   never moves to another device by itself.
@@ -189,8 +195,35 @@ While the core runs, nobody else has the sound cards (`cards.rs`, `put_back.rs`)
   them anew (`….2`), so that the desktop forgets its choices.
 - WirePlumber sometimes misses that a name was freed while it asks for it itself.
   `--put-back` looks after that too.
-- Not taken: Bluetooth and network speakers. A program can also open a card
-  directly (`hw:`) while no cable leads to it.
+- Bluetooth and network speakers have no card to take. They are only hidden from
+  other apps, which get their sight back from `--put-back` too. An app that plays
+  into one at that moment goes on with it, and one that has just started may see
+  it for a moment.
+- A program can open a card directly (`hw:`) while no cable leads to it.
+
+## Versions and updates
+
+The `.rpm` puts one version into `/usr/lib/livepatch-core` and is installed by
+hand once. Later ones come by themselves and need no password, because they go to
+`~/.local/share/livepatch/versions`.
+
+- `.github/workflows/release.yml` builds a release when `main` gets a version that
+  is not out yet, and GitHub signs which workflow, on which branch, made the file.
+  To release: change the version in `Cargo.toml`, `Cargo.lock`,
+  `apps/desktop/package.json` and its lock file, and write
+  `packaging/changes/<version>.md`, which people see in the app.
+- `apps/desktop/update.ts` looks at the releases when the window opens and every
+  six hours, takes only `linux-v…` ones, checks signature, builder and SHA-256
+  before it unpacks anything, and never goes to an older version.
+- Nothing that runs is touched. The new version starts with the next start of the
+  core, at login or by the button.
+- `/usr/bin/livepatch-core` and `livepatch-window` are both `crates/lp-start`. It
+  starts the newest version, and gives one up for good if the core ends twice
+  within five seconds, if it does not answer after the button, or if the window
+  does not show the patch. Then the setup is as it was before. An update can not
+  replace `lp-start` itself, so a mistake there needs a new `.rpm`.
+- The page has its own address, `livepatch://app/`, so what it keeps in
+  `localStorage` does not depend on the folder of a version.
 
 Still open:
 

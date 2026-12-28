@@ -113,7 +113,8 @@ class Player:
         # What plays into the default device follows when that becomes another one.
         pw('pactl', 'set-default-sink', 'stress_tv')
         self.process = subprocess.Popen(
-            ['pacat', '-d', 'stress_feed', '--format=float32le', f'--rate={RATE}', f'--channels={INS}',
+            # By this name the core lets it see other devices.
+            ['pacat', '--client-name=pw-feeder', '-d', 'stress_feed', '--format=float32le', f'--rate={RATE}', f'--channels={INS}',
              f'--channel-map={aux(INS, "aux")}', '--latency-msec=100', '--raw'], stdin=subprocess.PIPE)
         running.append(self.process)
         threading.Thread(target=self.feed, daemon=True).start()

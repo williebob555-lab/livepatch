@@ -12,3 +12,20 @@ contextBridge.exposeInMainWorld('livepatchLine', (on) => {
   ipcRenderer.postMessage('dial', null, [port2]);
   return { send: (data) => port1.postMessage(data), close: () => port1.close() };
 });
+
+contextBridge.exposeInMainWorld('livepatchApp', {
+  version: () => ipcRenderer.invoke('version'),
+  startAtLogin: () => ipcRenderer.invoke('starts-at-login'),
+  setStartAtLogin: (on) => ipcRenderer.invoke('start-at-login', on),
+  update: {
+    /** { state: 'none' | 'fetching' | 'ready' | 'restarting', version?, notes, part, problem } */
+    now: () => ipcRenderer.invoke('update'),
+    watch: (changed) => {
+      const listen = (_, update) => changed(update);
+      ipcRenderer.on('update', listen);
+      return () => ipcRenderer.off('update', listen);
+    },
+    look: () => ipcRenderer.invoke('update-look'),
+    restart: () => ipcRenderer.invoke('update-restart'),
+  },
+});

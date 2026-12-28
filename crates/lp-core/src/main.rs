@@ -9,9 +9,13 @@ use pw::loop_::{Signal, Timeout};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::error::Error;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long a new version has to run until it counts as working.
+const TRIAL: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
     // What systemd runs when the core is gone, also after a crash.
@@ -65,8 +69,19 @@ fn run() -> Result<(), Box<dyn Error>> {
     let tell = Rc::new(move |event| put(Message::Audio(event)));
     let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell, cards);
 
+    // A new version is on trial until then, see `lp-start`.
+    let mut worked = std::env::var_os("LIVEPATCH_WORKED").map(|file| (Instant::now() + TRIAL, PathBuf::from(file)));
     while !service.ended() {
-        let next = service.tick();
+        let mut next = service.tick();
+        if let Some((_, file)) = worked.take_if(|(at, _)| *at <= Instant::now()) {
+            let written = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, ""));
+            if let Err(error) = written {
+                eprintln!("{}: {error}", file.display());
+            }
+        }
+        if let Some((at, _)) = &worked {
+            next = Some(next.map_or(*at, |next| next.min(*at)));
+        }
         if queue.borrow().is_empty() {
             let wait = next.map_or(Timeout::Infinite, |at| Timeout::Finite(at.saturating_duration_since(Instant::now())));
             main.loop_().iterate(wait);
@@ -76,7 +91,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     // Sends what was said last.
-    let end = Instant::now() + std::time::Duration::from_millis(30);
+    let end = Instant::now() + Duration::from_millis(30);
     while Instant::now() < end {
         main.loop_().iterate(Timeout::Finite(end.saturating_duration_since(Instant::now())));
     }
