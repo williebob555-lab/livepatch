@@ -1,0 +1,464 @@
+/* The gear in 3D, seen straight on. Parts that repeat are drawn together, and nothing is drawn again that did not
+   change: a resting picture is kept and used again while only cables or levels move. */
+import * as THREE from 'three';
+import type { Gear, Plug } from './gear.ts';
+import { HIGH } from './gear.ts';
+import { LOOKS, MM, type LookName, type Rgb } from './looks.ts';
+import * as shapes from './shapes.ts';
+
+export interface View {
+  x: number;
+  y: number;
+  /** Pixels per unit. */
+  scale: number;
+}
+interface Place {
+  x: number;
+  y: number;
+  z: number;
+  turn?: number;
+  size?: number;
+  color?: THREE.Color;
+  move?: THREE.Matrix4;
+}
+type Built = THREE.Group & { moving?: THREE.Object3D };
+
+const base = new THREE.Matrix4();
+const inner = new THREE.Matrix4();
+const whole = new THREE.Matrix4();
+const scaling = new THREE.Vector3();
+const motion = new THREE.Matrix4();
+const color = new THREE.Color();
+const tint = (c: Rgb) => color.setRGB(...c, THREE.SRGBColorSpace);
+
+/** Many of one part, each with its own place, turn, size, and colour for what is white in it. */
+class Lot {
+  readonly group = new THREE.Group();
+  private count = 0;
+  private readonly rest?: THREE.Matrix4;
+  private readonly parts: { mesh: THREE.InstancedMesh; moves: boolean; tinted: boolean; own: THREE.Matrix4 }[] = [];
+
+  constructor(one: Built, private readonly most: number, tinted = false) {
+    one.updateMatrixWorld(true);
+    const { moving } = one;
+    const home = moving?.matrixWorld.clone().invert();
+    this.rest = moving?.matrixWorld.clone();
+    one.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      let moves = false;
+      for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === moving) moves = true;
+      const white = tinted && o.material.color?.getHexString() === 'ffffff';
+      const mesh = new THREE.InstancedMesh(o.geometry, o.material, most);
+      mesh.castShadow = o.castShadow;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = o.renderOrder;
+      if (white) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(most * 3).fill(1), 3);
+      this.parts.push({ mesh, moves, tinted: white, own: moves && home ? home.clone().multiply(o.matrixWorld) : o.matrixWorld.clone() });
+      this.group.add(mesh);
+    });
+  }
+  begin(): void {
+    this.count = 0;
+  }
+  add({ x, y, z, turn = 0, size = 1, color: c, move }: Place): void {
+    if (this.count >= this.most) return;
+    const i = this.count++;
+    base.makeRotationY(turn).scale(scaling.set(size, size, size)).setPosition(x, y, z);
+    if (this.rest) {
+      inner.copy(base).multiply(this.rest);
+      if (move) inner.multiply(move);
+    }
+    for (const part of this.parts) {
+      part.mesh.setMatrixAt(i, whole.multiplyMatrices(part.moves ? inner : base, part.own));
+      if (part.tinted && c) part.mesh.setColorAt(i, c);
+    }
+  }
+  end(): void {
+    this.group.visible = this.count > 0;
+    for (const { mesh, tinted } of this.parts) {
+      mesh.count = this.count;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (tinted && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  }
+}
+
+const solid = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh => {
+  const mesh = new THREE.Mesh(g, m);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+};
+const turned = (one: THREE.Object3D, axis: 'x' | 'z', angle: number): Built => {
+  const all: Built = new THREE.Group();
+  one.rotation[axis] = angle;
+  all.add(one);
+  return all;
+};
+/** A key: a frame, and a cap whose colour says whether it is on. */
+function keyCap(): Built {
+  const all: Built = new THREE.Group();
+  all.add(solid(shapes.slab(11.4, 9.4, 0.8, 2, 0.35), shapes.materials().recess));
+  all.add(solid(shapes.slab(9.8, 7.8, 2.8, 1.5, 0.8), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 })));
+  return all;
+}
+/** Travel of a fader in units. */
+export const FADER = 118;
+const RUBBER = new THREE.Color('#2c3034');
+
+export class Stage {
+  readonly gl: WebGL2RenderingContext;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
+  private readonly lamp: THREE.DirectionalLight;
+  private readonly bodies = new Map<string, { key: string; group: THREE.Group }>();
+  private readonly skins = new Map<LookName, THREE.Material>();
+  private readonly controls: Record<'black' | 'white' | 'fader' | 'key' | 'foot' | 'lamp' | 'socket', Lot>;
+  private readonly plugged: Record<-1 | 0 | 1, Lot>;
+  private changed = true;
+  private drawn = '';
+  private kept = '';
+  private plugs_ = '';
+  private size = '';
+  private cover?: { x: number; z: number; r: number };
+  private copy?: { page: WebGLTexture; frame: WebGLFramebuffer; w: number; h: number; show: WebGLProgram; none: WebGLVertexArrayObject };
+
+  constructor(canvas: HTMLCanvasElement) {
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' }));
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.autoUpdate = false;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.02;
+    this.gl = r.getContext() as WebGL2RenderingContext;
+    this.lamp = shapes.light(r, this.scene);
+    this.scene.add(mat());
+    this.controls = {
+      black: new Lot(shapes.pointerKnob(10), 300),
+      white: new Lot(shapes.pointerKnob(10), 1),
+      fader: new Lot(shapes.fader('#23262a', FADER * MM), 80),
+      key: new Lot(keyCap(), 240, true),
+      foot: new Lot(shapes.footSwitch(), 60),
+      lamp: new Lot(shapes.lamp('#ff9a2e'), 60),
+      socket: new Lot(turned(shapes.socket(true), 'z', -Math.PI / 2), 240),
+    };
+    const angled = (side: -1 | 1) => {
+      const one = new THREE.Group();
+      const plug = shapes.anglePlug('#ffffff');
+      plug.rotation.y = (side * Math.PI) / 2;
+      one.add(plug);
+      return new Lot(turned(one, 'x', Math.PI / 2), 400, true);
+    };
+    this.plugged = { [-1]: angled(-1), 0: new Lot(turned(shapes.straightPlug('#ffffff'), 'x', Math.PI / 2), 400, true), 1: angled(1) };
+    for (const lot of [...Object.values(this.controls), ...Object.values(this.plugged)]) this.scene.add(lot.group);
+  }
+
+  /** `lifted` is in the hand, and hangs above the others. */
+  gear(list: Gear[], lifted?: string): void {
+    const lots = Object.values(this.controls);
+    for (const lot of lots) lot.begin();
+    const seen = new Set<string>();
+    for (const g of list) {
+      seen.add(g.id);
+      const up = g.id === lifted ? 14 : 0;
+      this.body(g).position.set(g.x * MM, up, g.y * MM);
+      const top = HIGH[g.form] + up;
+      const at = (x: number, y: number, high = top) => ({ x: (g.x + x) * MM, y: high, z: (g.y + y) * MM });
+      for (const c of g.controls) {
+        if (c.type === 'knob') {
+          this.controls.black.add({ ...at(c.x, c.y), size: (c.r * MM) / 10, move: motion.makeRotationY(-(c.value * 2 - 1) * shapes.TURN) });
+        } else if (c.type === 'fader') {
+          this.controls.fader.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.75 - c.value) * FADER * MM) });
+        } else if (c.type === 'key') {
+          this.controls.key.add({ ...at(c.x, c.y), size: (c.r * 2 * MM) / 9.8, color: c.value && c.lit ? tint(c.lit) : RUBBER });
+        } else {
+          this.controls.foot.add(at(c.x, c.y));
+          if (c.value) this.controls.lamp.add(at(c.x, c.y - 42));
+        }
+      }
+      for (const s of g.sockets) this.controls.socket.add({ ...at(s.x, s.y, 17 + up), turn: Math.atan2(-s.dy, s.dx) });
+    }
+    for (const [id, { group }] of this.bodies) {
+      if (seen.has(id)) continue;
+      this.drop(group);
+      this.bodies.delete(id);
+    }
+    for (const lot of lots) lot.end();
+    this.changed = true;
+  }
+  /** Plugs sit exactly where they are told. Nothing pulls them there. */
+  plugs(list: Plug[]): void {
+    const key = JSON.stringify(list);
+    if (key === this.plugs_) return;
+    this.plugs_ = key;
+    const lots = Object.values(this.plugged);
+    for (const lot of lots) lot.begin();
+    for (const p of list) this.plugged[p.turn].add({ x: p.x * MM, y: 17 + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
+    for (const lot of lots) lot.end();
+    this.changed = true;
+  }
+
+  private body(g: Gear): THREE.Group {
+    const key = JSON.stringify([g.form, g.look, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.controls.map((c) => [c.type, c.x, c.y, c.r])]);
+    const old = this.bodies.get(g.id);
+    if (old?.key === key) return old.group;
+    if (old) this.drop(old.group);
+    const group = body(g, this.skin(g.look));
+    this.bodies.set(g.id, { key, group });
+    this.scene.add(group);
+    return group;
+  }
+  private drop(group: THREE.Group): void {
+    this.scene.remove(group);
+    group.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      o.geometry.dispose();
+      if (o.material.map) {
+        o.material.map.dispose();
+        o.material.dispose();
+      }
+    });
+  }
+  private skin(name: LookName): THREE.Material {
+    let skin = this.skins.get(name);
+    if (!skin) {
+      const look = LOOKS[name];
+      const grain = shapes.grain(70);
+      grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
+      grain.repeat.set(0.08, 0.08);
+      skin = new THREE.MeshStandardMaterial({ color: look.body, roughness: look.metal ? 0.36 : 0.5, metalness: look.metal ? 0.9 : 0.15, normalMap: grain, normalScale: new THREE.Vector2(0.3, 0.3) });
+      this.skins.set(name, skin);
+    }
+    return skin;
+  }
+
+  draw(view: View, w: number, h: number, ratio: number): void {
+    const now = [view.x, view.y, view.scale, w, h, ratio].join();
+    if (this.changed || now !== this.drawn) {
+      this.drawn = now;
+      this.kept = '';
+      this.render(view, w, h, ratio);
+    } else if (this.kept === now) this.again();
+    else {
+      // It stands still: keep this picture. Not before, because a copy is not free either.
+      this.render(view, w, h, ratio);
+      this.keep();
+      this.kept = now;
+    }
+  }
+  private render(view: View, w: number, h: number, ratio: number): void {
+    const { renderer: r, camera, lamp } = this;
+    r.resetState();
+    const size = [w, h, ratio].join();
+    if (size !== this.size) {
+      this.size = size;
+      r.setPixelRatio(ratio);
+      r.setSize(w, h, false);
+    }
+    const scale = view.scale / MM;
+    const half = { x: w / 2 / scale, z: h / 2 / scale };
+    const at = { x: view.x * MM + half.x, z: view.y * MM + half.z };
+    Object.assign(camera, { left: -half.x, right: half.x, top: half.z, bottom: -half.z });
+    camera.updateProjectionMatrix();
+    camera.position.set(at.x, 1500, at.z);
+    camera.up.set(0, 0, -1);
+    camera.lookAt(at.x, 0, at.z);
+    // Shadows cover more than the view, so that moving around seldom needs new ones.
+    const need = Math.max(half.x, half.z) + 30;
+    const c = this.cover;
+    if (!c || need > c.r || need < c.r * 0.42 || Math.abs(at.x - c.x) + half.x > c.r || Math.abs(at.z - c.z) + half.z > c.r) {
+      const q = need * 1.35;
+      this.cover = { ...at, r: q };
+      Object.assign(lamp.shadow.camera, { left: -q, right: q, top: q, bottom: -q });
+      lamp.shadow.camera.updateProjectionMatrix();
+      lamp.target.position.set(at.x, 0, at.z);
+      lamp.position.set(-0.37, 0.776, -0.51).multiplyScalar(700).add(lamp.target.position);
+      lamp.shadow.normalBias = 0.1 + q * 0.0008;
+      lamp.updateMatrixWorld();
+      lamp.target.updateMatrixWorld();
+      this.changed = true;
+    }
+    if (this.changed) r.shadowMap.needsUpdate = true;
+    this.changed = false;
+    r.render(this.scene, camera);
+    r.resetState();
+  }
+  private keep(): void {
+    const { gl } = this;
+    const w = gl.drawingBufferWidth;
+    const h = gl.drawingBufferHeight;
+    this.copy ??= { page: gl.createTexture(), frame: gl.createFramebuffer(), w: 0, h: 0, show: copier(gl), none: gl.createVertexArray() };
+    const c = this.copy;
+    if (c.w !== w || c.h !== h) {
+      gl.bindTexture(gl.TEXTURE_2D, c.page);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, c.frame);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, c.page, 0);
+      Object.assign(c, { w, h });
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, c.frame);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  private again(): void {
+    const { gl, copy } = this;
+    if (!copy) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, copy.w, copy.h);
+    for (const what of [gl.DEPTH_TEST, gl.CULL_FACE, gl.BLEND, gl.SCISSOR_TEST]) gl.disable(what);
+    gl.useProgram(copy.show);
+    gl.bindVertexArray(copy.none);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, copy.page);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  close(): void {
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+  }
+}
+
+export function program(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram {
+  const made = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
+    const shader = gl.createShader(type);
+    if (!shader) throw new Error('The graphics card gave no shader.');
+    gl.shaderSource(shader, `#version 300 es\nprecision highp float;\n${source}`);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(shader) ?? '');
+    gl.attachShader(made, shader);
+  }
+  gl.linkProgram(made);
+  return made;
+}
+const copier = (gl: WebGL2RenderingContext) =>
+  program(
+    gl,
+    'void main(){ vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1); gl_Position = vec4(p * 4. - 1., 0., 1.); }',
+    'uniform sampler2D page; out vec4 o; void main(){ o = texelFetch(page, ivec2(gl_FragCoord.xy), 0); }',
+  );
+
+/** The blue cutting mat that everything lies on. */
+function mat(): THREE.Mesh {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.82, color: '#ffffff' });
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vSpot;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSpot = (modelMatrix * vec4(position, 1.)).xz;');
+    s.fragmentShader = s.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec2 vSpot;
+        float rule(float x, float every, float w) { float d = abs(fract(x / every + .5) - .5) * every, e = fwidth(x) * .75; return smoothstep(w + e, w - e, d) * min(1., w / e); }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        { float line = max(rule(vSpot.x, 101.6, .25), rule(vSpot.y, 101.6, .25)); vec2 d = (fract(vSpot / 12.7 + .5) - .5) * 12.7; float e = fwidth(vSpot.x);
+          float dots = smoothstep(.6 + e, .6 - e, length(d)) * min(1., .6 / e); diffuseColor.rgb = mix(vec3(.012, .058, .165), vec3(.05, .15, .34), max(line, dots * .8)); }`,
+      );
+  };
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), m);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  return floor;
+}
+
+/** What does not move on a piece of gear: its case, the glass of its meters, and its print. */
+function body(g: Gear, skin: THREE.Material): THREE.Group {
+  const w = g.w * MM;
+  const h = g.h * MM;
+  const top = HIGH[g.form];
+  const m = shapes.materials();
+  const still = new THREE.Group();
+  const all = new THREE.Group();
+  if (g.form === 'pedal') {
+    // Folded aluminium: straight sides, and long round edges above and below.
+    const a = h / 2;
+    const r = 11;
+    const side = new THREE.Shape();
+    side.moveTo(-a + 1.5, 3);
+    side.lineTo(-a, 6);
+    side.lineTo(-a, top - r);
+    side.absarc(-a + r, top - r, r, Math.PI, Math.PI / 2, true);
+    side.lineTo(a - r, top);
+    side.absarc(a - r, top - r, r, Math.PI / 2, 0, true);
+    side.lineTo(a, 6);
+    side.lineTo(a - 1.5, 3);
+    side.closePath();
+    const shell = new THREE.ExtrudeGeometry(side, { depth: w - 1.4, bevelEnabled: true, bevelThickness: 0.7, bevelSize: 0.7, bevelSegments: 3, curveSegments: 14 });
+    shell.translate(0, -0.7, -(w - 1.4) / 2);
+    shell.rotateY(-Math.PI / 2);
+    still.add(solid(shell, skin, w / 2, 0, h / 2), solid(shapes.slab(w - 6, h - 6, 3, 2, 0.5), m.rubber, w / 2, 0, h / 2));
+  } else {
+    still.add(solid(shapes.slab(w - 5, h - 5, top - 4, 3, 1), m.body, w / 2, 0, h / 2), solid(shapes.slab(w, h, 4, 3, 1), skin, w / 2, top - 4, h / 2));
+    if (g.form === 'desk') for (const x of [2.5, w - 2.5]) still.add(solid(shapes.slab(7, h + 5, top + 3, 2.4, 1.2), m.plate, x, 0, h / 2));
+  }
+  for (const q of g.meters) still.add(solid(shapes.slab((q.w + 8) * MM, (q.h + 8) * MM, 0.7, 1.4, 0.3), m.gloss, (q.x + q.w / 2) * MM, top - 0.1, (q.y + q.h / 2) * MM));
+  all.add(...shapes.merged(still).children.slice());
+
+  const pen0 = (pen: CanvasRenderingContext2D) => {
+    pen.scale(MM, MM);
+    pen.translate(-g.w / 2, -g.h / 2);
+  };
+  const ink = LOOKS[g.look].ink.map((v) => Math.round(v * 255)).join(' ');
+  const print = shapes.print(
+    w,
+    h,
+    (pen: CanvasRenderingContext2D) => {
+      pen0(pen);
+      pen.lineCap = 'round';
+      pen.strokeStyle = pen.fillStyle = `rgb(${ink})`;
+      const line = (x0: number, y0: number, x1: number, y1: number, wide: number) => {
+        pen.lineWidth = wide;
+        pen.beginPath();
+        pen.moveTo(x0, y0);
+        pen.lineTo(x1, y1);
+        pen.stroke();
+      };
+      for (const c of g.controls) {
+        for (let i = 0; i <= 10; i++) {
+          const long = i % 5 === 0;
+          if (c.type === 'knob') {
+            const a = (i / 5 - 1) * shapes.TURN;
+            const r0 = c.r + 4;
+            const r1 = r0 + (long ? 5 : 3);
+            line(c.x + Math.sin(a) * r0, c.y - Math.cos(a) * r0, c.x + Math.sin(a) * r1, c.y - Math.cos(a) * r1, long ? 1.7 : 1.1);
+          } else if (c.type === 'fader') {
+            const y = c.y + (0.5 - i / 10) * FADER;
+            for (const s of [-1, 1]) line(c.x + s * 9, y, c.x + s * (long ? 17 : 14), y, long ? 1.5 : 1);
+          }
+        }
+      }
+      for (const [x0, y0, x1, y1] of g.rules) line(x0, y0, x1, y1, 1);
+      for (const s of g.sockets) {
+        // An arrow at every socket: which way the sound goes.
+        const [ox, oy] = [s.x - s.dx * 9, s.y - s.dy * 9];
+        const k = s.output ? 1 : -1;
+        const [ux, uy] = [s.dx * k * 4, s.dy * k * 4];
+        pen.beginPath();
+        pen.moveTo(ox + ux, oy + uy);
+        pen.lineTo(ox - ux - uy * 1.1, oy - uy + ux * 1.1);
+        pen.lineTo(ox - ux + uy * 1.1, oy - uy - ux * 1.1);
+        pen.fill();
+      }
+    },
+    { sharp: 9 },
+  );
+  print.position.set(w / 2, top + 0.06, h / 2);
+  const under = shapes.dim(w, h, (pen: CanvasRenderingContext2D) => {
+    pen0(pen);
+    for (const c of g.controls) if (c.type === 'knob' || c.type === 'foot') shapes.blob(pen, c.x + 1, c.y + 2, c.r * 1.3, 0.7);
+  });
+  under.position.set(w / 2, top + 0.03, h / 2);
+  const ground = shapes.dim(w + 70, h + 70, (pen: CanvasRenderingContext2D) => shapes.halo(pen, w - 4, h - 4, 10, 0.8));
+  ground.position.set(w / 2, 0.05, h / 2);
+  all.add(ground, under, print);
+  return all;
+}

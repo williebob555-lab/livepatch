@@ -18,7 +18,6 @@ crates/                 Rust. Everything that touches sound.
   lp-protocol/          the patch document and all messages. Types only.
   lp-graph/             the audio graph. No I/O, no PipeWire, no threads.
   lp-core/              the service: PipeWire, devices, the document, the socket.
-  lp-try/               a plain window and a command to try the core with. Temporary.
 packages/               TypeScript. Everything that can be seen.
   protocol/             generated from lp-protocol, and the framing.
   gear/                 draws blocks, controls, connectors and cables on the GPU.
@@ -28,8 +27,7 @@ apps/desktop/           Electron: the window, menus, packaging.
 
 Dependencies point one way: `apps/desktop → bench → gear` and
 `bench → protocol`. `gear` knows nothing about patches or the core: it is told
-what to draw and answers what is under the pointer. `packages/gear`,
-`packages/bench` and `apps/desktop` do not exist yet.
+what to draw and answers what is under the pointer.
 
 ## Two programs
 
@@ -161,14 +159,38 @@ What was expensive to find:
 - Removing a link while another one to the same device is still being set up
   leaves that one silent for good, although it says "active". Links are therefore
   removed only when all others are ready (`Audio::ready`).
+- **`clock.name` belongs on every node of a card.** Without it PipeWire takes the
+  card's inputs and outputs for two clocks and resamples all channels of one of
+  them: wasted time everywhere, and permanent dropouts on a slow computer.
 - KDE's volume menu hides devices with `node.virtual`, so ours say `false`.
 - A card in a split ALSA profile (HiFi) has a whole device beside many small ones.
   Playing into the whole one goes past the volume set on the small one, so it can
-  suddenly be louder (`not_louder` in `lp-try`).
+  suddenly be louder. LivePatch always plays into the whole one.
 - `node.always-process` is not looked at again until something else changes as
   well, so the latency changes with it.
 - The first 64 channels in each direction are there from the start. More of them
   reopen the node, which interrupts the sound for a moment.
+
+## Taking the cards
+
+While the core runs, nobody else has the sound cards (`cards.rs`, `put_back.rs`).
+
+- It owns the D-Bus names `org.freedesktop.ReserveDevice1.AudioN`, as JACK does.
+  WirePlumber then removes its devices of that card, and takes the card back when
+  the name is free again. The bus frees it for a program that ends in any way,
+  `kill -9` included, so no crash can leave the cards hidden.
+- It opens the cards as PipeWire nodes of its own, with all channels they have at
+  the current rate. Their class ends in `/Internal`, so the desktop does not list
+  them. JACK and PipeWire apps would, so `Audio::hide` takes away their right to
+  see them and our main node, client by client.
+- `livepatch-core --put-back`, run by systemd after every end, gives back what
+  does not come back by itself: a forced clock, and cards that were unplugged
+  while they were ours. For those it restarts WirePlumber, which otherwise names
+  them anew (`….2`), so that the desktop forgets its choices.
+- WirePlumber sometimes misses that a name was freed while it asks for it itself.
+  `--put-back` looks after that too.
+- Not taken: Bluetooth and network speakers. A program can also open a card
+  directly (`hw:`) while no cable leads to it.
 
 Still open:
 
@@ -193,10 +215,16 @@ Without realtime priority, as in a container, gaps of one cycle appear every few
 seconds. PipeWire's own `pw-loopback` has as many there. Compare with it before
 looking for the reason in the core.
 
-`packaging/rpm.sh` builds the Fedora package. As long as there is no interface it
-also contains `livepatch-window` ("LivePatch" in the app menu) and `livepatch-test`
-for the terminal, both from `crates/lp-try`. They load a small patch and show its
-levels, as ordinary clients of the core. They go when the interface takes over that
-menu entry; the core and the protocol stay as they are. The window restarts a core
-whose file an update has replaced (`is_outdated`). The package
-does not start anything by itself.
+`takeover.py` checks the taking of cards. It needs a kernel with `snd-aloop` and a
+WirePlumber of its own, so run it on a virtual computer. There, compare dropouts
+with plain PipeWire on the same card at the same number of samples.
+
+`LIVEPATCH_SIMULATE=1 livepatch-core` runs without PipeWire, with a made-up 828, to
+work on the interface. `packages/protocol/dev-server.mjs` puts it in a browser.
+
+`packaging/rpm.sh` builds the Fedora package: the core, its service, and the
+window (Electron with `apps/desktop`). Installing starts nothing. Opening the
+window starts the core and turns it on for every login, and restarts a core whose
+file an update has replaced. "Turn LivePatch off" in its menu, or
+`systemctl --user disable --now livepatch-core`, ends it and gives everything back.
+A patch of the test packages before 0.2 (version 1) is put aside, not opened.

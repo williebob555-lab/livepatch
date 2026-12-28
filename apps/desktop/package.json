@@ -5,5 +5,16 @@
   "private": true,
   "description": "Patch every sound on the computer through your own gear",
   "main": "main.cjs",
-  "desktopName": "livepatch-window.desktop"
+  "desktopName": "livepatch-window.desktop",
+  "scripts": {
+    "page": "ln -sfn ../../../packages node_modules/@livepatch && NODE_PATH=node_modules esbuild page.ts --bundle --minify --format=iife --target=chrome130 --loader:.woff2=binary --outfile=dist/page/page.js && cp page.html dist/page/index.html",
+    "rpm": "sh ../../packaging/rpm.sh"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "esbuild": "^0.25.0",
+    "three": "0.180.0",
+    "@types/three": "0.180.0",
+    "typescript": "5.9"
+  }
 }

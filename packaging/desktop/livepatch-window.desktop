@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=LivePatch
-Comment=Shows and controls the sound that goes through LivePatch
+Comment=Patch every sound on the computer through your own gear
 Exec=livepatch-window
 Icon=livepatch-window
 Terminal=false

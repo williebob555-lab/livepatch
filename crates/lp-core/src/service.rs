@@ -578,6 +578,11 @@ impl Service {
         self.real = files::load(&folder.join("defaults.json")).unwrap_or_default();
         let path = folder.join("patch.json");
         let Some(patch) = files::load::<Patch>(&path) else { return };
+        // Version 1 was only made by the test packages before the workspace. Its
+        // blocks have no places, and its hardware had other names.
+        if patch.version < 2 {
+            return files::put_aside(&path, "it comes from a test version");
+        }
         let taken = document::fit(patch, &self.kinds).and_then(|(patch, left_out)| {
             self.adopt(patch)?;
             Ok(left_out)

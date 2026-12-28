@@ -13,6 +13,7 @@ use lp_protocol::{Device, DeviceDirection, Settings};
 use pipewire as pw;
 use pw::link::LinkState;
 use pw::node::NodeState;
+use pw::permissions::{Permission, PermissionFlags};
 use pw::properties::PropertiesBox;
 use pw::proxy::{ProxyListener, ProxyT};
 use pw::registry::GlobalObject;
@@ -253,6 +254,8 @@ pub struct Audio {
     pub forced_quantum: u32,
     usual_rate: u32,
     lines: Vec<Line>,
+    /// Every other app, and what it is not to see.
+    apps: BTreeMap<u32, (pw::client::Client, BTreeSet<u32>)>,
     // The rest goes in this order.
     metadata: BTreeMap<u32, (pw::metadata::MetadataListener, pw::metadata::Metadata)>,
     filter: Option<Filter>,
@@ -300,7 +303,7 @@ impl Audio {
         let registry_listener = registry
             .add_listener_local()
             .global(move |global| match global.type_ {
-                ObjectType::Node | ObjectType::Port | ObjectType::Metadata => on_global(Event::Global(global.to_owned())),
+                ObjectType::Node | ObjectType::Port | ObjectType::Metadata | ObjectType::Client => on_global(Event::Global(global.to_owned())),
                 _ => {}
             })
             .global_remove(move |id| on_gone(Event::Gone(id)))
@@ -323,6 +326,7 @@ impl Audio {
             least_quantum: 0,
             forced_quantum: 0,
             usual_rate: 48_000,
+            apps: BTreeMap::new(),
             lines,
             metadata: BTreeMap::new(),
             filter: None,
@@ -368,6 +372,11 @@ impl Audio {
             Event::Global(global) => return self.global(global),
             Event::Gone(id) => {
                 self.metadata.remove(&id);
+                self.apps.remove(&id);
+                // PipeWire has forgotten it as well, and may give the number to something else.
+                for (_, hidden) in self.apps.values_mut() {
+                    hidden.remove(&id);
+                }
                 self.clock.take_if(|(of, ..)| *of == id);
                 return self.nodes.remove(&id).is_some() || self.ports.remove(&id).is_some();
             }
@@ -443,6 +452,16 @@ impl Audio {
                 })
                 .register();
             self.metadata.insert(id, (listener, metadata));
+            return false;
+        }
+        if global.type_ == ObjectType::Client {
+            let name = global.props.as_ref().and_then(|p| p.get("application.name")).unwrap_or_default();
+            // The session manager has to know everything, and so do the tools that look for faults.
+            let knows = name.starts_with("WirePlumber") || name.starts_with("pw-") || name.starts_with("LivePatch");
+            if !knows && let Ok(client) = self.registry.bind::<pw::client::Client, _>(&global) {
+                self.apps.insert(id, (client, BTreeSet::new()));
+                return true;
+            }
             return false;
         }
         let Some(props) = global.props else { return false };
@@ -697,9 +716,28 @@ impl Audio {
         let number = self.next_number;
         self.settle_devices();
         self.settle_links();
+        self.hide();
         if self.next_number == number {
             // Nothing is missing, so nothing was refused the last time.
             self.refusals = 0;
+        }
+    }
+
+    /// Apps that use JACK or PipeWire itself see all nodes, whatever their class
+    /// says. The cards, and our own node with its many channels, are not theirs.
+    /// All of that goes with us, so nothing stays hidden after us.
+    fn hide(&mut self) {
+        let ours = self.filter.as_ref().and_then(Filter::node);
+        let node = |id: u32| Some(id) == ours || self.prop(id, "node.name").starts_with(TAKEN);
+        let nodes = self.nodes.keys().copied().filter(|&id| node(id));
+        let ports = self.ports.iter().filter(|(_, port)| node(port.node)).map(|(&id, _)| id);
+        let hidden: BTreeSet<u32> = nodes.chain(ports).collect();
+        for (client, had) in self.apps.values_mut() {
+            let new: Vec<_> = hidden.difference(had).map(|&id| Permission::new(id, PermissionFlags::empty())).collect();
+            if !new.is_empty() {
+                client.update_permissions(&new);
+                had.extend(&hidden);
+            }
         }
     }
 
@@ -901,6 +939,9 @@ fn hardware_node(line: &Line, (rate, channels): (u32, u32)) -> Vec<(&'static str
         ("media.class", if input { "Audio/Source/Internal" } else { "Audio/Sink/Internal" }.into()),
         ("api.alsa.path", format!("hw:{},{}", line.card, line.device)),
         ("api.alsa.pcm.card", line.card.to_string()),
+        // In and out of one card run on one clock. Without this, PipeWire takes
+        // them for two and resamples every channel of one of them.
+        ("clock.name", format!("api.alsa.{}", line.card)),
         ("api.alsa.pcm.stream", if input { "capture" } else { "playback" }.into()),
         ("audio.rate", rate.to_string()),
         ("audio.channels", channels.to_string()),

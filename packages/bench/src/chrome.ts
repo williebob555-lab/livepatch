@@ -1,0 +1,152 @@
+/* Everything on the bench that is text and buttons: the bar, lists, menus and names being typed. */
+import { LOOKS } from '@livepatch/gear';
+import { KINDS } from './gear.ts';
+import { STYLE } from './style.ts';
+
+type Child = Node | string;
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const made = Object.assign(document.createElement(tag), props);
+  made.append(...children);
+  return made;
+}
+export interface Item {
+  text: string;
+  go(): void;
+}
+
+export class Chrome {
+  readonly canvas = el('canvas', { tabIndex: 0, ariaLabel: 'Bench with the gear and its cables' });
+  readonly undo = el('button', { textContent: 'Undo', title: 'Ctrl+Z' });
+  readonly redo = el('button', { textContent: 'Redo', title: 'Ctrl+Shift+Z' });
+  readonly fit = el('button', { textContent: 'Show all', title: 'F' });
+  readonly start = el('button', { className: 'lp-main', textContent: 'Play my apps through the 828' });
+  readonly root: HTMLDivElement;
+  private readonly status = el('div', { className: 'lp-status' });
+  private readonly said = el('div', { className: 'lp-say', hidden: true, role: 'status' });
+  private readonly empty: HTMLDivElement;
+  private pop: HTMLElement | null = null;
+  private quiet = 0;
+
+  constructor(host: HTMLElement, private readonly add: (kind: string, at?: { x: number; y: number }) => void) {
+    const more = el('button', { className: 'lp-main', textContent: '+ Add block', title: 'A' });
+    more.onclick = () => this.blocks();
+    this.empty = el('div', { className: 'lp-empty', hidden: true }, el('p', { textContent: 'The bench is empty. While LivePatch is on, apps are only heard through a cable to an output.' }), this.start);
+    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE }), this.canvas, el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.status), this.empty, this.said);
+    host.append(this.root);
+  }
+  tell(text: string, bad: boolean): void {
+    if (this.status.textContent !== text) this.status.textContent = this.status.title = text;
+    this.status.classList.toggle('lp-bad', bad);
+  }
+  bare(is: boolean): void {
+    this.empty.hidden = !is;
+  }
+  say(text: string): void {
+    this.said.textContent = text;
+    this.said.hidden = false;
+    clearTimeout(this.quiet);
+    this.quiet = window.setTimeout(() => (this.said.hidden = true), 5000);
+  }
+
+  get open(): boolean {
+    return !!this.pop;
+  }
+  hide(): void {
+    const { pop } = this;
+    this.pop = null;
+    // Keys go on working on the bench after a menu.
+    const had = pop?.contains(document.activeElement);
+    pop?.remove();
+    if (had) this.canvas.focus();
+  }
+  private show(pop: HTMLElement, x?: number, y?: number): void {
+    this.hide();
+    this.pop = pop;
+    this.root.append(pop);
+    if (x !== undefined && y !== undefined) {
+      pop.style.left = `${Math.max(8, Math.min(this.root.clientWidth - pop.offsetWidth - 8, x))}px`;
+      pop.style.top = `${Math.max(52, Math.min(this.root.clientHeight - pop.offsetHeight - 8, y))}px`;
+    }
+    pop.querySelector<HTMLElement>('button, select')?.focus();
+  }
+  /** The eight blocks. A click puts one in the middle, and a drag puts it where it is let go. */
+  blocks(): void {
+    if (this.pop?.classList.contains('lp-add')) return this.hide();
+    const list = Object.entries(KINDS).map(([kind, { title, about, look }]) => {
+      const mark = el('i');
+      mark.style.background = LOOKS[look].body;
+      const button = el('button', {}, mark, el('span', {}, title, el('small', { textContent: about })));
+      let dragged = false;
+      button.onclick = () => {
+        if (dragged) return;
+        this.hide();
+        this.add(kind);
+      };
+      button.onpointerdown = (down) => {
+        dragged = false;
+        let ghost: HTMLElement | null = null;
+        const move = (e: PointerEvent) => {
+          if (!ghost && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 6) return;
+          if (!ghost) {
+            dragged = true;
+            ghost = el('div', { className: 'lp-ghost', textContent: title });
+            ghost.style.background = LOOKS[look].body;
+            this.root.append(ghost);
+          }
+          const r = this.root.getBoundingClientRect();
+          ghost.style.left = `${e.clientX - r.left}px`;
+          ghost.style.top = `${e.clientY - r.top}px`;
+        };
+        const end = (e: PointerEvent) => {
+          for (const [name, f] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]] as const) button.removeEventListener(name, f);
+          if (!ghost) return;
+          ghost.remove();
+          this.hide();
+          const r = this.root.getBoundingClientRect();
+          if (e.type === 'pointerup') this.add(kind, { x: e.clientX - r.left, y: e.clientY - r.top });
+        };
+        button.setPointerCapture(down.pointerId);
+        for (const [name, f] of [['pointermove', move], ['pointerup', end], ['pointercancel', end]] as const) button.addEventListener(name, f);
+      };
+      return button;
+    });
+    this.show(el('div', { className: 'lp-pop lp-add' }, ...list));
+  }
+  menu(items: Item[], x: number, y: number): void {
+    if (!items.length) return;
+    this.show(el('div', { className: 'lp-pop' }, ...items.map(({ text, go }) => {
+      const button = el('button', { textContent: text });
+      button.onclick = () => {
+        this.hide();
+        go();
+      };
+      return button;
+    })), x, y);
+  }
+  panel(x: number, y: number, ...children: Child[]): void {
+    this.show(el('div', { className: 'lp-pop lp-jack' }, ...children), x, y);
+  }
+  /** Lets a name be typed where it stands. */
+  rename(name: string, box: { x: number; y: number; w: number; h: number }, done: (name: string) => void): void {
+    const field = el('input', { className: 'lp-name', value: name, maxLength: 60, ariaLabel: 'Name', spellcheck: false });
+    Object.assign(field.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
+    this.show(field);
+    let over = false;
+    const end = (keep: boolean) => {
+      if (over) return;
+      over = true;
+      if (this.pop === field) this.hide();
+      this.canvas.focus();
+      const now = field.value.trim();
+      if (keep && now && now !== name) done(now);
+    };
+    field.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') end(true);
+      else if (e.key === 'Escape') end(false);
+    };
+    field.onblur = () => end(true);
+    field.focus();
+    field.select();
+  }
+}

@@ -110,6 +110,8 @@ class Player:
     """Constant levels into the simulated 828, a different one on each channel."""
 
     def __init__(self):
+        # What plays into the default device follows when that becomes another one.
+        pw('pactl', 'set-default-sink', 'stress_tv')
         self.process = subprocess.Popen(
             ['pacat', '-d', 'stress_feed', '--format=float32le', f'--rate={RATE}', f'--channels={INS}',
              f'--channel-map={aux(INS, "aux")}', '--latency-msec=100', '--raw'], stdin=subprocess.PIPE)

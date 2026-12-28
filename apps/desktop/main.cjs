@@ -8,6 +8,9 @@ const { connect } = require('node:net');
 const socketPath = process.env.LIVEPATCH_SOCKET || join(process.env.XDG_RUNTIME_DIR || '/nowhere', 'livepatch/core.sock');
 const service = (...what) => new Promise((done) => execFile('systemctl', ['--user', ...what], (error, out) => done(error ? undefined : out)));
 
+// The app from before keeps its things in "livepatch".
+app.setPath('userData', join(app.getPath('appData'), 'livepatch-window'));
+
 let win;
 
 function open() {
@@ -21,7 +24,7 @@ function open() {
     icon: join(__dirname, 'icon.png'),
     webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true },
   });
-  win.loadFile(join(__dirname, 'page/index.html'));
+  win.loadFile(join(__dirname, 'dist/page/index.html'));
   // The page is all there is. Links open in the browser.
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
