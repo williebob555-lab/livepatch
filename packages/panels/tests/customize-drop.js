@@ -2,6 +2,7 @@
 const step=async(n,f)=>{try{await f()}catch(e){ok(n+' threw',false,e.message.split('\n')[0])}};
 const count=()=>S(()=>Object.keys(lp.bench.mirror.patch.blocks).length);
 const comp=()=>S(()=>Object.entries(lp.bench.mirror.patch.blocks).find(([,b])=>b.kind==='compressor')[1].look?.style??{});
+await S(async()=>{if(!Object.values(lp.bench.mirror.patch.blocks).some(b=>b.kind==='compressor'))lp.bench.add('compressor')});await p.waitForTimeout(500);
 await step('shape',async()=>{await S(()=>{const m=lp.bench.mirror.patch.blocks;lp.bench.show(Object.keys(m).find(k=>m[k].kind==='compressor'))});await p.waitForTimeout(700);
  await p.click('.pn-segments button:nth-child(2)');await p.waitForTimeout(200);const q=await p.locator('.pn-corner').first().boundingBox();const n0=JSON.stringify((await comp()).shape);await p.mouse.move(q.x+7,q.y+7);await p.mouse.down();await p.mouse.move(q.x+35,q.y+30,{steps:3});await p.mouse.up();await p.waitForTimeout(400);ok('corner',JSON.stringify((await comp()).shape)!==n0);
  await p.click('.pn-segments button:nth-child(3)');await p.waitForTimeout(200);const e=await p.locator('.pn-easel').boundingBox();const [x,y]=[e.x+e.width/2,e.y+e.height/2];await p.mouse.move(x+80,y);await p.mouse.down();for(let i=1;i<=40;i++){const a=i/40*6.2;const r=i%10<5?85:100;await p.mouse.move(x+Math.cos(a)*r,y+Math.sin(a)*r)}await p.mouse.up();await p.waitForTimeout(500);ok('drawn',(await comp()).shape.length>4,(await comp()).shape.length);await p.screenshot({path:'/tmp/draw.png'});

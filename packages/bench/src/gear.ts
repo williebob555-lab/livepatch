@@ -33,7 +33,10 @@ export const unitOf = (id: string, b: Block) => (isHardware(b.kind) && lookOf(b)
 
 /** What a person changed about how a block looks. It is in the block's `look`, which the core keeps. */
 export interface Style {
+  /** The body. */
   color?: string;
+  /** Its other parts, by the ids in `Piece.coats`. */
+  colors?: Record<string, string>;
   shape?: ShapePoint[];
   /** 1 is just large enough. */
   size?: number;
@@ -62,6 +65,8 @@ export interface Piece extends Gear {
   /** Places that show and rename a name. */
   names: Map<string, { block: string; strip?: string }>;
   style: Style;
+  /** The parts that can have a colour of their own. `body` is `Style.color`, the others are in `Style.colors`. */
+  coats: { id: string; title: string; usual: string }[];
   /** The parts of the face that can be moved, with the room each one needs. */
   parts: Map<string, { title: string; at: [number, number]; needs: Area }>;
   /** While the pointer is in this place on it, or a cable in the hand comes near, the camera leans this far. */
@@ -166,11 +171,16 @@ export function piece(m: Mirror, id: string, blocks: [string, Block][]): Piece {
   const style = lookOf(b).style ?? {};
   const p: Piece = {
     id, kind: b.kind, look: style.color ? dress(style.color, LOOKS[look].metal) : LOOKS[look], form: 'pedal', x: Math.round(b.at.x), y: Math.round(b.at.y), w: 200, h: 260,
-    controls: [], sockets: [], words: [], meters: [], rules: [], blocks: list.map((q) => q[0]), actions: new Map(), names: new Map(), style, parts: new Map(), face: { x: 0, y: 0 },
+    controls: [], sockets: [], words: [], meters: [], rules: [], blocks: list.map((q) => q[0]), actions: new Map(), names: new Map(), style, coats: [], parts: new Map(), face: { x: 0, y: 0 },
   };
   if (isHardware(b.kind)) rack(p, list, m, title);
   else if (KINDS[b.kind]!.build) KINDS[b.kind]!.build!(p, first, b, m);
   else pedal(p, first, b, m, title);
+  if (!p.coats.length) {
+    p.coats.push({ id: 'body', title: 'Case', usual: LOOKS[look].body });
+    if (p.controls.some((c) => c.type === 'knob' && !c.model)) p.coats.push({ id: 'controls', title: 'Knobs', usual: '#25282d' });
+  }
+  if (style.colors?.['controls']) p.coat = rgb(style.colors['controls']);
   finish(p);
   return p;
 }

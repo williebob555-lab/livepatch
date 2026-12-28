@@ -24,19 +24,23 @@ export function blockSettings(m: Mirror, id: string, room: Room = () => [], jack
   const show = isHardware(first.kind) ? hardware(m, unitOf(id, first), first.kind, room, jack) : KINDS[first.kind]!.settings!(m, id, room);
   const refresh = () => {
     // A name that is being typed stays as it is.
-    if (element.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement && document.activeElement.type === 'text') return;
+    const busy = focused(element);
+    if (element.contains(busy) && busy instanceof HTMLInputElement && busy.type === 'text') return;
     fill(element, show());
   };
   refresh();
   return { element, refresh };
 }
 
+/** What has the keyboard, in the window that this element is in: a panel can be in one of its own. */
+const focused = (element: Element) => element.ownerDocument.activeElement;
 /** The keyboard stays with what it was on, or goes to the nearest thing left. */
 function fill(element: Element, children: HTMLElement[]): void {
   const all = () => [...element.querySelectorAll<HTMLElement>('button, select, input')].filter((e) => !(e as HTMLButtonElement).disabled);
   const old = all();
-  const at = old.indexOf(document.activeElement as HTMLElement);
-  const name = document.activeElement?.ariaLabel;
+  const busy = focused(element);
+  const at = old.indexOf(busy as HTMLElement);
+  const name = busy?.ariaLabel;
   element.replaceChildren(...children);
   if (at < 0) return;
   const now = all();

@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Gear, Plug } from './gear.ts';
 import { formOf, FORMS, JACK, seatOf } from './gear.ts';
-import { MM, type Look, type Rgb } from './looks.ts';
+import { coated } from './console.ts';
+import { inkOn, MM, rgb, type Look, type Rgb } from './looks.ts';
 import * as shapes from './shapes.ts';
 
 export interface View {
@@ -25,6 +26,8 @@ interface Place {
   tilt?: number;
   size?: number;
   color?: THREE.Color;
+  /** For what wears the second colour, see `coated`. */
+  coat?: THREE.Color;
   move?: THREE.Matrix4;
 }
 type Built = THREE.Object3D & { moving?: THREE.Object3D };
@@ -36,6 +39,8 @@ const whole = new THREE.Matrix4();
 const scaling = new THREE.Vector3();
 const motion = new THREE.Matrix4();
 const color = new THREE.Color();
+const second = new THREE.Color();
+const BLACK = rgb('#25282d');
 const tint = (c: Rgb) => color.setRGB(...c, THREE.SRGBColorSpace);
 
 /** Many of one part, each with its own place, turn, size, and colour for what is white in it. */
@@ -43,7 +48,7 @@ class Lot {
   readonly group = new THREE.Group();
   private count = 0;
   private readonly rest?: THREE.Matrix4;
-  private readonly parts: { mesh: THREE.InstancedMesh; moves: boolean; tinted: boolean; own: THREE.Matrix4 }[] = [];
+  private readonly parts: { mesh: THREE.InstancedMesh; moves: boolean; tinted: boolean; coated: boolean; own: THREE.Matrix4 }[] = [];
 
   constructor(one: Built, private readonly most: number, tinted = false) {
     one.updateMatrixWorld(true);
@@ -54,14 +59,15 @@ class Lot {
       if (!(o instanceof THREE.Mesh)) return;
       let moves = false;
       for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === moving) moves = true;
-      const white = tinted && o.material.color?.getHexString() === 'ffffff';
+      const coated = o.material.userData.coat === true;
+      const white = tinted && !coated && o.material.color?.getHexString() === 'ffffff';
       const mesh = new THREE.InstancedMesh(o.geometry, o.material, most);
       mesh.castShadow = o.castShadow;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       mesh.renderOrder = o.renderOrder;
-      if (white) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(most * 3).fill(1), 3);
-      this.parts.push({ mesh, moves, tinted: white, own: moves && home ? home.clone().multiply(o.matrixWorld) : o.matrixWorld.clone() });
+      if (white || coated) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(most * 3).fill(1), 3);
+      this.parts.push({ mesh, moves, tinted: white, coated, own: moves && home ? home.clone().multiply(o.matrixWorld) : o.matrixWorld.clone() });
       this.group.add(mesh);
     });
     this.end();
@@ -69,7 +75,7 @@ class Lot {
   begin(): void {
     this.count = 0;
   }
-  add({ x, y, z, turn = 0, tilt = 0, size = 1, color: c, move }: Place): void {
+  add({ x, y, z, turn = 0, tilt = 0, size = 1, color: c, coat, move }: Place): void {
     if (this.count >= this.most) return;
     const i = this.count++;
     base.makeRotationY(turn).scale(scaling.set(size, size, size));
@@ -82,14 +88,15 @@ class Lot {
     for (const part of this.parts) {
       part.mesh.setMatrixAt(i, whole.multiplyMatrices(part.moves ? inner : base, part.own));
       if (part.tinted && c) part.mesh.setColorAt(i, c);
+      if (part.coated && coat) part.mesh.setColorAt(i, coat);
     }
   }
   end(): void {
     this.group.visible = this.count > 0;
-    for (const { mesh, tinted } of this.parts) {
+    for (const { mesh, tinted, coated } of this.parts) {
       mesh.count = this.count;
       mesh.instanceMatrix.needsUpdate = true;
-      if (tinted && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      if ((tinted || coated) && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
   }
 }
@@ -151,7 +158,7 @@ export class Stage {
     this.lamp = shapes.light(r, this.scene);
     this.scene.add(mat());
     this.controls = {
-      black: new Lot(shapes.pointerKnob(10), 300),
+      black: new Lot(coated(shapes.pointerKnob(10)), 300, true),
       white: new Lot(shapes.pointerKnob(10), 1),
       fader: new Lot(shapes.fader('#23262a', FADER * MM), 80),
       key: new Lot(keyCap(), 240, true),
@@ -185,12 +192,14 @@ export class Stage {
         return { x: (g.x + x) * MM, y: high + up, z: (g.y + y) * MM, tilt };
       };
       for (const q of g.plates ?? []) this.own.get(`${g.form} ${q.model}`)?.add({ ...at(q.x, q.y), color: tint(q.color) });
+      const coat = second.setRGB(...(g.coat ?? BLACK), THREE.SRGBColorSpace);
+      const line = inkOn(g.coat ?? BLACK);
       for (const c of g.controls) {
         const own = c.model ? this.own.get(`${g.form} ${c.model}`) : undefined;
         if (c.type === 'knob') {
-          (own ?? this.controls.black).add({ ...at(c.x, c.y), size: (c.r * MM) / 10, move: motion.makeRotationY(-(c.value * 2 - 1) * shapes.TURN) });
+          (own ?? this.controls.black).add({ ...at(c.x, c.y), size: (c.r * MM) / 10, color: tint(line), coat, move: motion.makeRotationY(-(c.value * 2 - 1) * shapes.TURN) });
         } else if (c.type === 'fader') {
-          if (own) own.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.5 - c.value) * c.length * MM), ...(c.lit ? { color: tint(c.lit) } : {}) });
+          if (own) own.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.5 - c.value) * c.length * MM), coat, ...(c.lit ? { color: tint(c.lit) } : {}) });
           else this.controls.fader.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.75 - c.value) * FADER * MM) });
         } else if (c.type === 'key') {
           (own ?? this.controls.key).add({ ...at(c.x, c.y), size: own ? 1 : (c.r * 2 * MM) / 9.8, color: c.value && c.lit ? tint(c.lit) : RUBBER });
@@ -222,7 +231,7 @@ export class Stage {
   }
 
   private body(g: Gear): THREE.Group {
-    const key = JSON.stringify([g.form, g.look, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
+    const key = JSON.stringify([g.form, g.look, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
     const old = this.bodies.get(g.id);
     if (old?.key === key) return old.group;
     if (old) this.drop(old.group);

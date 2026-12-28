@@ -83,6 +83,10 @@ export interface Gear {
   meters: Meter[];
   /** Thin printed lines: x0, y0, x1, y1. */
   rules: [number, number, number, number][];
+  /** Colour of the part of the face that is not the body, as in `#rrggbb`. */
+  panel?: string;
+  /** Colour of knobs and fader caps. Without it they are black. */
+  coat?: Rgb;
   /** Glass that has more behind it than one meter. */
   panes?: { x: number; y: number; w: number; h: number }[];
   /** Parts of the form that nobody turns, such as a coloured plate below a name. */

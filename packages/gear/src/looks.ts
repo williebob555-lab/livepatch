@@ -34,15 +34,33 @@ export const LOOKS = {
 } satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;
 
+const light = (c: Rgb): number => {
+  const [r, g, b] = c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)) as Rgb;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+/** How well two colours stand out from each other, 1 to 21. */
+export const contrast = (a: Rgb, b: Rgb): number => {
+  const [x, y] = [light(a), light(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+export const blend = (a: Rgb, b: Rgb, share: number): Rgb => a.map((v, i) => v + (b[i]! - v) * share) as Rgb;
+/** Black or white, whichever reads better on this colour. */
+export const inkOn = (c: Rgb): Rgb => (contrast(WHITE, c) >= contrast(DARK, c) ? WHITE : DARK);
+/** The same, less strong where there is contrast to spare. */
+export const softOn = (c: Rgb): Rgb => (contrast(inkOn(c), c) > 8 ? blend(inkOn(c), c, 0.2) : inkOn(c));
+/** This colour where it can be read on that one, and otherwise black or white. */
+export const readable = (c: Rgb, on: Rgb, least = 3): Rgb => (contrast(c, on) >= least ? c : inkOn(on));
+
 /** Finish and lettering for any body colour, so that its print stays readable. */
 export function dress(body: string, metal: boolean): Look {
   const [r, g, b] = rgb(body);
   const most = Math.max(r, g, b);
   const least = Math.min(r, g, b);
-  const pale = 0.299 * r + 0.587 * g + 0.114 * b > 0.6;
+  // White as long as it can be read, because the edges of a body are in the shade.
+  const pale = contrast(WHITE, [r, g, b]) < 3;
   const ink = pale ? DARK : WHITE;
   const mix = (c: Rgb, other: Rgb, share: number) => c.map((v, i) => v + (other[i]! - v) * share) as Rgb;
   // The cable has the same hue, but light enough to stand out from the mat.
   const cable: Rgb = most - least < 0.12 ? (pale ? [0.93, 0.94, 0.95] : [0.6, 0.64, 0.69]) : mix([r, g, b].map((v) => (v - least) / (most - least)) as Rgb, WHITE, 0.3);
-  return { body, metal, ink, soft: mix(ink, [r, g, b], 0.22), knob: 'black', cable };
+  return { body, metal, ink, soft: contrast(ink, [r, g, b]) > 6 ? mix(ink, [r, g, b], 0.22) : ink, knob: 'black', cable };
 }

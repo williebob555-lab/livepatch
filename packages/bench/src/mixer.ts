@@ -1,5 +1,5 @@
 /* The Mixer: what is where on its face. How the console is shaped is in the gear package. */
-import { CHEEK, consoleAt, DEPTH, LOOKS, MAIN, rgb, STRIP, THROW, type Rgb } from '@livepatch/gear';
+import { CHEEK, consoleAt, DEPTH, dress, inkOn, LOOKS, MAIN, PANEL, readable, rgb, softOn, STRIP, THROW, type Rgb } from '@livepatch/gear';
 import { toTravel, type Block, type Edit, type Mix, type Param } from '@livepatch/protocol';
 import type { Room } from './block-settings.ts';
 import { el } from './chrome.ts';
@@ -12,7 +12,8 @@ export const MOST_MIXES = MIXES.length;
 export const mixColor = (i: number): Rgb => MIXES[i % MIXES.length]!;
 const WHITE = rgb('#ffffff');
 const INK = rgb('#0e1116');
-const SOFT = rgb('#b9c1ca');
+/** Usual colour of fader caps and knobs. */
+const BLACK = '#25282d';
 const GREY = rgb('#7c8590');
 const MUTE = rgb('#ff4b3a');
 const SOLO = rgb('#ffd02e');
@@ -42,16 +43,22 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
   const mix = shownMix(id, b);
   const color = mixColor(Math.max(0, mixes.findIndex((q) => q.id === mix?.id)));
   const main = CHEEK + STRIP * strips.length;
-  Object.assign(p, { form: 'console', w: main + MAIN + CHEEK, h: DEPTH, panes: [], plates: [] });
+  const { colors } = p.style;
+  const panel = colors?.['panel'] ?? PANEL;
+  const face = rgb(panel);
+  const [STRONG, SOFT] = [inkOn(face), softOn(face)];
+  const coat = rgb(colors?.['controls'] ?? BLACK);
+  p.coats = [{ id: 'body', title: 'Frame', usual: LOOKS[KINDS['mixer']!.look].body }, { id: 'panel', title: 'Panel', usual: PANEL }, { id: 'controls', title: 'Caps and knobs', usual: BLACK }];
+  Object.assign(p, { panel, coat, form: 'console', w: main + MAIN + CHEEK, h: DEPTH, panes: [], plates: [] });
   const find = (list: Param[] | undefined, name: string) => list?.find((q) => q.id === name);
 
   const fader = (path: string, s: Param | undefined, x: number) => {
     if (!s) return;
     const marks = SCALE.map((v) => toTravel(s, v));
-    p.controls.push({ id: path, type: 'fader', model: 'cap', x, y: 370, r: 13, length: THROW, value: toTravel(s, valueOf(b, path, s)), lit: color, marks: [...marks, 0] });
+    p.controls.push({ id: path, type: 'fader', model: 'cap', x, y: 370, r: 13, length: THROW, value: toTravel(s, valueOf(b, path, s)), lit: readable(color, coat, 2), marks: [...marks, 0] });
     p.actions.set(path, { does: 'param', block: id, param: path, spec: s });
     [...SCALE, -Infinity].forEach((v, i) => {
-      p.words.push(word(p, v === -Infinity ? '∞' : String(Math.abs(v)), x + 20, 370 + (0.5 - (marks[i] ?? 0)) * THROW, 7, { align: 'left', color: v === 0 ? WHITE : SOFT }));
+      p.words.push(word(p, v === -Infinity ? '∞' : String(Math.abs(v)), x + 20, 370 + (0.5 - (marks[i] ?? 0)) * THROW, 7, { align: 'left', color: v === 0 ? STRONG : SOFT }));
     });
   };
   const knob = (path: string, s: Param | undefined, x: number, y: number, r: number, model?: string) => {
@@ -61,7 +68,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     p.actions.set(path, { does: 'param', block: id, param: path, spec: s });
     // The label makes way for the value once somebody has turned the knob.
     const set = value !== s.default;
-    p.words.push(word(p, set ? say(s, value).replace('-', '−') : s.title, x, y + r + 11, 9, { color: set ? WHITE : SOFT }));
+    p.words.push(word(p, set ? say(s, value).replace('-', '−') : s.title, x, y + r + 11, 9, { color: set ? STRONG : SOFT }));
   };
   const key = (path: string, s: Param | undefined, letter: string, x: number, y: number, lit: Rgb) => {
     if (!s) return;
@@ -86,7 +93,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
 
     const from = source(m, id, s.id);
     const own = from && lookOf(from).style?.color;
-    p.plates!.push({ model: 'plate', x, y: 251, color: from ? (own ? rgb(own) : LOOKS[KINDS[from.kind]?.look ?? 'light'].cable) : GREY });
+    p.plates!.push({ model: 'plate', x, y: 251, color: from ? (own ? dress(own, true).cable : LOOKS[KINDS[from.kind]?.look ?? 'light'].cable) : GREY });
     p.names.set(s.id, { block: id, strip: s.id });
     p.words.push(fitted(word(p, stripName(m, id, b, i), x, 245, 11.5, { names: s.id, color: INK }), STRIP - 18, 8));
     const send = find(kind?.mix?.sends, 'level');
@@ -105,7 +112,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     const y = 29 + row * (i + 0.5);
     p.words.push(fitted(word(p, q.name, main + 20, y, 10, { align: 'left', color: mixColor(i) }), 54, 7));
     p.meters.push({ id: `mix.${q.id}`, x: main + 78, y: y - Math.min(9, row / 2 - 2), w: 82, h: Math.min(18, row - 4), upright: false, step: 4 });
-    const [kx, ky] = [main + 49 + 82 * (i % 2), 162 + 38 * Math.floor(i / 2)];
+    const [kx, ky] = [main + 49 + 82 * (i % 2), 166 + 38 * Math.floor(i / 2)];
     const on = q.id === mix?.id;
     p.controls.push({ id: `show ${q.id}`, type: 'key', model: 'wideKey', x: kx, y: ky, r: 34, length: 24, value: on ? 1 : 0, lit: mixColor(i) });
     p.actions.set(`show ${q.id}`, { does: 'view', go: () => showMix(id, q.id) });
@@ -113,9 +120,9 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     // The jack is in the side, and its name is on the face beside it.
     const at = 300 + 40 * i;
     p.sockets.push(socket(`${id}:mix.${q.id}/out`, p.w, at, 1, 0, true));
-    p.words.push(fitted(word(p, q.name, p.w - CHEEK - 8, at, 10, { align: 'right', color: mixColor(i) }), 66, 7));
+    p.words.push(fitted(word(p, q.name, p.w - CHEEK - 8, at, 10, { align: 'right', color: readable(mixColor(i), face) }), 66, 7));
   });
-  p.words.push(word(p, 'Faders show', main + MAIN / 2, 135, 9, { color: SOFT }));
+  p.words.push(word(p, 'Faders show', main + MAIN / 2, 139, 9, { color: SOFT }));
   if (mix) {
     const s = find(kind?.mix?.params, 'level');
     const path = `mix.${mix.id}/level`;
@@ -125,7 +132,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     if (s) p.words.push(word(p, `${decibels(s, valueOf(b, path, s))} dB`, main + 49, 259, 8.5, { color: INK }));
   }
   p.names.set('name', { block: id });
-  p.words.push(fitted(word(p, b.name, CHEEK + 12, 482, 17, { font: 'heavy', align: 'left', names: 'name' }), p.w - 80, 12));
+  p.words.push(fitted(word(p, b.name, CHEEK + 12, 482, 17, { color: p.look.ink, font: 'heavy', align: 'left', names: 'name' }), p.w - 80, 12));
 }
 /** Channels and mixes of a mixer: how many there are, and their names. */
 export function mixerSettings(m: Mirror, id: string, room: Room): () => HTMLElement[] {
