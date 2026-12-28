@@ -57,6 +57,11 @@ fn run() -> Result<(), Box<dyn Error>> {
             service.handle(message);
         }
     }
+    // Sends what was said last.
+    let end = Instant::now() + std::time::Duration::from_millis(30);
+    while Instant::now() < end {
+        main.loop_().iterate(Timeout::Finite(end.saturating_duration_since(Instant::now())));
+    }
     drop(service);
     let _ = std::fs::remove_file(socket);
     Ok(())

@@ -162,6 +162,9 @@ pub struct Audio {
     /// Runs also when no app plays or records.
     awake: bool,
     settings: Settings,
+    /// PipeWire's settings for the whole system, and what we have set there.
+    clock: Option<(u32, pw::metadata::Metadata)>,
+    clock_set: Settings,
     // The rest goes in this order.
     metadata: BTreeMap<u32, (pw::metadata::MetadataListener, pw::metadata::Metadata)>,
     filter: Option<Filter>,
@@ -223,6 +226,8 @@ impl Audio {
             wants: Vec::new(),
             awake: false,
             settings,
+            clock: None,
+            clock_set: Settings::default(),
             metadata: BTreeMap::new(),
             filter: None,
             sound,
@@ -245,13 +250,8 @@ impl Audio {
         Ok(())
     }
 
-    fn node_props(&self) -> [(&'static str, String); 4] {
-        // The clock belongs to the whole system. Somebody who sets it here
-        // decides that for all, and otherwise PipeWire does.
-        let number = |n: Option<u32>| n.unwrap_or(0).to_string();
+    fn node_props(&self) -> [(&'static str, String); 2] {
         [
-            ("node.force-rate", number(self.settings.rate)),
-            ("node.force-quantum", number(self.settings.quantum)),
             // PipeWire only looks at `always-process` again when something else
             // changes too. These two are the same to it, as it rounds down to a
             // power of two.
@@ -272,6 +272,7 @@ impl Audio {
             Event::Global(global) => return self.global(global),
             Event::Gone(id) => {
                 self.metadata.remove(&id);
+                self.clock.take_if(|(of, _)| *of == id);
                 return self.nodes.remove(&id).is_some() || self.ports.remove(&id).is_some();
             }
             Event::Default(DeviceDirection::Input, name) => self.default_in = name,
@@ -296,10 +297,17 @@ impl Audio {
     fn global(&mut self, global: GlobalObject<PropertiesBox>) -> bool {
         let id = global.id;
         if global.type_ == ObjectType::Metadata {
-            if global.props.as_ref().and_then(|p| p.get("metadata.name")) != Some("default") {
+            let name = global.props.as_ref().and_then(|p| p.get("metadata.name"));
+            if !matches!(name, Some("default" | "settings")) {
                 return false;
             }
             let Ok(metadata) = self.registry.bind::<pw::metadata::Metadata, _>(&global) else { return false };
+            if name == Some("settings") {
+                self.clock = Some((id, metadata));
+                self.clock_set = Settings::default();
+                self.set_clock(self.settings);
+                return false;
+            }
             let tell = self.tell.clone();
             let listener = metadata
                 .add_listener_local()
@@ -485,7 +493,31 @@ impl Audio {
 
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
-        self.update_node();
+        self.set_clock(settings);
+    }
+
+    /// Before the end. The next one to use the system finds it as it was.
+    pub fn release(&mut self) {
+        self.set_clock(Settings::default());
+    }
+
+    /// The clock belongs to the whole system. Somebody who sets it here decides
+    /// that for all, and otherwise PipeWire does.
+    ///
+    /// Not with `node.force-rate`: another rate suspends all nodes, a suspended
+    /// node has no say, the rate goes back, and that suspends them all again,
+    /// for ever and without a sound (seen with PipeWire 1.4.7).
+    fn set_clock(&mut self, settings: Settings) {
+        let Some((_, clock)) = &self.clock else { return };
+        for (key, value, had) in [
+            ("clock.force-rate", settings.rate, self.clock_set.rate),
+            ("clock.force-quantum", settings.quantum, self.clock_set.quantum),
+        ] {
+            if value != had {
+                clock.set_property(0, key, None, Some(&value.unwrap_or(0).to_string()));
+            }
+        }
+        self.clock_set = settings;
     }
 
     /// Makes devices and links what they should be.

@@ -15,7 +15,7 @@ BIN = os.path.abspath(sys.argv[1])
 TMP = tempfile.mkdtemp()
 ENV = {**os.environ, 'LIVEPATCH_SOCKET': f'{TMP}/core.sock', 'LIVEPATCH_STATE': f'{TMP}/state'}
 RATE = 96000
-RAW = ['--raw'] if '--container' in subprocess.run(['pw-cat', '--help'], capture_output=True, text=True).stdout else []
+RAW = ['--raw'] if '--raw' in subprocess.run(['pw-cat', '--help'], capture_output=True, text=True).stdout else []
 failures = 0
 players = []
 
@@ -210,7 +210,7 @@ try:
     link('test_828_in:capture_AUX0', 'test_828_out:playback_AUX9')
     core_side, beside = record([outputs[0], outputs[9]], 1.5)
     at = lambda channel: [i for i, s in enumerate(channel) if s > 0.4]
-    check('the core adds no delay', (at(core_side)[-1:], len(at(beside)) > 0), (at(beside)[-1:], True))
+    check('the core adds no delay', (at(core_side), len(at(beside)) > 0), (at(beside), True))
     player.kill()
 
     core.process.send_signal(signal.SIGKILL)
@@ -221,6 +221,7 @@ try:
     check('a second core does not start', (second.returncode, 'running already' in second.stderr), (1, True))
     core.ask('quit')
     check('it ends when told to', core.process.wait(3), 0)
+    check('and leaves the clock as it was', [s.count("value:'0'") for s in [sh('pw-metadata', '-n', 'settings', '0', f'clock.force-{w}') for w in ('rate', 'quantum')]], [1, 1])
     check('and takes its devices along', until(lambda: not names()), True)
 finally:
     for process in [core.process, *players]:

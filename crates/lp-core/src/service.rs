@@ -168,6 +168,9 @@ impl Service {
         if self.save.0.is_some() {
             self.write_files();
         }
+        if let Some(audio) = &mut self.audio {
+            audio.release();
+        }
     }
 
     // ---- interfaces ----------------------------------------------------------
