@@ -1,20 +1,25 @@
 import type { Path } from '@livepatch/gear';
 
-/* How a cable moves. It always knows where it wants to lie. When that changes, it goes there from where it is and slows
-   down on the way, without ever passing it: there is no spring, so nothing can bounce. Its ends have no freedom at all:
-   they are where their plugs are, in the same picture. Once it lies still it costs nothing. */
+/* How a cable moves. Its ends are where their plugs are, in the same picture. The rest follows a little later, and slows
+   down on the way without ever passing where it wants to lie: there is no spring, so nothing can bounce. What lags is
+   one single bump over the whole length, the one that an evenly stiff cable makes when it is held straight at both
+   ends. So no part of it is ever stiffer than another. Once it lies still it costs nothing. */
 const PLACES = 160;
 const RATE = 13;
 const STILL = 0.35;
-const ease = (t: number) => {
-  const u = Math.max(0, Math.min(1, t));
-  return u * u * (3 - 2 * u);
-};
-/** How free each place along the cable is: not at all at the plugs. */
-const FREE = Float32Array.from({ length: PLACES }, (_, i) => ease(i / (PLACES - 1) / 0.28) * ease((1 - i / (PLACES - 1)) / 0.28));
+/** The most that a cable stays behind, as a share of its length. */
+const MOST = 0.12;
+const BUMP = Float32Array.from({ length: PLACES }, (_, i) => Math.sin((Math.PI * i) / (PLACES - 1)) ** 2);
+interface Cable {
+  path: Path;
+  even: Float32Array;
+  /** How far its middle still has to go. */
+  x: number;
+  y: number;
+}
 
 export class Calm {
-  private readonly all = new Map<string, { path: Path; even: Float32Array; off: Float32Array | null }>();
+  private readonly all = new Map<string, Cable>();
   awake = false;
 
   keep(ids: Set<string>): void {
@@ -26,37 +31,33 @@ export class Calm {
     if (c?.path === path) return;
     const next = even(path);
     if (!c) {
-      this.all.set(id, { path, even: next, off: null });
+      this.all.set(id, { path, even: next, x: 0, y: 0 });
       return;
     }
-    const off = c.off ?? new Float32Array(PLACES * 2);
-    let most = 0;
-    for (let i = 0; i < off.length; i++) {
-      off[i]! += c.even[i]! - next[i]!;
-      most = Math.max(most, Math.abs(off[i]!));
-    }
-    Object.assign(c, { path, even: next, off: most < STILL ? null : off });
-    if (c.off) this.awake = true;
+    const mid = PLACES & ~1;
+    const x = c.x + c.even[mid]! - next[mid]!;
+    const y = c.y + c.even[mid + 1]! - next[mid + 1]!;
+    const far = Math.hypot(x, y);
+    let long = 0;
+    for (let i = 1; i < path.length; i++) long += Math.hypot(path[i]![0] - path[i - 1]![0], path[i]![1] - path[i - 1]![1]);
+    const less = Math.min(1, (MOST * long) / (far || 1));
+    Object.assign(c, { path, even: next, x: x * less, y: y * less });
+    this.awake ||= far >= STILL;
   }
   step(seconds: number): void {
     const less = Math.exp(-RATE * seconds);
     this.awake = false;
     for (const c of this.all.values()) {
-      if (!c.off) continue;
-      let most = 0;
-      for (let i = 0; i < c.off.length; i++) {
-        c.off[i]! *= less;
-        most = Math.max(most, Math.abs(c.off[i]!) * FREE[i >> 1]!);
-      }
-      if (most < STILL) c.off = null;
+      c.x *= less;
+      c.y *= less;
+      if (Math.hypot(c.x, c.y) < STILL) c.x = c.y = 0;
       else this.awake = true;
     }
   }
   shape(id: string): Path {
     const c = this.all.get(id);
-    if (!c?.off) return c?.path ?? [];
-    const { off } = c;
-    return Array.from({ length: PLACES }, (_, i) => [c.even[i * 2]! + off[i * 2]! * FREE[i]!, c.even[i * 2 + 1]! + off[i * 2 + 1]! * FREE[i]!]);
+    if (!c || (!c.x && !c.y)) return c?.path ?? [];
+    return Array.from({ length: PLACES }, (_, i) => [c.even[i * 2]! + c.x * BUMP[i]!, c.even[i * 2 + 1]! + c.y * BUMP[i]!]);
   }
 }
 /** The same path in places at equal distances. */

@@ -1,6 +1,7 @@
 //! From the patch to what the graph computes and which devices it needs.
 
 use crate::document::{find_param, path};
+use crate::names::Names;
 use crate::kinds::{APP_IN, APP_OUT, GROUP, HARDWARE_IN, HARDWARE_OUT, Kinds, group_jack};
 use lp_graph::{Edge, Effect, End, Io, Node, Processor, Sway, Values, What, Wiring};
 use lp_protocol::*;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Endpoint {
     /// A device of our own, which other apps see. `Input`: they play into it.
+    /// `name` is for apps, see [`Names`]. People see the title.
     Own { direction: DeviceDirection, name: String, channels: usize },
     /// `device` is empty for the system's default. Channels count from 0.
     Hardware { direction: DeviceDirection, device: String, channels: Vec<usize> },
@@ -49,6 +51,8 @@ pub struct Compiled {
     pub wiring: Wiring,
     /// Which node of the wiring stands for which endpoint.
     pub endpoints: BTreeMap<String, (BlockId, Endpoint)>,
+    /// What people see as the name of our own devices, by the same nodes.
+    pub titles: BTreeMap<String, String>,
     /// Has to run also when no app plays or records, because sound goes from
     /// hardware to hardware.
     pub awake: bool,
@@ -59,17 +63,20 @@ pub struct Compiled {
 pub fn compile(
     patch: &Patch,
     kinds: &Kinds,
+    names: &Names,
     effects: &mut Effects,
     mut place: impl FnMut(&str, &Endpoint) -> Option<usize>,
 ) -> Compiled {
     let mut wiring = Wiring::default();
     let mut endpoints = BTreeMap::new();
+    let mut titles = BTreeMap::new();
     let mut nodes_of: HashMap<&str, String> = HashMap::new();
     let mut in_use: BTreeSet<String> = BTreeSet::new();
     let own = own_names(patch);
     let through = effects.through.clone();
     for (id, block) in &patch.blocks {
-        if let Some(endpoint) = endpoint(block, own.get(id)) {
+        let title = own.get(id);
+        if let Some(endpoint) = endpoint(block, title.map(|title| names.of(&block.kind, title))) {
             // Another device is another node, so that the graph fades between them.
             let node = format!("{id} {endpoint:?}");
             if let Some(first) = place(&node, &endpoint) {
@@ -80,6 +87,7 @@ pub fn compile(
                 };
                 wiring.nodes.insert(node.clone(), Node { what, params: vec![] });
                 nodes_of.insert(id, node.clone());
+                titles.extend(title.map(|title| (node.clone(), title.clone())));
                 endpoints.insert(node, (id.clone(), endpoint));
             }
             continue;
@@ -173,7 +181,7 @@ pub fn compile(
     }
     effects.used.retain(|key, _| in_use.contains(key));
     let awake = awake(&wiring, &endpoints);
-    Compiled { wiring, endpoints, awake }
+    Compiled { wiring, endpoints, titles, awake }
 }
 
 /// The block and port that a jack really is. That of a group is a block in it.
@@ -358,7 +366,7 @@ pub fn is_endpoint(block: &Block) -> bool {
     [APP_IN, APP_OUT, HARDWARE_IN, HARDWARE_OUT].contains(&block.kind.as_str())
 }
 
-fn endpoint(block: &Block, own_name: Option<&String>) -> Option<Endpoint> {
+fn endpoint(block: &Block, own_name: Option<String>) -> Option<Endpoint> {
     let direction = match block.kind.as_str() {
         APP_IN | HARDWARE_IN => DeviceDirection::Input,
         APP_OUT | HARDWARE_OUT => DeviceDirection::Output,
@@ -368,7 +376,7 @@ fn endpoint(block: &Block, own_name: Option<&String>) -> Option<Endpoint> {
     Some(match own_name {
         Some(name) => {
             let channels = config("channels").and_then(|v| v.as_u64()).unwrap_or(2);
-            Endpoint::Own { direction, name: name.clone(), channels: channels.clamp(1, 8) as usize }
+            Endpoint::Own { direction, name, channels: channels.clamp(1, 8) as usize }
         }
         None => {
             // People count channels from 1, as they are printed on the device.
@@ -387,7 +395,7 @@ fn endpoint(block: &Block, own_name: Option<&String>) -> Option<Endpoint> {
 
 /// What other apps see. The name of the block, and a number behind it if
 /// another one in the same list is called that already.
-fn own_names(patch: &Patch) -> HashMap<&String, String> {
+pub fn own_names(patch: &Patch) -> HashMap<&String, String> {
     let mut names = HashMap::new();
     let mut taken = BTreeSet::new();
     for (id, block) in &patch.blocks {

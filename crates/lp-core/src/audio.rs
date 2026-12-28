@@ -16,6 +16,7 @@ use pw::node::NodeState;
 use pw::permissions::{Permission, PermissionFlags};
 use pw::properties::PropertiesBox;
 use pw::proxy::{ProxyListener, ProxyT};
+use pw::spa::utils::dict::DictRef;
 use pw::registry::GlobalObject;
 use pw::types::ObjectType;
 use std::cell::UnsafeCell;
@@ -50,6 +51,8 @@ pub enum Event {
     /// From PipeWire's settings: the smallest buffer it allows, or the one it is
     /// told to use.
     Quantum { forced: bool, value: u32 },
+    /// From PipeWire's metadata: which device a stream was sent to.
+    Target { stream: u32, key: String, value: Option<String> },
     /// From PipeWire's settings: the rate it uses if nobody asks for another.
     Rate(u32),
     /// All that there is on the sound cards that are ours alone.
@@ -195,6 +198,8 @@ pub struct Want {
     pub endpoint: Endpoint,
     /// First channel on our node.
     pub first: usize,
+    /// What people see, for a device of our own.
+    pub title: String,
 }
 
 struct Port {
@@ -238,6 +243,10 @@ pub struct Audio {
     pub real: [String; 2],
     /// By node name.
     devices: BTreeMap<String, OwnNode>,
+    /// The ones before of devices with a new title, until all have moved over.
+    retiring: Vec<OwnNode>,
+    /// By the stream and the key.
+    targets: BTreeMap<(u32, String), String>,
     /// By the ports, from and to.
     links: BTreeMap<(u32, u32), Link>,
     next_number: u32,
@@ -254,6 +263,7 @@ pub struct Audio {
     pub forced_quantum: u32,
     usual_rate: u32,
     lines: Vec<Line>,
+    noted_hidden: bool,
     /// Every other app, and what it is not to see.
     apps: BTreeMap<u32, (pw::client::Client, BTreeSet<u32>)>,
     // The rest goes in this order.
@@ -315,6 +325,8 @@ impl Audio {
             chosen: Default::default(),
             real,
             devices: BTreeMap::new(),
+            retiring: Vec::new(),
+            targets: BTreeMap::new(),
             links: BTreeMap::new(),
             next_number: 1,
             refusals: 0,
@@ -326,6 +338,7 @@ impl Audio {
             least_quantum: 0,
             forced_quantum: 0,
             usual_rate: 48_000,
+            noted_hidden: false,
             apps: BTreeMap::new(),
             lines,
             metadata: BTreeMap::new(),
@@ -372,6 +385,7 @@ impl Audio {
             Event::Global(global) => return self.global(global),
             Event::Gone(id) => {
                 self.metadata.remove(&id);
+                self.targets.retain(|(stream, _), _| *stream != id);
                 self.apps.remove(&id);
                 // PipeWire has forgotten it as well, and may give the number to something else.
                 for (_, hidden) in self.apps.values_mut() {
@@ -384,11 +398,20 @@ impl Audio {
             Event::Default { direction, chosen: false, name } => self.now[direction as usize] = name,
             Event::Rate(rate) => self.usual_rate = rate,
             Event::Cards(lines) => self.lines = lines,
+            Event::Target { stream, key, value: Some(value) } => {
+                self.targets.insert((stream, key), value);
+                return false;
+            }
+            Event::Target { stream, key, value: None } => {
+                self.targets.remove(&(stream, key));
+                return false;
+            }
             Event::Quantum { forced: true, value } => self.forced_quantum = value,
             Event::Quantum { forced: false, value } => self.least_quantum = value,
             Event::Lost(number, refusal) => {
                 self.links.retain(|_, link| link.made.number != number);
                 self.devices.retain(|_, node| node.made.number != number);
+                self.retiring.retain(|node| node.made.number != number);
                 if let Some(why) = refusal {
                     self.refusals += 1;
                     // Once is normal: the device went while we were connecting to it.
@@ -437,7 +460,10 @@ impl Audio {
             let tell = self.tell.clone();
             let listener = metadata
                 .add_listener_local()
-                .property(move |_, key, _, value| {
+                .property(move |stream, key, _, value| {
+                    if let Some(key @ ("target.object" | "target.node")) = key {
+                        tell(Event::Target { stream, key: key.into(), value: value.map(Into::into) });
+                    }
                     let (direction, chosen) = match key {
                         Some("default.audio.source") => (DeviceDirection::Input, false),
                         Some("default.audio.sink") => (DeviceDirection::Output, false),
@@ -456,9 +482,7 @@ impl Audio {
         }
         if global.type_ == ObjectType::Client {
             let name = global.props.as_ref().and_then(|p| p.get("application.name")).unwrap_or_default();
-            // The session manager has to know everything, and so do the tools that look for faults.
-            let knows = name.starts_with("WirePlumber") || name.starts_with("pw-") || name.starts_with("LivePatch");
-            if !knows && let Ok(client) = self.registry.bind::<pw::client::Client, _>(&global) {
+            if sees_less(name) && let Ok(client) = self.registry.bind::<pw::client::Client, _>(&global) {
                 self.apps.insert(id, (client, BTreeSet::new()));
                 return true;
             }
@@ -585,10 +609,13 @@ impl Audio {
 
     fn find(&self, endpoint: &Endpoint) -> Option<u32> {
         match endpoint {
-            // The newest: after a restart the one before may still be listed.
+            // The newest: the one before may still be there, after a restart or
+            // when it has got another title. Its number in PipeWire is no sign of
+            // age, that is used again.
             Endpoint::Own { direction, name, .. } => {
                 let name = own_node(*direction, name);
-                self.nodes.iter().rev().find(|(_, p)| p.get("node.name") == Some(&name)).map(|(id, _)| *id)
+                let all = self.nodes.iter().filter(|(_, p)| p.get("node.name") == Some(&name));
+                all.max_by_key(|(id, _)| self.serial(**id)).map(|(id, _)| *id)
             }
             Endpoint::Hardware { direction, device, .. } if device.is_empty() => self.default(*direction),
             // Silent when it is not there. A mix that is meant for one device
@@ -716,6 +743,7 @@ impl Audio {
         let number = self.next_number;
         self.settle_devices();
         self.settle_links();
+        self.retire();
         self.hide();
         if self.next_number == number {
             // Nothing is missing, so nothing was refused the last time.
@@ -725,10 +753,22 @@ impl Audio {
 
     /// Apps that use JACK or PipeWire itself see all nodes, whatever their class
     /// says. The cards, and our own node with its many channels, are not theirs.
-    /// All of that goes with us, so nothing stays hidden after us.
+    /// These go with us, so nothing stays hidden after us.
+    ///
+    /// What is on no sound card, such as a loudspeaker with Bluetooth or in the
+    /// network, cannot be taken from the session manager. So nobody sees it, and
+    /// `--put-back` shows it again.
     fn hide(&mut self) {
         let ours = self.filter.as_ref().and_then(Filter::node);
-        let node = |id: u32| Some(id) == ours || self.prop(id, "node.name").starts_with(TAKEN);
+        let others: BTreeSet<u32> = [DeviceDirection::Input, DeviceDirection::Output]
+            .into_iter()
+            .flat_map(|direction| self.hardware(direction))
+            .collect();
+        if others.iter().any(|&id| !self.prop(id, "node.name").starts_with(TAKEN)) && !self.noted_hidden {
+            self.noted_hidden = true;
+            Note::Hidden.write();
+        }
+        let node = |id: u32| Some(id) == ours || others.contains(&id);
         let nodes = self.nodes.keys().copied().filter(|&id| node(id));
         let ports = self.ports.iter().filter(|(_, port)| node(port.node)).map(|(&id, _)| id);
         let hidden: BTreeSet<u32> = nodes.chain(ports).collect();
@@ -741,15 +781,75 @@ impl Audio {
         }
     }
 
+    /// Sends whoever uses a device with an old title to the one with the new title,
+    /// once that is connected.
+    fn retire(&mut self) {
+        if self.retiring.is_empty() || !self.ready() {
+            return;
+        }
+        let Some(pairs) = self.retired() else { return };
+        let mut moves = Vec::new();
+        for (before, new) in pairs {
+            for ((stream, key), value) in &self.targets {
+                let (was, is) = if key == "target.object" {
+                    (self.prop(before, "object.serial").to_string(), self.prop(new, "object.serial").to_string())
+                } else {
+                    (before.to_string(), new.to_string())
+                };
+                if *value == was {
+                    moves.push((*stream, key.clone(), is));
+                }
+            }
+        }
+        for (_, metadata) in self.metadata.values() {
+            for (stream, key, value) in &moves {
+                metadata.set_property(*stream, key, Some("Spa:Id"), Some(value));
+            }
+        }
+        // What is there without having been sent there finds the new one by its name.
+        self.retiring.clear();
+    }
+
+    /// The devices with an old title, each with the one that takes its place. None
+    /// if one of those is not connected yet.
+    fn retired(&self) -> Option<Vec<(u32, u32)>> {
+        let mut pairs = Vec::new();
+        for old in &self.retiring {
+            let name = old.made.of.iter().find(|(key, _)| *key == "node.name").map(|(_, name)| name.as_str());
+            let mut all: Vec<u32> = self.nodes.keys().copied().filter(|&id| Some(self.prop(id, "node.name")) == name).collect();
+            all.sort_by_key(|&id| self.serial(id));
+            let new = all.pop()?;
+            if all.is_empty() || !self.is_connected(new) {
+                return None;
+            }
+            pairs.extend(all.into_iter().map(|before| (before, new)));
+        }
+        Some(pairs)
+    }
+
+    /// Whether all channels of one of our own devices are linked with us.
+    fn is_connected(&self, node: u32) -> bool {
+        let linked = |port: u32| self.links.keys().any(|&(from, to)| from == port || to == port);
+        let direction = if self.prop(node, "media.class") == "Audio/Sink" { DeviceDirection::Input } else { DeviceDirection::Output };
+        let ports = self.channels(node, direction);
+        !ports.is_empty() && ports.into_iter().all(linked)
+    }
+
+    /// Goes up with every object, and is never used again.
+    fn serial(&self, id: u32) -> u64 {
+        self.prop(id, "object.serial").parse().unwrap_or(0)
+    }
+
     fn settle_devices(&mut self) {
         let mut wanted: BTreeMap<String, Vec<(&'static str, String)>> = BTreeMap::new();
         for want in &self.wants {
             let Endpoint::Own { direction, name, channels } = &want.endpoint else { continue };
+            let title = &want.title;
             let node = own_node(*direction, name);
             let of = vec![
                 ("factory.name", "support.null-audio-sink".into()),
                 ("node.name", node.clone()),
-                ("node.description", name.clone()),
+                ("node.description", title.clone()),
                 ("media.class", if *direction == DeviceDirection::Input { "Audio/Sink" } else { "Audio/Source/Virtual" }.into()),
                 ("audio.channels", channels.to_string()),
                 ("audio.position", positions(*channels).into()),
@@ -776,7 +876,15 @@ impl Audio {
                 wanted.insert(line.node_name(), hardware_node(line, form));
             }
         }
-        self.devices.retain(|name, node| wanted.get(name) == Some(&node.made.of));
+        for (name, node) in std::mem::take(&mut self.devices) {
+            match wanted.get(&name) {
+                Some(of) if *of == node.made.of => drop(self.devices.insert(name, node)),
+                // Only the title is another. PipeWire cannot change that, so there
+                // is a new device in its place, and nobody is to notice.
+                Some(of) if name.starts_with(OWN) && same_but_title(of, &node.made.of) => self.retiring.push(node),
+                _ => {}
+            }
+        }
         for (name, of) in wanted {
             if !self.devices.contains_key(&name)
                 && let Some(made) = self.make::<pw::node::Node>("adapter", of) {
@@ -841,7 +949,7 @@ impl Audio {
                 }
             }
         }
-        if self.ready() {
+        if self.ready() && self.retired().is_some() {
             self.links.retain(|link, _| wanted.contains(link));
         }
     }
@@ -865,45 +973,102 @@ impl Audio {
     }
 }
 
-/// Leaves rate and buffer size to PipeWire again, after a core that could not.
-pub fn free_clock() {
-    let free = || -> Result<(), pw::Error> {
+/// Connects for a moment, to undo what a core left behind. `each` gets everything
+/// there is in PipeWire, and `then` runs once it has seen all of it.
+fn visit(each: impl Fn(&pw::registry::RegistryRc, &GlobalObject<&DictRef>) + 'static, then: impl FnOnce()) {
+    let visit = || -> Result<(), pw::Error> {
         pw::init();
         let main = pw::main_loop::MainLoopRc::new(None)?;
         let context = pw::context::ContextRc::new(&main, None)?;
         let core = context.connect_rc(None)?;
         let registry = core.get_registry_rc()?;
-        let found = Rc::new(std::cell::RefCell::new(None));
         let _listener = registry
             .add_listener_local()
             .global({
-                let (registry, found) = (registry.clone(), found.clone());
-                move |global| {
-                    let name = global.props.and_then(|p| p.get("metadata.name"));
-                    if global.type_ == ObjectType::Metadata && name == Some("settings") {
-                        *found.borrow_mut() = registry.bind::<pw::metadata::Metadata, _>(global).ok();
-                    }
-                }
+                let registry = registry.clone();
+                move |global| each(&registry, global)
             })
             .register();
-        // It may be PipeWire that has crashed. Then there is nothing to undo.
-        let turn = |until: Instant, done: &dyn Fn() -> bool| {
-            while !done() && Instant::now() < until {
+        let turn = || -> Result<(), pw::Error> {
+            let reached = Rc::new(std::cell::Cell::new(None));
+            let _listener = core
+                .add_listener_local()
+                .done({
+                    let reached = reached.clone();
+                    move |_, seq| reached.set(Some(seq))
+                })
+                .register();
+            let last = core.sync(0)?;
+            // It may be PipeWire that has crashed. Then there is nothing to undo.
+            let until = Instant::now() + Duration::from_secs(1);
+            while reached.get() != Some(last) && Instant::now() < until {
                 main.loop_().iterate(pw::loop_::Timeout::Finite(Duration::from_millis(20)));
             }
+            Ok(())
         };
-        turn(Instant::now() + Duration::from_secs(1), &|| found.borrow().is_some());
-        if let Some(clock) = &*found.borrow() {
+        turn()?;
+        then();
+        turn()
+    };
+    if let Err(error) = visit() {
+        eprintln!("PipeWire could not be put back as it was: {error}");
+    }
+}
+
+/// Leaves rate and buffer size to PipeWire again, after a core that could not.
+pub fn free_clock() {
+    let found = Rc::new(std::cell::RefCell::new(None));
+    let each = {
+        let found = found.clone();
+        move |registry: &pw::registry::RegistryRc, global: &GlobalObject<&DictRef>| {
+            let name = global.props.and_then(|p| p.get("metadata.name"));
+            if global.type_ == ObjectType::Metadata && name == Some("settings") {
+                *found.borrow_mut() = registry.bind::<pw::metadata::Metadata, _>(global).ok();
+            }
+        }
+    };
+    visit(each, || {
+        // The handles must not outlive the connection.
+        if let Some(clock) = found.take() {
             for key in ["clock.force-rate", "clock.force-quantum"] {
                 clock.set_property(0, key, None, Some("0"));
             }
-            turn(Instant::now() + Duration::from_millis(100), &|| false);
         }
-        Ok(())
+    });
+}
+
+/// Lets all apps see everything again that [`Audio::hide`] took from them.
+pub fn show_all() {
+    type Found = (Vec<pw::client::Client>, Vec<Permission>);
+    let found = Rc::new(std::cell::RefCell::new(Found::default()));
+    let each = {
+        let found = found.clone();
+        move |registry: &pw::registry::RegistryRc, global: &GlobalObject<&DictRef>| {
+            let (clients, things) = &mut *found.borrow_mut();
+            match global.type_ {
+                ObjectType::Client if global.props.and_then(|p| p.get("application.name")).is_some_and(sees_less) => {
+                    clients.extend(registry.bind::<pw::client::Client, _>(global));
+                }
+                // "All bits" takes an exception away, so that the usual rights count.
+                ObjectType::Node | ObjectType::Port => {
+                    things.push(Permission::new(global.id, PermissionFlags::from_bits_retain(u32::MAX)));
+                }
+                _ => {}
+            }
+        }
     };
-    if let Err(error) = free() {
-        eprintln!("The rate could not be given back: {error}");
-    }
+    visit(each, || {
+        let (clients, things) = found.take();
+        for client in clients {
+            client.update_permissions(&things);
+        }
+    });
+}
+
+/// The session manager has to know everything, and so do the tools that look for
+/// faults.
+fn sees_less(app: &str) -> bool {
+    !["WirePlumber", "pw-", "LivePatch"].iter().any(|knows| app.starts_with(knows))
 }
 
 /// What both kinds of objects that we make have in common.
@@ -955,6 +1120,10 @@ fn hardware_node(line: &Line, (rate, channels): (u32, u32)) -> Vec<(&'static str
         ("node.pause-on-idle", "true".into()),
         ("object.linger", "false".into()),
     ]
+}
+
+fn same_but_title(a: &[(&str, String)], b: &[(&str, String)]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a == b || (a.0 == b.0 && a.0 == "node.description"))
 }
 
 /// PipeWire writes into the name of a card that its usual channels do not fit

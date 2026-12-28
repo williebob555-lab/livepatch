@@ -14,6 +14,8 @@ use std::{env, fs};
 pub enum Note {
     /// PipeWire was told which rate or buffer size to use.
     Clock,
+    /// Apps were kept from seeing devices that are not ours.
+    Hidden,
     /// A card was unplugged while it was ours. The session manager does not
     /// notice that, and thinks that the card is a second one when it returns. It
     /// would call it so (`usb-MOTU_828.2`), and apps would not find it again.
@@ -25,6 +27,7 @@ impl Note {
         let folder = PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join("livepatch");
         Some(folder.join(match self {
             Self::Clock => "put-back-clock",
+            Self::Hidden => "put-back-hidden",
             Self::Unplugged => "put-back-cards",
         }))
     }
@@ -53,6 +56,10 @@ pub fn put_back() {
     if Note::Clock.is_there() {
         audio::free_clock();
         Note::Clock.remove();
+    }
+    if Note::Hidden.is_there() {
+        audio::show_all();
+        Note::Hidden.remove();
     }
     if Note::Unplugged.is_there() {
         // It then looks at all cards anew. Sound that plays goes on afterwards.

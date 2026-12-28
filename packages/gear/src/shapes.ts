@@ -130,23 +130,27 @@ export function fader(tint = '#26282a', travel = 60) {
   }), new THREE.MeshStandardMaterial({ color: tint, roughness: .48 }), 0, 4.2, 0), mesh(once('fl', () => new THREE.BoxGeometry(10.8, .3, .9)), m.white, 0, 12.75, 0));
   all.set = (v) => { cap.position.z = (.5 - v) * travel; }; all.set(.75); all.moving = cap; return all;
 }
-const contact = (m) => {
-  const all = new THREE.Group(); all.add(mesh(once('c1', () => lathe([[3.1, 0], [3.1, -20.4]].reverse(), 28)), m.gold), mesh(once('c2', () => lathe([[3.05, -21.6], [3.05, -20.4]], 28)), m.recess), mesh(once('c3', () => lathe([[0, -30.6], [.9, -30.2], [2.9, -27.6], [2.95, -26.8], [2.05, -24.6], [2.3, -23.4], [3.1, -22.6], [3.1, -21.6]], 28)), m.gold)); return all;
+/* How many rings part the tip from the sleeve: one for mono (TS), two for stereo (TRS). */
+const contact = (m, wide) => {
+  const all = new THREE.Group(); const low = wide > 1 ? -13.4 : -20.4;
+  if (wide > 1) all.add(mesh(once('c4', () => lathe([[3.05, -14.6], [3.05, -13.4]], 28)), m.recess), mesh(once('c5', () => lathe([[3.1, -20.4], [3.1, -14.6]], 28)), m.gold));
+  all.add(mesh(once(`c1${low}`, () => lathe([[3.1, 0], [3.1, low]].reverse(), 28)), m.gold), mesh(once('c2', () => lathe([[3.05, -21.6], [3.05, -20.4]], 28)), m.recess), mesh(once('c3', () => lathe([[0, -30.6], [.9, -30.2], [2.9, -27.6], [2.95, -26.8], [2.05, -24.6], [2.3, -23.4], [3.1, -22.6], [3.1, -21.6]], 28)), m.gold)); return all;
 };
-/* The tail of a plug, from y = 0 upwards: ring in the cable's colour, chuck and the sleeve that bends. */
-const relief = (m, tint) => {
+/* The tail of a plug, from y = 0 upwards: a ring in the cable's colour for each channel, up to three, chuck and the sleeve that bends. */
+const relief = (m, tint, wide) => {
   const all = new THREE.Group(), color = m.plastic(tint), soft = new THREE.MeshStandardMaterial({ color: tint, roughness: .62 }), ribs = [[6.1, 7.4]]; for (let k = 0; k < 5; k++) { const y = 8 + k * 2.6, r = 5.4 - k * .42; ribs.push([r, y], [r, y + 1.5], [r - .75, y + 1.7], [r - .75, y + 2.5]); } ribs.push([3.3, 21.4], [3, 21.8], [0, 21.8]);
-  all.add(mesh(once('r1', () => lathe([[7.25, 0], [7.4, .4], [7.4, 2.9], [7.25, 3.3]], 44)), color), mesh(once('r2', () => lathe([[7.2, 3.3], [7.1, 4], [6.2, 8], [5.6, 8.2]], 44)), m.shell), mesh(once('r3', () => lathe(ribs, 32)), soft)); all.ring = color; return all;
+  all.add(mesh(once('r2', () => lathe([[7.2, 3.3], [7.1, 4], [6.2, 8], [5.6, 8.2]], 44)), m.shell), mesh(once('r3', () => lathe(ribs, 32)), soft));
+  for (let k = 0; k < wide; k++) all.add(mesh(once('r1', () => lathe([[7.25, 0], [7.4, .4], [7.4, 2.9], [7.25, 3.3]], 44)), color, 0, -5.2 * k, 0)); all.ring = color; return all;
 };
 /** Straight: 43 mm of shell, then the relief. The cable leaves at `tail`, along the plug's own axis. */
-export function straightPlug(tint) {
-  const m = materials(), all = new THREE.Group(), end = relief(m, tint); end.position.y = 26; all.add(contact(m), end);
+export function straightPlug(tint, wide = 1) {
+  const m = materials(), all = new THREE.Group(), end = relief(m, tint, wide); end.position.y = 26; all.add(contact(m, wide), end);
   all.add(mesh(once('s1', () => { const g = lathe([[0, 0], [5, 0], [5, .9], [6.5, 1], [6.95, 1.7], [7.25, 14], [7.25, 19.4], [6.8, 19.8], [6.8, 20.6], [7.25, 21], [7.25, 22], [6.8, 22.4], [6.8, 23.2], [7.25, 23.6], [7.25, 26]], 48); return g; }), m.shell));
   all.ring = end.ring; return all;
 }
 /** Right-angled: a low head over the socket. The shell lies along +z, and so does the cable. */
-export function anglePlug(tint) {
-  const m = materials(), all = new THREE.Group(), end = relief(m, tint), arm = new THREE.Group(); arm.rotation.x = Math.PI / 2; arm.position.y = 8; end.position.y = 19; all.add(contact(m), arm);
+export function anglePlug(tint, wide = 1) {
+  const m = materials(), all = new THREE.Group(), end = relief(m, tint, wide), arm = new THREE.Group(); arm.rotation.x = Math.PI / 2; arm.position.y = 8; end.position.y = 19; all.add(contact(m, wide), arm);
   all.add(mesh(once('a1', () => lathe([[0, 0], [5, 0], [5, .8], [7.4, .9], [7.9, 1.6], [7.9, 13.2], [7.2, 14.6], [5.6, 15.1], [5.4, 14.7], [0, 14.7]], 48)), m.shell));
   arm.add(mesh(once('a2', () => lathe([[0, 0], [6.6, 0], [6.6, 9], [7.25, 10], [7.25, 13], [6.8, 13.4], [6.8, 14.2], [7.25, 14.6], [7.25, 19]], 44)), m.shell), end); all.ring = end.ring; return all;
 }

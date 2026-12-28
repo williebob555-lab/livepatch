@@ -103,6 +103,8 @@ function keyCap(): Built {
   all.add(solid(shapes.slab(9.8, 7.8, 2.8, 1.5, 0.8), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 })));
   return all;
 }
+/** The bands that say how many channels there are. */
+const bands = (wide: number) => Math.max(1, Math.min(3, wide));
 /** Travel of a fader in units. */
 export const FADER = 118;
 const RUBBER = new THREE.Color('#2c3034');
@@ -116,7 +118,8 @@ export class Stage {
   private readonly bodies = new Map<string, { key: string; group: THREE.Group }>();
   private readonly skins = new Map<LookName, THREE.Material>();
   private readonly controls: Record<'black' | 'white' | 'fader' | 'key' | 'foot' | 'lamp' | 'socket', Lot>;
-  private readonly plugged: Record<-1 | 0 | 1, Lot>;
+  /** By the bands on them, and then by the way they turn. */
+  private readonly plugged: Record<-1 | 0 | 1, Lot>[];
   private changed = true;
   private drawn = '';
   private kept = '';
@@ -144,15 +147,15 @@ export class Stage {
       lamp: new Lot(shapes.lamp('#ff9a2e'), 60),
       socket: new Lot(turned(shapes.socket(true), 'z', -Math.PI / 2), 240),
     };
-    const angled = (side: -1 | 1) => {
+    const angled = (side: -1 | 1, wide: number) => {
       const one = new THREE.Group();
-      const plug = shapes.anglePlug('#ffffff');
+      const plug = shapes.anglePlug('#ffffff', wide);
       plug.rotation.y = (side * Math.PI) / 2;
       one.add(plug);
       return new Lot(turned(one, 'x', Math.PI / 2), 400, true);
     };
-    this.plugged = { [-1]: angled(-1), 0: new Lot(turned(shapes.straightPlug('#ffffff'), 'x', Math.PI / 2), 400, true), 1: angled(1) };
-    for (const lot of [...Object.values(this.controls), ...Object.values(this.plugged)]) this.scene.add(lot.group);
+    this.plugged = [1, 2, 3].map((wide) => ({ [-1]: angled(-1, wide), 0: new Lot(turned(shapes.straightPlug('#ffffff', wide), 'x', Math.PI / 2), 400, true), 1: angled(1, wide) }));
+    for (const lot of [...Object.values(this.controls), ...this.plugged.flatMap((q) => Object.values(q))]) this.scene.add(lot.group);
   }
 
   /** `lifted` is in the hand, and hangs above the others. */
@@ -193,9 +196,9 @@ export class Stage {
     const key = JSON.stringify(list);
     if (key === this.plugs_) return;
     this.plugs_ = key;
-    const lots = Object.values(this.plugged);
+    const lots = this.plugged.flatMap((q) => Object.values(q));
     for (const lot of lots) lot.begin();
-    for (const p of list) this.plugged[p.turn].add({ x: p.x * MM, y: 17 + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
+    for (const p of list) this.plugged[bands(p.wide) - 1]![p.turn].add({ x: p.x * MM, y: 17 + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
     for (const lot of lots) lot.end();
     this.changed = true;
   }
@@ -438,8 +441,13 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
       }
       for (const [x0, y0, x1, y1] of g.rules) line(x0, y0, x1, y1, 1);
       for (const s of g.sockets) {
-        // An arrow at every socket: which way the sound goes.
-        const [ox, oy] = [s.x - s.dx * 9, s.y - s.dy * 9];
+        // An arrow at every socket: which way the sound goes. Before it as many bars as the plug has bands.
+        const [ox, oy] = [s.x - s.dx * 15, s.y - s.dy * 15];
+        for (let i = 0; i < (s.wide ? bands(s.wide) : 0); i++) {
+          const near = 3.1 + 3.4 * i;
+          const [bx, by] = [s.x - s.dx * near, s.y - s.dy * near];
+          pen.fillRect(bx - (s.dx ? 0.9 : 5), by - (s.dx ? 5 : 0.9), s.dx ? 1.8 : 10, s.dx ? 10 : 1.8);
+        }
         const k = s.output ? 1 : -1;
         const [ux, uy] = [s.dx * k * 4, s.dy * k * 4];
         pen.beginPath();

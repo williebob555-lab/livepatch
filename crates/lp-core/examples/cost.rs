@@ -1,6 +1,7 @@
 //! What a mixer costs: `cargo run --release -p lp-core --example cost`.
 //! In percent of one processor core, at 96 kHz with 256 samples at a time.
 
+use lp_core::names::Names;
 use lp_core::compile::{Effects, Endpoint, compile};
 use lp_core::kinds::Kinds;
 use lp_graph::Graph;
@@ -51,7 +52,7 @@ fn cost(kinds: &Kinds, channels: usize, mixes: usize, modules: &[&str]) -> f64 {
     let patch: Patch =
         serde_json::from_value(json!({ "format": "livepatch", "version": 1, "blocks": blocks, "cables": cables })).unwrap();
     let (mut graph, mut renderer) = Graph::new(RATE);
-    let compiled = compile(&patch, kinds, &mut Effects::default(), |_, endpoint| match endpoint {
+    let compiled = compile(&patch, kinds, &Names::default(), &mut Effects::default(), |_, endpoint| match endpoint {
         Endpoint::Hardware { channels, .. } => Some(channels[0]),
         Endpoint::Own { .. } => None,
     });

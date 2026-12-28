@@ -33,9 +33,11 @@ interface Curve {
 
 /** The radius that a cable takes in a turn when nothing else counts, and the least it can take. */
 const EASY = 95;
-const LEAST = 58;
+const LEAST = 42;
+/** The same for a longer cable, as a share of its way. */
+const SPREAD = 0.6;
 const REACH = [45, 95, 180, 310, 520];
-const COST = { angle: 55, behind: 1.6, free: 90, hit: 2500 };
+const COST = { angle: 55, behind: 1.6, free: 90, hit: 2500, loop: 1500, wall: 700 };
 
 /** The line through a plug, from the jack to where the cable begins. */
 export function limb(e: End, turn: Turn): Path {
@@ -53,8 +55,8 @@ function exit(e: End, turn: Turn): End {
 }
 function curve(p: End, q: End, a: number, b: number, n: number): Path {
   const long = Math.hypot(q.x - p.x, q.y - p.y);
-  // No cable lies dead straight: it gives a little, towards the lower edge.
-  const slack = long ? (Math.min(20, long * 0.05) * Math.abs(q.x - p.x)) / long : 0;
+  // No cable lies dead straight: it gives a little, towards the lower edge, and a long one more than a short one.
+  const slack = long ? (Math.min(110, (long * long) / (long + 250) * 0.18) * Math.abs(q.x - p.x)) / long : 0;
   return Array.from({ length: n + 1 }, (_, i) => {
     const t = i / n;
     const u = 1 - t;
@@ -67,9 +69,10 @@ function curve(p: End, q: End, a: number, b: number, n: number): Path {
 }
 const inBox = (b: Box, x: number, y: number, more = 0) => x > b.x - more && x < b.x + b.w + more && y > b.y - more && y < b.y + b.h + more;
 
-function price(path: Path, boxes: Box[]): number {
+function price(path: Path, boxes: Box[], easy: number): number {
   let cost = 0;
   let before = 0;
+  let turned = 0;
   for (let i = 1; i < path.length; i++) {
     const [ax, ay] = path[i - 1]!;
     const [bx, by] = path[i]!;
@@ -84,19 +87,24 @@ function price(path: Path, boxes: Box[]): number {
       const [ox, oy] = path[i - 2]!;
       const turn = Math.abs(Math.atan2((ax - ox) * (by - ay) - (ay - oy) * (bx - ax), (ax - ox) * (bx - ax) + (ay - oy) * (by - ay)));
       const mid = (l + before) / 2;
-      cost += (EASY * EASY * turn * turn) / mid;
+      turned += turn;
+      cost += (easy * easy * turn * turn) / mid;
       const tight = (LEAST * turn) / mid - 1;
-      if (tight > 0) cost += mid * tight * (12 + 10 * tight);
+      if (tight > 0) cost += mid * tight * (24 + 24 * tight);
     }
     before = l;
   }
-  return cost;
+  // Once around, and a little more, is enough for any two plugs. Beyond that it is a loop.
+  return cost + Math.max(0, turned - Math.PI * 1.15) * COST.loop;
 }
 function best(p: End, q: End, boxes: Box[]): Curve {
   const near = boxes.filter((b) => b.x < Math.max(p.x, q.x) + 300 && b.x + b.w > Math.min(p.x, q.x) - 300 && b.y < Math.max(p.y, q.y) + 300 && b.y + b.h > Math.min(p.y, q.y) - 300);
   const most = Math.max(200, Math.hypot(p.x - q.x, p.y - q.y) * 1.2);
   const pieces = Math.min(64, Math.max(22, Math.round(most / 22)));
-  const ask = (a: number, b: number): Curve => ({ a, b, cost: price(curve(p, q, a, b, pieces), near) });
+  // The longer the way, the wider the bend: a bend of the same radius everywhere would leave a long cable straight
+  // in the middle and bent only at its ends.
+  const easy = Math.max(EASY, Math.hypot(p.x - q.x, p.y - q.y) * SPREAD);
+  const ask = (a: number, b: number): Curve => ({ a, b, cost: price(curve(p, q, a, b, pieces), near, easy) });
   let found: Curve = { a: 95, b: 95, cost: Infinity };
   for (const a of REACH) {
     for (const b of REACH) {
@@ -158,6 +166,9 @@ export class Lay {
       cost = t ? COST.angle : 0;
       const mine = dots(limb(e, t));
       for (const [x, y] of mine) if (boxes.some((b) => inBox(b, x, y, x === e.x || y === e.y ? 0 : 6))) cost += COST.hit;
+      // Right before a wall the cable of a straight plug has no room to turn.
+      const [fx, fy] = [e.x + e.dx * (PLUG + 60), e.y + e.dy * (PLUG + 60)];
+      if (!t && boxes.some((b) => inBox(b, fx, fy))) cost += COST.wall;
       if (t) for (const [other, q] of jacks) if (other !== jack && !at.has(other) && mine.some(([x, y]) => Math.hypot(x - q.x - q.dx * 14, y - q.y - q.dy * 14) < 26)) cost += COST.free;
       stands.set(key, cost);
       return cost;

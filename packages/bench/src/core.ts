@@ -11,6 +11,8 @@ export class Mirror {
   up = false;
   levels: Float32Array = new Float32Array(0);
   private layout: LevelsLayout | null = null;
+  /** The channels in each cable. */
+  wide = new Map<string, number>();
   private index = indexLayout({ id: 0, cables: [], meters: [], readings: [], params: [] });
   private revision = 0;
   private waiting: { revision: number; go: () => void }[] = [];
@@ -55,6 +57,7 @@ export class Mirror {
   private arrange(layout: LevelsLayout): void {
     this.layout = layout;
     this.index = indexLayout(layout);
+    this.wide = new Map(layout.cables.map((c) => [c.cable, c.channels]));
     this.levels = new Float32Array(0);
   }
   private event(e: Event): void {
@@ -75,7 +78,10 @@ export class Mirror {
     } else if (e.event === 'status') {
       this.status = e.status;
       this.changed('status');
-    } else if (e.event === 'layout') this.arrange(e.layout);
+    } else if (e.event === 'layout') {
+      this.arrange(e.layout);
+      this.changed('patch');
+    }
     this.waiting = this.waiting.filter((w) => w.revision > this.revision || (w.go(), false));
   }
 

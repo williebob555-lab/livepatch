@@ -1,5 +1,6 @@
 //! EQ, Compressor and Noise Gate, measured.
 
+use lp_core::names::Names;
 use lp_core::compile::{Effects, Endpoint, compile, param_place, readings, travel};
 use lp_core::document::{apply, fit, find_param};
 use lp_core::kinds::Kinds;
@@ -43,7 +44,7 @@ impl Bench {
         .unwrap();
         assert!(fit(patch.clone(), &kinds).unwrap().1.is_empty());
         let (mut graph, renderer) = Graph::new(rate);
-        let compiled = compile(&patch, &kinds, &mut Effects::default(), |_, endpoint| match endpoint {
+        let compiled = compile(&patch, &kinds, &Names::default(), &mut Effects::default(), |_, endpoint| match endpoint {
             Endpoint::Hardware { channels, .. } => Some(channels[0]),
             Endpoint::Own { .. } => None,
         });
@@ -311,7 +312,7 @@ fn another_patch_does_not_keep_the_effects_of_the_last() {
     let mut names = Vec::new();
     for kind in ["eq", "compressor"] {
         let bench = Bench::new(kind, 48_000);
-        let compiled = compile(&bench.patch, &bench.kinds, &mut effects, |_, _| Some(0));
+        let compiled = compile(&bench.patch, &bench.kinds, &Names::default(), &mut effects, |_, _| Some(0));
         for (_, node) in readings(&bench.patch, &bench.kinds) {
             let lp_graph::What::Effect(effect) = &compiled.wiring.nodes[&node].what else { panic!() };
             assert_eq!(effect.params()[0].id, bench.kinds.get(kind).unwrap().params[0].id);

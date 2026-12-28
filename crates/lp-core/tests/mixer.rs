@@ -1,5 +1,6 @@
 //! The mixer as it sounds, through the patch, the wiring and the graph.
 
+use lp_core::names::Names;
 use lp_core::compile::{Effects, Endpoint, compile, param_place, tap, travel};
 use lp_core::document::{apply, fit, find_param};
 use lp_core::kinds::Kinds;
@@ -75,7 +76,7 @@ impl Desk {
     }
 
     fn wire(&mut self) -> lp_graph::Layout {
-        let compiled = compile(&self.patch, &self.kinds, &mut self.effects, |_, endpoint| match endpoint {
+        let compiled = compile(&self.patch, &self.kinds, &Names::default(), &mut self.effects, |_, endpoint| match endpoint {
             Endpoint::Hardware { channels, .. } => Some(channels[0]),
             Endpoint::Own { .. } => None,
         });

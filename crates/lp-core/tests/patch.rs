@@ -1,6 +1,7 @@
 //! Edits and what becomes of them, without PipeWire. The kinds in here are only
 //! for these tests, and no blocks of LivePatch.
 
+use lp_core::names::Names;
 use lp_core::compile::{Compiled, Effects, compile};
 use lp_core::document::{apply, fit};
 use lp_core::kinds::{KindOf, Kinds};
@@ -169,7 +170,7 @@ fn studio() -> Vec<Edit> {
 
 fn compiled(patch: &Patch) -> Compiled {
     let mut next = 0;
-    compile(patch, &kinds(), &mut Effects::default(), |_, endpoint| {
+    compile(patch, &kinds(), &Names::default(), &mut Effects::default(), |_, endpoint| {
         next += endpoint.channels();
         Some(next - endpoint.channels())
     })
@@ -238,7 +239,7 @@ fn every_strip_gets_the_module() {
     let mut patch = Patch::default();
     apply(&mut patch, &kinds, &studio()).unwrap();
     apply(&mut patch, &kinds, &[module("comp", 0)]).unwrap();
-    let Compiled { wiring, endpoints, awake } = compiled(&patch);
+    let Compiled { wiring, endpoints, awake, .. } = compiled(&patch);
     // 3 ends, the desk, and for each strip its start and two modules.
     assert_eq!(wiring.nodes.len(), 3 + 1 + 2 * 3);
     assert_eq!(endpoints.len(), 3);
@@ -477,7 +478,7 @@ fn devices_are_called_like_their_blocks() {
         })
         .collect();
     names.sort();
-    assert_eq!(names, ["Music", "Music", "music 2"]);
+    assert_eq!(names, ["music", "music", "music 2"]);
 }
 
 #[test]
@@ -498,4 +499,27 @@ fn hardware_to_hardware_runs_by_itself() {
     let compiled = compiled(&patch);
     assert!(compiled.awake);
     assert!(compiled.wiring.nodes.values().any(|n| matches!(n.what, What::Playback { channels: 2, .. })));
+}
+
+#[test]
+fn a_renamed_device_stays_the_same_to_apps() {
+    let app = |name: &str| serde_json::from_value(serde_json::json!({ "kind": "app-in", "name": name })).unwrap();
+    let patch = |blocks: &[(&str, &str)]| Patch {
+        blocks: blocks.iter().map(|(id, name)| (id.to_string(), app(name))).collect(),
+        ..Default::default()
+    };
+    let first = patch(&[("a", "Audio In"), ("b", "Chat")]);
+    let renamed = patch(&[("a", "Music"), ("b", "Chat")]);
+    let names = Names::default().follow(&first, &renamed);
+    assert_eq!(names.of("app-in", "Music"), "audio in");
+    assert_eq!(names.of("app-in", "Chat"), "chat");
+    // A new one with the old name is another device.
+    assert_eq!(names.of("app-in", "Audio In"), "audio in-2");
+    assert_eq!(names.of("app-out", "Audio In"), "audio in");
+    // Two that change their names with each other.
+    let swapped = names.follow(&renamed, &patch(&[("a", "Chat"), ("b", "Music")]));
+    assert_eq!((swapped.of("app-in", "Chat"), swapped.of("app-in", "Music")), ("audio in".into(), "chat".into()));
+    // And back: nothing is left to remember.
+    let back = names.follow(&renamed, &first);
+    assert_eq!(back, Names::default());
 }

@@ -24,6 +24,8 @@ export interface Socket {
   dx: number;
   dy: number;
   output: boolean;
+  /** Channels, where they are known: 1 is mono, 2 is stereo. */
+  wide?: number;
 }
 export interface Word {
   text: string;
@@ -71,6 +73,8 @@ export interface Plug {
   color: Rgb;
   /** 0 is straight. A right-angled one has its cable to the left (1) or the right (-1), seen along the plug. */
   turn: -1 | 0 | 1;
+  /** Channels. One coloured band for mono, two for stereo, three for more. */
+  wide: number;
   /** Above the bench, in millimetres. */
   high: number;
 }

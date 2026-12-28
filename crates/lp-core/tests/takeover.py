@@ -72,13 +72,22 @@ def main():
     home = plays_into()
     print('plays into', home)
 
+    # As a loudspeaker in the network is to PipeWire: no sound card.
+    speaker = subprocess.Popen(['pw-cli', '-m', 'create-node', 'adapter', '{ factory.name=support.null-audio-sink '
+                                'node.name=raop_sink.speaker node.description=Speaker media.class=Audio/Sink '
+                                'node.network=true audio.position=[FL FR] priority.session=100 }'],
+                               stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    check('there is a network speaker', until(lambda: 'raop_sink.speaker' in visible(), 5), True)
+    before = visible()
+
     core = Core()
     patch(core)
     check('only LivePatch\'s devices are left', until(lambda: visible() == OURS, 10) or visible(), True)
     check('what plays has moved over', until(lambda: plays_into() == [OURS[1]], 5) or plays_into(), True)
     devices = Core(start=False).welcome['devices']
     print([(d['id'], d['name'], len(d['channels']), d['isDefault']) for d in devices])
-    check('the core has both cards with all channels', until(lambda: len(Core(start=False).welcome['devices']) == 8, 10), True)
+    check('the core has both cards with all channels', until(lambda: len(Core(start=False).welcome['devices']) == 9, 10), True)
+    check('the network speaker is one of them', 'raop_sink.speaker' in [d['id'] for d in Core(start=False).welcome['devices']], True)
     check('there is nothing to complain about', Core.status()['problems'], [])
     check('sound goes out through the card and comes in again', until(lambda: min(flows(core)) > 0.4, 15) or flows(core), True)
     print(Core.status(), flows(core))
@@ -106,27 +115,22 @@ def main():
     until(lambda: visible() == OURS, 10)
     check('it still sounds', until(lambda: min(flows(core)) > 0.4, 15) or flows(core), True)
     plug('unbind')
-    check('a card that is unplugged is gone', until(lambda: len(Core(start=False).welcome['devices']) == 4, 10), True)
+    check('a card that is unplugged is gone', until(lambda: len(Core(start=False).welcome['devices']) == 5, 10), True)
     print(Core.status()['problems'])
     plug('bind')
     seen = set()
-    check('and is there again', until(lambda: seen.update(visible()) or len(Core(start=False).welcome['devices']) == 8, 10), True)
-    check('nobody else ever saw it', sorted(seen), OURS)
+    check('and is there again', until(lambda: seen.update(visible()) or len(Core(start=False).welcome['devices']) == 9, 10), True)
+    # A program that has just started may see the speaker for a moment, until it is hidden from it.
+    check('nobody else ever saw it', sorted(seen - {'raop_sink.speaker'}), OURS)
     check('the clock can be set', core.ask('setSettings', settings={'rate': 48000, 'quantum': 512}).keys() >= {'ok'}, True)
     until(lambda: "'512'" in sh('pw-metadata', '-n', 'settings', '0', 'clock.force-quantum'))
     check('and it sounds again', until(lambda: min(flows(core)) > 0.4, 15) or flows(core), True)
     end(core, signal.SIGKILL)
     clock = sh('pw-metadata', '-n', 'settings')
     check('the clock is PipeWire\'s again', [what for what in ('rate', 'quantum') if f"clock.force-{what}' value:'0'" not in clock], [])
-    import threading
-    def dbg():
-        time.sleep(20)
-        os.system('ps ax -o pid,stat,wchan:20,args | grep -v "\\["; busctl --user list --no-legend | grep Res; timeout 5 pactl list short sinks; echo pactl $?; timeout 5 pw-link -o | head -5')
-        for p in sh('pgrep','pipewire').split() + sh('pgrep','wireplumber').split(): os.system(f'cat /proc/{p}/comm /proc/{p}/task/*/stack')
-    threading.Thread(target=dbg, daemon=True).start()
     check('at the end everything is back', until(lambda: visible() == before, 15) or visible(), True)
     check('and what plays is where it was', until(lambda: plays_into() == home, 5) or plays_into(), True)
-    player.kill()
+    player.kill(), speaker.kill()
     print('ALL OK' if not system.failures else f'{system.failures} FAILED')
 
 

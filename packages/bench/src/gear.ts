@@ -1,6 +1,6 @@
 /* What each block looks like. Everything about its controls comes from the core's catalog. */
 import { FADER, GRID, LOOKS, rgb, type Gear, type LookName, type Rgb, type Socket, type Word } from '@livepatch/gear';
-import { toTravel, type Block, type Device, type Param } from '@livepatch/protocol';
+import { toTravel, type Block, type Device, type Param, type Source, type Target } from '@livepatch/protocol';
 import type { Mirror } from './core.ts';
 
 /** The eight blocks, in the order of the list to add from. */
@@ -90,6 +90,23 @@ export const deviceOf = (b: Block, devices: Device[]) => {
 };
 export const channelsOf = (b: Block) => (b.config?.['channels'] as number[] | undefined) ?? [1, 2];
 
+/** The channels of a jack, where they are known. An effect and a strip have as many as what is plugged in. */
+export function wideOf(m: Mirror, jack: string): number | undefined {
+  const [id, port] = [jack.slice(0, jack.indexOf(':')), jack.slice(jack.indexOf(':') + 1)];
+  const b = m.patch.blocks[id];
+  if (!b) return undefined;
+  if (b.kind === 'app-in' || b.kind === 'app-out') return (b.config?.['channels'] as number | undefined) ?? 2;
+  if (b.kind === 'hardware-in' || b.kind === 'hardware-out') return channelsOf(b).length || undefined;
+  const mix = b.mixes?.find((q) => port === `mix.${q.id}/out`);
+  if (mix) return mix.channels;
+  const strip = b.kind === 'mixer' ? port : null;
+  const at = (q: Source | Target) => 'port' in q && q.block === id && (strip === null || q.port === strip);
+  const cables = Object.entries(m.patch.cables);
+  const into = cables.filter(([, c]) => at(c.to));
+  const wide = Math.max(0, ...(into.length ? into : cables.filter(([, c]) => at(c.from))).map(([k]) => m.wide.get(k) ?? 0));
+  return wide || undefined;
+}
+
 /** Every piece of gear on the bench. */
 export function pieces(m: Mirror): Piece[] {
   const units = new Map<string, [string, Block][]>();
@@ -98,7 +115,9 @@ export function pieces(m: Mirror): Piece[] {
     const unit = unitOf(id, b);
     units.set(unit, [...(units.get(unit) ?? []), [id, b]]);
   }
-  return [...units].map(([id, list]) => piece(m, id, list));
+  const all = [...units].map(([id, list]) => piece(m, id, list));
+  for (const s of all.flatMap((p) => p.sockets)) s.wide = wideOf(m, s.id);
+  return all;
 }
 /** The piece of gear that these blocks are, also when they are not in the patch yet. */
 export function piece(m: Mirror, id: string, blocks: [string, Block][]): Piece {
@@ -139,7 +158,7 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   for (const port of kind?.ports ?? []) {
     const out = port.direction === 'out';
     p.sockets.push(socket(`${id}:${port.id}`, out ? p.w : 0, middle, out ? 1 : -1, 0, out));
-    p.words.push(word(p, out ? 'OUT' : 'IN', out ? p.w - 17 : 17, middle, 8.5, { align: out ? 'right' : 'left' }));
+    p.words.push(word(p, out ? 'OUT' : 'IN', out ? p.w - 21 : 21, middle, 8, { align: out ? 'right' : 'left' }));
   }
   if (app) {
     p.meters.push({ id: 'level', x: b.kind === 'app-in' ? 20 : 52, y: 42, w: 128, h: 36, upright: false });

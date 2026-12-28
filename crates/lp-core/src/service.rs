@@ -7,6 +7,7 @@ use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, par
 use crate::document::{self, find_param, problem};
 use crate::kinds::Kinds;
 use crate::server::{Client, FromClient};
+use crate::names::Names;
 use crate::files;
 use lp_graph::{Graph, GraphError};
 use lp_protocol::*;
@@ -49,11 +50,13 @@ struct Window {
 struct Place {
     endpoint: Endpoint,
     first: usize,
+    title: String,
 }
 
 pub struct Service {
     kinds: Kinds,
     patch: Patch,
+    names: Names,
     revision: u32,
     settings: Settings,
     effects: Effects,
@@ -106,6 +109,7 @@ impl Service {
         let mut service = Self {
             kinds,
             patch: Patch::default(),
+            names: Names::default(),
             revision: 0,
             settings: Settings::default(),
             effects: Effects::default(),
@@ -304,7 +308,8 @@ impl Service {
         let mut patch = self.patch.clone();
         let undo = document::apply(&mut patch, &self.kinds, &edits)?;
         if edits.iter().any(changes_structure) {
-            self.adopt(patch)?;
+            let names = self.names.follow(&self.patch, &patch);
+            self.adopt(patch, names)?;
         } else {
             self.patch = patch;
             edits.iter().for_each(|edit| self.turn(edit));
@@ -320,7 +325,8 @@ impl Service {
 
     fn load(&mut self, patch: Patch) -> Result<Answer, Problem> {
         let (patch, left_out) = document::fit(patch, &self.kinds)?;
-        self.adopt(patch)?;
+        // Blocks of another patch are other blocks, also with the same ids.
+        self.adopt(patch, self.names.clone())?;
         self.revision += 1;
         self.save.within(Duration::from_secs(1));
         let revision = self.revision;
@@ -349,16 +355,16 @@ impl Service {
     }
 
     /// Makes `patch` the one that sounds. Nothing changes if that is not possible.
-    fn adopt(&mut self, patch: Patch) -> Result<(), Problem> {
+    fn adopt(&mut self, patch: Patch, names: Names) -> Result<(), Problem> {
         let mut effects = self.effects.clone();
         let mut places = self.places.clone();
         places.extend(self.leaving.clone());
-        let compiled = compile(&patch, &self.kinds, &mut effects, |node, endpoint| {
+        let compiled = compile(&patch, &self.kinds, &names, &mut effects, |node, endpoint| {
             if let Some(place) = places.get(node) {
                 return Some(place.first);
             }
             let first = gap(&places, endpoint)?;
-            places.insert(node.into(), Place { endpoint: endpoint.clone(), first });
+            places.insert(node.into(), Place { endpoint: endpoint.clone(), first, title: String::new() });
             Some(first)
         });
         let channels = self.graph.set(compiled.wiring.clone()).map_err(|error| match error {
@@ -367,6 +373,12 @@ impl Service {
         })?;
         (self.places, self.leaving) =
             places.into_iter().partition(|(node, _)| compiled.endpoints.contains_key(node));
+        for (node, title) in &compiled.titles {
+            if let Some(place) = self.places.get_mut(node) {
+                place.title.clone_from(title);
+            }
+        }
+        self.names = names;
         self.patch = patch;
         self.effects = effects;
         self.compiled = compiled;
@@ -490,6 +502,7 @@ impl Service {
         let want = |place: &Place| Want {
             endpoint: place.endpoint.clone(),
             first: place.first,
+            title: place.title.clone(),
         };
         let wants = self.places.values().chain(self.leaving.values()).map(want).collect();
         if let Err(error) = audio.want(wants, self.compiled.awake) {
@@ -576,6 +589,7 @@ impl Service {
             self.settings = if possible(settings) { settings } else { Settings::default() };
         }
         self.real = files::load(&folder.join("defaults.json")).unwrap_or_default();
+        let names = files::load(&folder.join("names.json")).unwrap_or_default();
         let path = folder.join("patch.json");
         let Some(patch) = files::load::<Patch>(&path) else { return };
         // Version 1 was only made by the test packages before the workspace. Its
@@ -583,8 +597,9 @@ impl Service {
         if patch.version < 2 {
             return files::put_aside(&path, "it comes from a test version");
         }
+        self.names.clone_from(&names);
         let taken = document::fit(patch, &self.kinds).and_then(|(patch, left_out)| {
-            self.adopt(patch)?;
+            self.adopt(patch, names)?;
             Ok(left_out)
         });
         match taken {
@@ -599,6 +614,7 @@ impl Service {
         let Some(folder) = &self.folder else { return };
         let patch = files::save(&folder.join("patch.json"), &self.patch);
         let result = patch.and_then(|()| files::save(&folder.join("settings.json"), &self.settings))
+            .and_then(|()| files::save(&folder.join("names.json"), &self.names))
             .and_then(|()| files::save(&folder.join("defaults.json"), &self.real));
         let why = result.err().map(|error| format!("The patch could not be saved in {}: {error}", folder.display()));
         if let Some(why) = &why {

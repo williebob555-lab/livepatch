@@ -35,7 +35,7 @@ type Under =
 
 const WHITE = rgb('#ffffff');
 /** What stays free before a jack: enough for a right-angled plug, and for a new block enough for a straight one. */
-const ROOM = 60;
+const ROOM = 75;
 const WIDE = 160;
 const GREY = rgb('#9aa4b0');
 const FIRST = 'livepatch.first-patch';
@@ -207,6 +207,7 @@ function start(host: HTMLElement, core: Core, again: () => void): () => void {
     const wire = wires.get(id)!;
     return [wire.from, wire.to].some((s) => 'jack' in s && sockets.get(s.jack)?.piece.id === piece.id);
   };
+  const wide = (id: string, wire: Wire) => mirror.wide.get(id) ?? ('jack' in wire.from ? sockets.get(wire.from.jack)?.socket.wide : undefined) ?? 1;
   const tone = (wire: Wire) => {
     const from = 'jack' in wire.from ? sockets.get(wire.from.jack) : null;
     return from ? LOOKS[from.piece.look].cable : GREY;
@@ -244,7 +245,7 @@ function start(host: HTMLElement, core: Core, again: () => void): () => void {
           if (jack && taken.has(jack)) continue;
           if (jack) taken.add(jack);
           const up = jack && lifted === sockets.get(jack)?.piece.id ? 14 : 0;
-          plugs.push({ ...e, turn: jack ? layer.turn(jack) : 0, color: tone(wire), high: jack ? up : hand?.type === 'cable' && hand.id === id && hand.side === side ? 14 : -8 });
+          plugs.push({ ...e, turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), color: tone(wire), high: jack ? up : hand?.type === 'cable' && hand.id === id && hand.side === side ? 14 : -8 });
         }
       }
       calm.step(seconds);
