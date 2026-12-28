@@ -132,6 +132,11 @@ fn set(param: &str, value: f64) -> Edit {
     Edit::SetParam { id: "desk".into(), param: param.into(), value: Some(value) }
 }
 
+/// A strip or a mix with nothing but an id.
+fn new<T: serde::de::DeserializeOwned>(id: &str) -> T {
+    serde_json::from_value(json!({ "id": id })).unwrap()
+}
+
 const BOTH: [f32; 2] = [A + B[0], A + B[1]];
 
 #[test]
@@ -167,6 +172,48 @@ fn gain_pan_and_mute_count_for_every_mix() {
     let power = desk.last[0].powi(2) + desk.last[1].powi(2);
     assert!((power - 50.0).abs() < 1e-2, "as loud as in the middle: {power}");
     assert!(desk.last[1] > desk.last[0]);
+}
+
+#[test]
+fn any_channel_goes_to_any_channel_of_a_mix() {
+    let mut desk = Desk::new();
+    let id = || "desk".to_string();
+    let route = |strip: &str, to: Option<&[u32]>| Edit::RouteStrip {
+        id: id(),
+        strip: strip.into(),
+        mix: "m1".into(),
+        to: to.map(<[u32]>::to_vec),
+    };
+    let channels = |channels| Edit::SetMixChannels { id: id(), mix: "m1".into(), channels };
+    let before = desk.patch.clone();
+    let mut undo = Vec::new();
+    let mut edit = |desk: &mut Desk, edits: &[Edit]| {
+        let mut back = desk.edit(edits);
+        back.append(&mut undo);
+        undo = back;
+    };
+    // All six outputs are one wide mix.
+    edit(&mut desk, &[
+        Edit::RemoveBlock { id: "out2".into() },
+        Edit::RemoveBlock { id: "out3".into() },
+        Edit::SetConfig { id: "out1".into(), key: "channels".into(), value: json!([1, 2, 3, 4, 5, 6]) },
+        channels(6),
+    ]);
+    desk.is([BOTH[0], BOTH[1], 0.0, 0.0, 0.0, 0.0]);
+    edit(&mut desk, &[route("a", Some(&[6])), route("b", Some(&[4, 3]))]);
+    desk.is([0.0, 0.0, B[1], B[0], 0.0, A]);
+    edit(&mut desk, &[route("a", Some(&[1, 3, 5])), route("b", Some(&[0, 6]))]);
+    desk.is([A, 0.0, A, 0.0, A, B[1]]);
+    // Between two channels there is pan, also when they are not the first ones.
+    edit(&mut desk, &[route("a", Some(&[4, 5])), set("strip.a/pan", 100.0)]);
+    desk.is([0.0, 0.0, 0.0, 0.0, A * 2f32.sqrt(), B[1]]);
+    // Channels that are gone are silent, and one channel is the average.
+    edit(&mut desk, &[set("strip.a/pan", 0.0), channels(4)]);
+    desk.is([0.0, 0.0, 0.0, A, 0.0, 0.0]);
+    edit(&mut desk, &[route("a", None), route("b", None), channels(1)]);
+    desk.is([A + (B[0] + B[1]) / 2.0; 6]);
+    desk.edit(&undo);
+    assert_eq!(desk.patch, before);
 }
 
 #[test]
@@ -209,7 +256,7 @@ fn a_muted_strip_stays_silent_while_the_desk_changes() {
     let desk_id = || "desk".to_string();
     let changes = [
         Edit::MoveStrip { id: desk_id(), strip: "a".into(), index: 1 },
-        Edit::AddStrip { id: desk_id(), strip: Strip { id: "c".into(), name: String::new() }, index: 0 },
+        Edit::AddStrip { id: desk_id(), strip: new("c"), index: 0 },
         Edit::MoveMix { id: desk_id(), mix: "m3".into(), index: 0 },
         Edit::RemoveMix { id: desk_id(), mix: "m1".into() },
         Edit::RemoveStrip { id: desk_id(), strip: "b".into() },
@@ -237,8 +284,8 @@ fn nothing_clicks_and_nothing_dips() {
     let desk_id = || "desk".to_string();
     let order: [&[Edit]; 4] = [
         &[Edit::MoveStrip { id: desk_id(), strip: "a".into(), index: 1 }],
-        &[Edit::AddStrip { id: desk_id(), strip: Strip { id: "c".into(), name: String::new() }, index: 0 }],
-        &[Edit::AddMix { id: desk_id(), mix: Mix { id: "m4".into(), name: String::new() }, index: 0 }],
+        &[Edit::AddStrip { id: desk_id(), strip: new("c"), index: 0 }],
+        &[Edit::AddMix { id: desk_id(), mix: new("m4"), index: 0 }],
         &[Edit::RemoveStrip { id: desk_id(), strip: "c".into() }],
     ];
     for edits in order {
@@ -269,7 +316,7 @@ fn levels_are_there_without_a_cable() {
     let mut desk = Desk::new();
     desk.edit(&[Edit::RemoveCable { id: "out1".into() }]);
     let layout = desk.wire();
-    assert_eq!((layout[&tap("desk", "strip.a")], layout[&tap("desk", "strip.b")]), (1, 2));
+    assert_eq!((layout[&tap("desk", "strip.a")].channels, layout[&tap("desk", "strip.b")].channels), (1, 2));
     desk.graph.set_metering(true);
     desk.turn("strip.a/mute", 1.0);
     desk.turn("strip.b/gain", 6.0);

@@ -17,4 +17,4 @@ pub use message::*;
 pub use patch::*;
 
 /// Raised whenever an older interface could not talk to this core any more.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;

@@ -40,7 +40,7 @@ impl KindOf for Compressor {
             linear("makeUp", "Make-up", Unit::Decibels, MAKE_UPS, 0.0),
         ])
     }
-    fn effect(&self, _: usize, _: usize) -> Arc<dyn Effect> {
+    fn effect(&self, _: &[Strip], _: &[Mix]) -> Arc<dyn Effect> {
         one_in_one_out(self.kind(), |rate, _| Box::new(Compressing { rate, held: 0.0, down: 0.0 }))
     }
 }

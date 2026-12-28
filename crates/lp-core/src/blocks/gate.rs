@@ -34,7 +34,7 @@ impl KindOf for Gate {
             log("release", "Release", Unit::Seconds, RELEASES, 0.2),
         ])
     }
-    fn effect(&self, _: usize, _: usize) -> Arc<dyn Effect> {
+    fn effect(&self, _: &[Strip], _: &[Mix]) -> Arc<dyn Effect> {
         one_in_one_out(self.kind(), |rate, _| Box::new(Gating { rate, open: true, quiet: 0.0, gain: 1.0 }))
     }
 }

@@ -45,7 +45,7 @@ class Core:
         self.socket = socket.socket(socket.AF_UNIX)
         while self.socket.connect_ex(ENV['LIVEPATCH_SOCKET']):
             time.sleep(0.05)
-        self.ask('hello', protocol=2)
+        self.ask('hello', protocol=3)
 
     def read(self, count):
         data = b''
@@ -256,10 +256,10 @@ def main():
                   '\n  should', expected().round(3).tolist(), flush=True)
         if time.time() - said > 30:
             said = time.time()
-            core.ask('hello', protocol=2)
+            core.ask('hello', protocol=3)
             print(f'{changes} changes, {silent} wrong, {len(ear.faults)} faults on the steady path '
                   f'({len(source.faults)} in the test signal), slowest {slowest:.2f} s', flush=True)
-    status = core.ask('hello', protocol=2)['status']
+    status = core.ask('hello', protocol=3)['status']
     print(f'{changes} changes in {SECONDS:.0f} s. Wrong afterwards: {silent}. Slowest: {slowest:.2f} s. '
           f'Overloads: {status["overloads"]}. Skipped by PipeWire: {status["skipped"]}. Problems: {status["problems"]}')
     print('faults on the steady path (sample, how many):', [f[:2] for f in ear.faults][:20])

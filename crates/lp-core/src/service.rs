@@ -329,9 +329,9 @@ impl Service {
                     self.graph.set_param(&node, index, compile::travel(block, param, spec));
                 }
             }
-            Edit::SetAmount { id, .. } => {
-                let amount = self.patch.cables[id].amount.unwrap_or(1.0);
-                self.graph.set_amount(&cable_edge(id), amount as f32);
+            Edit::SetAmount { id, .. } | Edit::SetLimits { id, .. } => {
+                let sway = compile::sway(&self.patch, &self.kinds, &self.patch.cables[id]);
+                self.graph.set_sway(&cable_edge(id), sway);
             }
             _ => {}
         }
@@ -351,7 +351,7 @@ impl Service {
             Some(first)
         });
         let channels = self.graph.set(compiled.wiring.clone()).map_err(|error| match error {
-            GraphError::Loop(_) => problem(ProblemCode::Loop, "This would lead the sound back into itself."),
+            GraphError::Loop(_) => problem(ProblemCode::Loop, "MIDI can not go round in a circle."),
             other => problem(ProblemCode::Invalid, other.to_string()),
         })?;
         (self.places, self.leaving) =
@@ -368,10 +368,11 @@ impl Service {
     fn new_layout(&mut self, channels: &lp_graph::Layout) {
         let mut layout = LevelsLayout { id: self.layout.id, ..Default::default() };
         for (id, cable) in &self.patch.cables {
-            if let Some(&channels) = channels.get(&cable_edge(id)) {
-                layout.cables.push(CableChannels { cable: id.clone(), channels: channels as u32 });
+            if let Some(wire) = channels.get(&cable_edge(id)) {
+                let channels = wire.channels as u32;
+                layout.cables.push(CableChannels { cable: id.clone(), channels, closes_loop: wire.lags });
             }
-            if let Target::Param { block, param } = &cable.to {
+            if let (Source::Jack(_), Target::Param { block, param }) = (&cable.from, &cable.to) {
                 let place = ParamPlace { block: block.clone(), param: param.clone() };
                 if !layout.params.contains(&place) {
                     layout.params.push(place);
@@ -381,8 +382,9 @@ impl Service {
         for (id, block) in &self.patch.blocks {
             let strips = block.strips.iter().map(|s| format!("strip.{}", s.id));
             for path in strips.chain(block.mixes.iter().map(|m| format!("mix.{}", m.id))) {
-                if let Some(&channels) = channels.get(&tap(id, &path)) {
-                    layout.meters.push(lp_protocol::Meter { block: id.clone(), path, channels: channels as u32 });
+                if let Some(wire) = channels.get(&tap(id, &path)) {
+                    let channels = wire.channels as u32;
+                    layout.meters.push(lp_protocol::Meter { block: id.clone(), path, channels });
                 }
             }
         }
@@ -596,6 +598,9 @@ fn changes_structure(edit: &Edit) -> bool {
         edit,
         Edit::SetParam { .. }
             | Edit::SetAmount { .. }
+            | Edit::SetLimits { .. }
+            | Edit::AddBinding { .. }
+            | Edit::RemoveBinding { .. }
             | Edit::MoveBlock { .. }
             | Edit::SetLook { .. }
             | Edit::RenameStrip { .. }

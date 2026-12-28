@@ -76,7 +76,7 @@ pub enum ProblemCode {
     NotFound,
     AlreadyExists,
     Invalid,
-    /// The cables would lead a signal back into itself.
+    /// MIDI would go round in a circle for ever. Sound and CV may.
     Loop,
     /// The device of a block is unplugged or unknown. Its place is kept.
     DeviceMissing,
@@ -168,9 +168,13 @@ pub struct LevelsLayout {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct CableChannels {
     pub cable: CableId,
+    /// 0 for MIDI.
     pub channels: u32,
+    /// It closes a loop: what goes through it arrives 32 samples later.
+    pub closes_loop: bool,
 }
 
 /// A level inside a block, there with or without a cable.

@@ -18,7 +18,7 @@ const LOWEST: f32 = -60.0;
 fn main() -> eframe::Result {
     let size = vec2(500.0, 540.0);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size(size).with_app_id("livepatch").with_resizable(false),
+        viewport: egui::ViewportBuilder::default().with_inner_size(size).with_app_id("livepatch-window").with_resizable(false),
         ..Default::default()
     };
     eframe::run_native("LivePatch", options, Box::new(|context| {

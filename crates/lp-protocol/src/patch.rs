@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 pub type BlockId = String;
 pub type CableId = String;
+pub type BindingId = String;
 
 /// Where a parameter lives inside its block: `level`, `mix.m1/level`,
 /// `strip.a/pan`, `strip.a/mix.m1/level` or `strip.a/mod.eq1/low`.
@@ -26,11 +27,14 @@ pub struct Patch {
     pub blocks: BTreeMap<BlockId, Block>,
     #[serde(default)]
     pub cables: BTreeMap<CableId, Cable>,
+    /// Which knob of a MIDI controller turns which parameter.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bindings: BTreeMap<BindingId, Binding>,
 }
 
 impl Patch {
     pub const FORMAT: &'static str = "livepatch";
-    pub const VERSION: u32 = 1;
+    pub const VERSION: u32 = 2;
 }
 
 impl Default for Patch {
@@ -40,6 +44,7 @@ impl Default for Patch {
             version: Self::VERSION,
             blocks: BTreeMap::new(),
             cables: BTreeMap::new(),
+            bindings: BTreeMap::new(),
         }
     }
 }
@@ -54,6 +59,15 @@ pub struct Block {
     pub name: String,
     #[serde(default)]
     pub at: Point,
+    /// The group that it is in. `None`: it stands on the canvas itself.
+    ///
+    /// All blocks are in one list, with ids that are unique in the whole patch,
+    /// so everything reaches a block in a group the same way as any other. The
+    /// jacks of a group are the `group-in`, `group-out`, `group-midi-in` and
+    /// `group-midi-out` blocks in it, and their ids are the names of its ports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub within: Option<BlockId>,
     /// Only values that differ from the default, in the parameter's own unit.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<ParamPath, f64>,
@@ -90,6 +104,13 @@ pub struct Strip {
     /// Empty: named after what is plugged in.
     #[serde(default)]
     pub name: String,
+    /// For a mix, where each channel of the strip goes in it: the first number
+    /// is for the first channel. Channels of a mix count from 1, and 0 is
+    /// nowhere. A strip with one channel goes to every channel in the list. A mix
+    /// that is not in here gets channel to channel, and one channel goes to the
+    /// first two.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub routes: BTreeMap<String, Vec<u32>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -97,6 +118,14 @@ pub struct Mix {
     pub id: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default = "Mix::stereo")]
+    pub channels: u32,
+}
+
+impl Mix {
+    fn stereo() -> u32 {
+        2
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -106,30 +135,66 @@ pub struct Module {
     pub kind: String,
 }
 
-/// One cable carries any number of channels.
+/// One cable carries any number of channels. An end that is not plugged in lies
+/// somewhere on the canvas, and nothing sounds through the cable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Cable {
-    pub from: Jack,
+    pub from: Source,
     pub to: Target,
     /// Only for a cable that ends at a parameter: how far full CV moves it, as
     /// a share of its travel. Negative turns the movement around.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub amount: Option<f64>,
+    /// As `amount`: this cable moves the parameter no lower and no higher than
+    /// this, in the parameter's own unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lowest: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub highest: Option<f64>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     #[ts(type = "unknown", optional)]
     pub look: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
-pub struct Jack {
-    pub block: BlockId,
-    /// A port of the block's kind, `strip.<id>/<port>` or `mix.<id>/<port>`.
-    pub port: String,
+/// The end of a cable that is not plugged in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Loose {
+    pub loose: Point,
+    /// The group that it lies in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub within: Option<BlockId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+pub enum Source {
+    Jack(Jack),
+    Loose(Loose),
+}
+
+impl Source {
+    pub fn jack(&self) -> Option<&Jack> {
+        match self {
+            Self::Jack(jack) => Some(jack),
+            Self::Loose(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+pub struct Jack {
+    pub block: BlockId,
+    /// A port of the block's kind, `strip.<id>/<port>` or `mix.<id>/<port>`. For
+    /// a group, the id of one of the jacks in it.
+    pub port: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum Target {
     Jack(Jack),
@@ -138,15 +203,53 @@ pub enum Target {
         block: BlockId,
         param: ParamPath,
     },
+    Loose(Loose),
 }
 
 impl Target {
-    pub fn block(&self) -> &str {
+    pub fn block(&self) -> Option<&str> {
         match self {
-            Self::Jack(jack) => &jack.block,
-            Self::Param { block, .. } => block,
+            Self::Jack(jack) => Some(&jack.block),
+            Self::Param { block, .. } => Some(block),
+            Self::Loose(_) => None,
         }
     }
+}
+
+/// A knob, key or pad of a MIDI controller that turns a parameter. Nothing
+/// listens to MIDI devices yet, so it is only kept with the patch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Binding {
+    pub control: Control,
+    pub block: BlockId,
+    pub param: ParamPath,
+    /// Where the parameter stands at either end of the knob, in its own unit.
+    /// `None`: the end of its range. Lowest above highest turns it around.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lowest: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub highest: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Control {
+    /// Empty: any.
+    #[serde(default)]
+    pub device: String,
+    /// 1 to 16.
+    pub channel: u8,
+    pub sends: ControlSends,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ControlSends {
+    /// Control change.
+    Controller { number: u8 },
+    Note { key: u8 },
+    PitchBend,
 }
 
 /// The only way a patch changes. Every edit has an inverse, which the core
@@ -158,9 +261,15 @@ pub enum Edit {
         id: BlockId,
         block: Block,
     },
-    /// Takes its cables along.
+    /// Takes its cables along, and for a group everything in it.
     RemoveBlock {
         id: BlockId,
+    },
+    /// Into a group, or with `null` out onto the canvas. Its cables stay, but a
+    /// jack of a group loses those that end at the group.
+    SetWithin {
+        id: BlockId,
+        within: Option<BlockId>,
     },
     RenameBlock {
         id: BlockId,
@@ -195,9 +304,28 @@ pub enum Edit {
     RemoveCable {
         id: CableId,
     },
+    /// Puts the ends of a cable somewhere else. Limits that the parameter at the
+    /// new end can not have are forgotten.
+    Replug {
+        id: CableId,
+        from: Source,
+        to: Target,
+    },
     SetAmount {
         id: CableId,
         amount: Option<f64>,
+    },
+    SetLimits {
+        id: CableId,
+        lowest: Option<f64>,
+        highest: Option<f64>,
+    },
+    AddBinding {
+        id: BindingId,
+        binding: Binding,
+    },
+    RemoveBinding {
+        id: BindingId,
     },
     AddStrip {
         id: BlockId,
@@ -219,6 +347,13 @@ pub enum Edit {
         strip: String,
         index: usize,
     },
+    /// `null` goes back to channel to channel.
+    RouteStrip {
+        id: BlockId,
+        strip: String,
+        mix: String,
+        to: Option<Vec<u32>>,
+    },
     AddMix {
         id: BlockId,
         mix: Mix,
@@ -233,6 +368,12 @@ pub enum Edit {
         id: BlockId,
         mix: String,
         name: String,
+    },
+    /// 1 to 64. Routes to channels that are gone stay for when they come back.
+    SetMixChannels {
+        id: BlockId,
+        mix: String,
+        channels: u32,
     },
     MoveMix {
         id: BlockId,

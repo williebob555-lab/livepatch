@@ -37,7 +37,7 @@ impl KindOf for Eq {
             linear("high", "High", Unit::Decibels, GAIN, 0.0),
         ])
     }
-    fn effect(&self, _: usize, _: usize) -> Arc<dyn Effect> {
+    fn effect(&self, _: &[Strip], _: &[Mix]) -> Arc<dyn Effect> {
         one_in_one_out(self.kind(), |rate, channels| {
             Box::new(Equalizer {
                 rate: rate as f64,

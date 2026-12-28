@@ -1,7 +1,8 @@
 //! Edits of the patch, with their inverse.
 
-use crate::kinds::Kinds;
-use lp_protocol::{Block, Cable, Direction, Edit, Jack, Kind, Param, Patch, Port, Problem, ProblemCode, Target};
+use crate::kinds::{GROUP, Kinds, group_jack};
+use lp_protocol::*;
+use std::collections::BTreeSet;
 
 const LONGEST_NAME: usize = 100;
 
@@ -108,13 +109,49 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             }
             check_id(id)?;
             check_block(kinds, block)?;
+            check_within(patch, id, block.within.as_ref())?;
             patch.blocks.insert(id.clone(), block.clone());
             vec![Edit::RemoveBlock { id: id.clone() }]
         }
         Edit::RemoveBlock { id } => {
-            let block = patch.blocks.remove(id).ok_or_else(|| no_such("block", id))?;
-            let mut undo = vec![Edit::AddBlock { id: id.clone(), block }];
-            undo.extend(unplug(patch, |jack| jack.block == *id, |block, _| block == id));
+            block(patch, id)?;
+            // A group before what is in it, which is also the order to put them back.
+            let mut gone = vec![id.clone()];
+            let mut next = 0;
+            while let Some(group) = gone.get(next).cloned() {
+                let inside = patch.blocks.iter().filter(|(_, b)| b.within.as_ref() == Some(&group));
+                gone.extend(inside.map(|(id, _)| id.clone()));
+                next += 1;
+            }
+            let group = patch.blocks[id].within.clone();
+            let mut undo = Vec::new();
+            for id in &gone {
+                undo.extend(patch.blocks.remove(id).map(|block| Edit::AddBlock { id: id.clone(), block }));
+            }
+            let gone: BTreeSet<_> = gone.into_iter().collect();
+            undo.extend(unplug(
+                patch,
+                // It can be a jack of the group around it.
+                |jack| gone.contains(&jack.block) || group.as_ref() == Some(&jack.block) && jack.port == *id,
+                |block, _| gone.contains(block),
+                |loose| loose.within.as_ref().is_some_and(|group| gone.contains(group)),
+            ));
+            undo
+        }
+        Edit::SetWithin { id, within } => {
+            check_within(patch, id, within.as_ref())?;
+            let place = block(patch, id)?;
+            if place.within == *within {
+                return Ok(vec![Edit::SetWithin { id: id.clone(), within: within.clone() }]);
+            }
+            let before = std::mem::replace(&mut place.within, within.clone());
+            let mut undo = vec![Edit::SetWithin { id: id.clone(), within: before.clone() }];
+            undo.extend(unplug(
+                patch,
+                |jack| before.as_ref() == Some(&jack.block) && jack.port == *id,
+                |_, _| false,
+                |_| false,
+            ));
             undo
         }
         Edit::RenameBlock { id, name } => {
@@ -166,6 +203,39 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             let amount = std::mem::replace(&mut cable.amount, *amount);
             vec![Edit::SetAmount { id: id.clone(), amount }]
         }
+        Edit::Replug { id, from, to } => {
+            let old = patch.cables.remove(id).ok_or_else(|| no_such("cable", id))?;
+            let mut new = Cable { from: from.clone(), to: to.clone(), ..old.clone() };
+            let mut undo = vec![Edit::Replug { id: id.clone(), from: old.from.clone(), to: old.to.clone() }];
+            if check_limits(patch, kinds, &new).is_err() {
+                (new.lowest, new.highest) = (None, None);
+                undo.push(Edit::SetLimits { id: id.clone(), lowest: old.lowest, highest: old.highest });
+            }
+            check_cable(patch, kinds, &new)?;
+            patch.cables.insert(id.clone(), new);
+            undo
+        }
+        Edit::SetLimits { id, lowest, highest } => {
+            let old = patch.cables.get(id).ok_or_else(|| no_such("cable", id))?;
+            let new = Cable { lowest: *lowest, highest: *highest, ..old.clone() };
+            check_limits(patch, kinds, &new)?;
+            let undo = Edit::SetLimits { id: id.clone(), lowest: old.lowest, highest: old.highest };
+            patch.cables.insert(id.clone(), new);
+            vec![undo]
+        }
+        Edit::AddBinding { id, binding } => {
+            if patch.bindings.contains_key(id) {
+                return Err(taken("binding", id));
+            }
+            check_id(id)?;
+            check_binding(patch, kinds, binding)?;
+            patch.bindings.insert(id.clone(), binding.clone());
+            vec![Edit::RemoveBinding { id: id.clone() }]
+        }
+        Edit::RemoveBinding { id } => {
+            let binding = patch.bindings.remove(id).ok_or_else(|| no_such("binding", id))?;
+            vec![Edit::AddBinding { id: id.clone(), binding }]
+        }
         Edit::AddStrip { id, strip, index } => {
             let block = block(patch, id)?;
             if kinds.get(&block.kind).is_none_or(|k| k.strip.is_none()) {
@@ -176,6 +246,7 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             if block.strips.iter().any(|s| s.id == strip.id) {
                 return Err(taken("strip", &strip.id));
             }
+            check_routes(block, strip)?;
             block.strips.insert((*index).min(block.strips.len()), strip.clone());
             vec![Edit::RemoveStrip { id: id.clone(), strip: strip.id.clone() }]
         }
@@ -190,6 +261,7 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
                 patch,
                 |jack| jack.block == *id && inside(&jack.port),
                 |block, param| block == id && inside(param),
+                |_| false,
             ));
             undo
         }
@@ -207,13 +279,24 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             strips.insert((*index).min(strips.len()), moved);
             vec![Edit::MoveStrip { id: id.clone(), strip: strip.clone(), index: from }]
         }
+        Edit::RouteStrip { id, strip, mix, to } => {
+            let place = block(patch, id)?;
+            let index = place.strips.iter().position(|s| s.id == *strip).ok_or_else(|| no_such("strip", strip))?;
+            let mut new = place.strips[index].clone();
+            let before = match to {
+                Some(to) => new.routes.insert(mix.clone(), to.clone()),
+                None => new.routes.remove(mix),
+            };
+            check_routes(place, &new)?;
+            place.strips[index] = new;
+            vec![Edit::RouteStrip { id: id.clone(), strip: strip.clone(), mix: mix.clone(), to: before }]
+        }
         Edit::AddMix { id, mix, index } => {
             let block = block(patch, id)?;
             if kinds.get(&block.kind).is_none_or(|k| k.mix.is_none()) {
                 return Err(invalid(format!("\"{}\" has no mixes.", block.name)));
             }
-            check_id(&mix.id)?;
-            check_name(&mix.name)?;
+            check_mix(mix)?;
             if block.mixes.iter().any(|m| m.id == mix.id) {
                 return Err(taken("mix", &mix.id));
             }
@@ -225,12 +308,22 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             let index = place.mixes.iter().position(|m| m.id == *mix).ok_or_else(|| no_such("mix", mix))?;
             let removed = place.mixes.remove(index);
             let mut undo = vec![Edit::AddMix { id: id.clone(), mix: removed, index }];
+            for strip in &mut place.strips {
+                let to = strip.routes.remove(mix);
+                undo.extend(to.map(|to| Edit::RouteStrip {
+                    id: id.clone(),
+                    strip: strip.id.clone(),
+                    mix: mix.clone(),
+                    to: Some(to),
+                }));
+            }
             let inside = |text: &str| path(text).mix == Some(mix);
             undo.extend(forget_params(id, place, inside));
             undo.extend(unplug(
                 patch,
                 |jack| jack.block == *id && inside(&jack.port),
                 |block, param| block == id && inside(param),
+                |_| false,
             ));
             undo
         }
@@ -240,6 +333,13 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             let found = place.mixes.iter_mut().find(|m| m.id == *mix).ok_or_else(|| no_such("mix", mix))?;
             let name = std::mem::replace(&mut found.name, name.clone());
             vec![Edit::RenameMix { id: id.clone(), mix: mix.clone(), name }]
+        }
+        Edit::SetMixChannels { id, mix, channels } => {
+            check_channels(*channels)?;
+            let place = block(patch, id)?;
+            let found = place.mixes.iter_mut().find(|m| m.id == *mix).ok_or_else(|| no_such("mix", mix))?;
+            let channels = std::mem::replace(&mut found.channels, *channels);
+            vec![Edit::SetMixChannels { id: id.clone(), mix: mix.clone(), channels }]
         }
         Edit::MoveMix { id, mix, index } => {
             let mixes = &mut block(patch, id)?.mixes;
@@ -267,7 +367,7 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             let mut undo = vec![Edit::AddModule { id: id.clone(), module: removed, index }];
             let inside = |text: &str| path(text).module == Some(module);
             undo.extend(forget_params(id, place, inside));
-            undo.extend(unplug(patch, |_| false, |block, param| block == id && inside(param)));
+            undo.extend(unplug(patch, |_| false, |block, param| block == id && inside(param), |_| false));
             undo
         }
         Edit::MoveModule { id, module, index } => {
@@ -284,26 +384,41 @@ fn block<'a>(patch: &'a mut Patch, id: &str) -> Result<&'a mut Block, Problem> {
     patch.blocks.get_mut(id).ok_or_else(|| no_such("block", id))
 }
 
+/// Takes away the cables that end at something that is gone, and the bindings.
 fn unplug(
     patch: &mut Patch,
     jack: impl Fn(&Jack) -> bool,
     param: impl Fn(&str, &str) -> bool,
+    loose: impl Fn(&Loose) -> bool,
 ) -> Vec<Edit> {
     let gone: Vec<String> = patch
         .cables
         .iter()
         .filter(|(_, cable)| {
-            jack(&cable.from)
-                || match &cable.to {
-                    Target::Jack(to) => jack(to),
-                    Target::Param { block, param: name } => param(block, name),
-                }
+            let from = match &cable.from {
+                Source::Jack(from) => jack(from),
+                Source::Loose(end) => loose(end),
+            };
+            from || match &cable.to {
+                Target::Jack(to) => jack(to),
+                Target::Param { block, param: name } => param(block, name),
+                Target::Loose(end) => loose(end),
+            }
         })
         .map(|(id, _)| id.clone())
         .collect();
-    gone.into_iter()
+    let bindings = patch.bindings.iter().filter(|(_, b)| param(&b.block, &b.param));
+    let bindings: Vec<String> = bindings.map(|(id, _)| id.clone()).collect();
+    let mut undo: Vec<Edit> = gone
+        .into_iter()
         .filter_map(|id| patch.cables.remove(&id).map(|cable| Edit::AddCable { id, cable }))
-        .collect()
+        .collect();
+    undo.extend(
+        bindings
+            .into_iter()
+            .filter_map(|id| patch.bindings.remove(&id).map(|binding| Edit::AddBinding { id, binding })),
+    );
+    undo
 }
 
 fn forget_params(id: &str, block: &mut Block, inside: impl Fn(&str) -> bool) -> Vec<Edit> {
@@ -358,6 +473,66 @@ fn check_amount(amount: Option<f64>) -> Result<(), Problem> {
     }
 }
 
+fn check_channels(channels: u32) -> Result<(), Problem> {
+    let most = lp_graph::MAX_CHANNELS as u32;
+    if !(1..=most).contains(&channels) {
+        return Err(invalid(format!("A mix has 1 to {most} channels.")));
+    }
+    Ok(())
+}
+
+fn check_mix(mix: &Mix) -> Result<(), Problem> {
+    check_id(&mix.id)?;
+    check_name(&mix.name)?;
+    check_channels(mix.channels)
+}
+
+fn check_routes(block: &Block, strip: &Strip) -> Result<(), Problem> {
+    for (mix, to) in &strip.routes {
+        if !block.mixes.iter().any(|m| m.id == *mix) {
+            return Err(no_such("mix", mix));
+        }
+        let most = lp_graph::MAX_CHANNELS;
+        if to.len() > most || to.iter().any(|&channel| channel as usize > most) {
+            return Err(invalid(format!("A strip goes to channels 1 to {most} of a mix, or to 0 for none.")));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the block `id` can be in this group.
+fn check_within(patch: &Patch, id: &str, within: Option<&BlockId>) -> Result<(), Problem> {
+    let mut next = within;
+    while let Some(group) = next {
+        if group == id {
+            return Err(invalid("A group can not be inside itself."));
+        }
+        let block = patch.blocks.get(group).ok_or_else(|| no_such("group", group))?;
+        if block.kind != GROUP {
+            return Err(invalid(format!("\"{}\" is not a group.", block.name)));
+        }
+        next = block.within.as_ref();
+    }
+    Ok(())
+}
+
+fn check_binding(patch: &Patch, kinds: &Kinds, binding: &Binding) -> Result<(), Problem> {
+    let block = patch.blocks.get(&binding.block).ok_or_else(|| no_such("block", &binding.block))?;
+    let spec = find_param(kinds, block, &binding.param).ok_or_else(|| no_such("parameter", &binding.param))?;
+    for value in [binding.lowest, binding.highest].into_iter().flatten() {
+        check_value(spec, value)?;
+    }
+    if !(1..=16).contains(&binding.control.channel) {
+        return Err(invalid("MIDI has the channels 1 to 16."));
+    }
+    match binding.control.sends {
+        ControlSends::Controller { number: 128.. } | ControlSends::Note { key: 128.. } => {
+            Err(invalid("MIDI counts from 0 to 127."))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn check_block(kinds: &Kinds, block: &Block) -> Result<(), Problem> {
     let kind = kinds.get(&block.kind).ok_or_else(|| no_such("kind", &block.kind))?;
     if !kind.as_block {
@@ -368,8 +543,7 @@ fn check_block(kinds: &Kinds, block: &Block) -> Result<(), Problem> {
         return Err(invalid(format!("\"{}\" has no mixes.", kind.title)));
     }
     for (i, mix) in block.mixes.iter().enumerate() {
-        check_id(&mix.id)?;
-        check_name(&mix.name)?;
+        check_mix(mix)?;
         if block.mixes[..i].iter().any(|m| m.id == mix.id) {
             return Err(taken("mix", &mix.id));
         }
@@ -380,6 +554,7 @@ fn check_block(kinds: &Kinds, block: &Block) -> Result<(), Problem> {
     for (i, strip) in block.strips.iter().enumerate() {
         check_id(&strip.id)?;
         check_name(&strip.name)?;
+        check_routes(block, strip)?;
         if block.strips[..i].iter().any(|s| s.id == strip.id) {
             return Err(taken("strip", &strip.id));
         }
@@ -396,29 +571,70 @@ fn check_block(kinds: &Kinds, block: &Block) -> Result<(), Problem> {
     Ok(())
 }
 
+/// Which way a jack goes, and what for.
+fn find_jack(patch: &Patch, kinds: &Kinds, jack: &Jack) -> Result<(Direction, Signal), Problem> {
+    let block = patch.blocks.get(&jack.block).ok_or_else(|| no_such("block", &jack.block))?;
+    let kind = kinds.get(&block.kind).ok_or_else(|| no_such("kind", &block.kind))?;
+    let found = if block.kind == GROUP {
+        let inside = patch.blocks.get(&jack.port).filter(|b| b.within.as_ref() == Some(&jack.block));
+        inside.and_then(|b| group_jack(&b.kind))
+    } else {
+        find_port(kind, block, &jack.port).map(|port| (port.direction, port.signal))
+    };
+    found.ok_or_else(|| no_such("jack", &jack.port))
+}
+
 fn check_cable(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Result<(), Problem> {
-    let port = |jack: &Jack, direction: Direction| {
-        let block = patch.blocks.get(&jack.block).ok_or_else(|| no_such("block", &jack.block))?;
-        let kind = kinds.get(&block.kind).ok_or_else(|| no_such("kind", &block.kind))?;
-        match find_port(kind, block, &jack.port) {
-            Some(port) if port.direction == direction => Ok(()),
-            Some(_) => Err(invalid("A cable goes from an output to an input.")),
-            None => Err(no_such("jack", &jack.port)),
-        }
+    let find = |jack: &Jack, wanted: Direction| match find_jack(patch, kinds, jack)? {
+        (direction, signal) if direction == wanted => Ok(signal),
+        _ => Err(invalid("A cable goes from an output to an input.")),
     };
     check_amount(cable.amount)?;
-    port(&cable.from, Direction::Out)?;
-    match &cable.to {
-        Target::Jack(jack) => port(jack, Direction::In)?,
+    check_limits(patch, kinds, cable)?;
+    let from = cable.from.jack().map(|jack| find(jack, Direction::Out)).transpose()?;
+    let to = match &cable.to {
+        Target::Jack(jack) => Some(find(jack, Direction::In)?),
         Target::Param { block, param } => {
             let block = patch.blocks.get(block).ok_or_else(|| no_such("block", block))?;
             find_param(kinds, block, param).ok_or_else(|| no_such("parameter", param))?;
+            Some(Signal::Cv)
+        }
+        Target::Loose(_) => None,
+    };
+    let ends = [(Some(&cable.from), None), (None, Some(&cable.to))];
+    for loose in ends.into_iter().filter_map(|end| match end {
+        (Some(Source::Loose(loose)), _) | (_, Some(Target::Loose(loose))) => Some(loose),
+        _ => None,
+    }) {
+        // Only that the group is there. No block can be called "".
+        check_within(patch, "", loose.within.as_ref())?;
+    }
+    if let (Some(from), Some(to)) = (from, to) {
+        if (from == Signal::Midi) != (to == Signal::Midi) {
+            return Err(invalid("MIDI goes only into MIDI."));
+        }
+        if patch.cables.values().any(|c| c.from == cable.from && c.to == cable.to) {
+            return Err(problem(ProblemCode::AlreadyExists, "These two are connected already."));
         }
     }
-    if patch.cables.values().any(|c| c.from == cable.from && c.to == cable.to) {
-        return Err(problem(ProblemCode::AlreadyExists, "These two are connected already."));
-    }
     Ok(())
+}
+
+fn check_limits(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Result<(), Problem> {
+    let limits = [cable.lowest, cable.highest];
+    if let Target::Param { block, param } = &cable.to
+        && let Some(spec) = patch.blocks.get(block).and_then(|b| find_param(kinds, b, param)) {
+            limits.into_iter().flatten().try_for_each(|limit| check_value(spec, limit))?;
+        }
+    if limits.into_iter().flatten().any(|limit| !limit.is_finite()) {
+        return Err(invalid("A limit has to be a number."));
+    }
+    match limits {
+        [Some(lowest), Some(highest)] if lowest > highest => {
+            Err(invalid(format!("The lowest value ({lowest}) is above the highest ({highest}).")))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Takes a patch from a file as it comes: from another version, or changed by
@@ -431,10 +647,25 @@ pub fn fit(patch: Patch, kinds: &Kinds) -> Result<(Patch, Vec<String>), Problem>
     if patch.version > Patch::VERSION {
         return Err(invalid("This patch was made by a newer version of LivePatch."));
     }
-    let mut fitting = Patch { blocks: Default::default(), cables: Default::default(), ..patch };
+    let mut fitting = Patch::default();
     let mut told = Vec::new();
-    for (id, mut block) in patch.blocks {
+    let mut waiting = patch.blocks;
+    while !waiting.is_empty() {
+        // Groups before what is in them.
+        let there = |block: &Block| block.within.as_ref().is_none_or(|group| fitting.blocks.contains_key(group));
+        let next = waiting.iter().find(|(_, block)| there(block)).or_else(|| waiting.iter().next());
+        let Some((id, mut block)) = next.map(|(id, _)| id.clone()).and_then(|id| waiting.remove_entry(&id)) else { break };
         let name = block.name.clone();
+        if let Err(why) = check_within(&fitting, &id, block.within.as_ref()) {
+            told.push(format!("{name} is not in its group any more. {}", why.message));
+            block.within = None;
+        }
+        for mix in &mut block.mixes {
+            mix.channels = mix.channels.clamp(1, lp_graph::MAX_CHANNELS as u32);
+        }
+        for strip in &mut block.strips {
+            strip.routes.retain(|mix, _| block.mixes.iter().any(|m| m.id == *mix));
+        }
         block.modules.retain(|module| {
             let known = kinds.get(&module.kind).is_some_and(|k| k.as_module);
             if !known {
@@ -457,9 +688,20 @@ pub fn fit(patch: Patch, kinds: &Kinds) -> Result<(Patch, Vec<String>), Problem>
             told.push(format!("{name} is left out. {}", why.message));
         }
     }
-    for (id, cable) in patch.cables {
-        let text = format!("The cable from {} to {}", cable.from.block, cable.to.block());
+    for (id, mut cable) in patch.cables {
+        let from = cable.from.jack().map_or("nowhere", |jack| &jack.block);
+        let text = format!("The cable from {from} to {}", cable.to.block().unwrap_or("nowhere"));
+        if let Err(why) = check_limits(&fitting, kinds, &cable) {
+            told.push(format!("{text} has no limits any more. {}", why.message));
+            (cable.lowest, cable.highest) = (None, None);
+        }
         if let Err(why) = one(&mut fitting, kinds, &Edit::AddCable { id, cable }) {
+            told.push(format!("{text} is left out. {}", why.message));
+        }
+    }
+    for (id, binding) in patch.bindings {
+        let text = format!("The MIDI control for {} of {}", binding.param, binding.block);
+        if let Err(why) = one(&mut fitting, kinds, &Edit::AddBinding { id, binding }) {
             told.push(format!("{text} is left out. {}", why.message));
         }
     }

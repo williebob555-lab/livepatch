@@ -57,15 +57,18 @@ impl KindOf for Mixer {
         }
     }
 
-    fn effect(&self, strips: usize, mixes: usize) -> Arc<dyn Effect> {
+    fn effect(&self, strips: &[Strip], mixes: &[Mix]) -> Arc<dyn Effect> {
         let Kind { strip: Some(strip), mix: Some(mix), .. } = self.kind() else { unreachable!() };
+        let routes = strips.iter().map(|s| mixes.iter().map(|m| s.routes.get(&m.id).cloned()).collect()).collect();
+        let widths: Vec<usize> = mixes.iter().map(|m| m.channels as usize).collect();
+        let (strips, mixes) = (strips.len(), mixes.len());
         let mut params = Vec::new();
         for _ in 0..strips {
             params.extend(strip.params.iter().filter(|p| p.id != "gain").cloned());
             (0..mixes).for_each(|_| params.extend(mix.sends.iter().cloned()));
         }
         (0..mixes).for_each(|_| params.extend(mix.params.iter().cloned()));
-        Arc::new(Desk { params, strips, mixes })
+        Arc::new(Desk { params, strips, widths, routes })
     }
 
     fn entry(&self) -> Option<Arc<dyn Effect>> {
@@ -126,7 +129,42 @@ impl Processor for Gaining {
 struct Desk {
     params: Vec<Param>,
     strips: usize,
-    mixes: usize,
+    /// Channels of each mix.
+    widths: Vec<usize>,
+    /// For each strip and each mix, what was chosen in place of the usual way.
+    routes: Vec<Vec<Option<Vec<u32>>>>,
+}
+
+/// One channel of a strip on its way to one channel of a mix.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Lane {
+    from: usize,
+    to: usize,
+    /// Which side of the pan it is on.
+    side: Option<usize>,
+    gain: f32,
+}
+
+/// How a strip with `channels` gets into a mix that is `width` wide. Pan works
+/// between two channels, and does nothing with more or fewer.
+fn lanes(channels: usize, width: usize, route: Option<&[u32]>) -> Vec<Lane> {
+    let lane = |from, to| Lane { from, to, side: None, gain: 1.0 };
+    let mut lanes: Vec<Lane> = match route {
+        // As with a cable from many channels into one.
+        None if width == 1 => (0..channels).map(|c| Lane { gain: 1.0 / channels as f32, ..lane(c, 0) }).collect(),
+        None if channels == 1 => vec![lane(0, 0), lane(0, 1)],
+        None => (0..channels.min(width)).map(|c| lane(c, c)).collect(),
+        Some(to) => {
+            let from = |place| if channels == 1 { 0 } else { place };
+            let to = to.iter().enumerate().map(|(place, &to)| (from(place), to as usize));
+            to.filter(|&(from, to)| from < channels && (1..=width).contains(&to)).map(|(f, t)| lane(f, t - 1)).collect()
+        }
+    };
+    if let [left, right] = &mut lanes[..]
+        && left.to != right.to {
+            (left.side, right.side) = (Some(0), Some(1));
+        }
+    lanes
 }
 
 /// Places in the parameters, which are in the order of [`Mixer::effect`].
@@ -146,18 +184,20 @@ impl Effect for Desk {
         self.strips
     }
     fn outputs(&self) -> usize {
-        self.mixes
+        self.widths.len()
     }
-    /// Whether a mix may have more than two speakers is still open.
-    fn width(&self, _: usize, _: &[usize]) -> usize {
-        2
+    fn width(&self, output: usize, _: &[usize]) -> usize {
+        self.widths[output]
     }
-    fn build(&self, rate: f32, _: &[usize]) -> Box<dyn Processor> {
+    fn build(&self, rate: f32, inputs: &[usize]) -> Box<dyn Processor> {
+        let mixes = self.widths.len();
+        let lanes = |strip: usize, mix: usize| lanes(inputs[strip], self.widths[mix], self.routes[strip][mix].as_deref());
         Box::new(Mixing {
             strips: self.strips,
-            mixes: self.mixes,
+            mixes,
+            lanes: (0..self.strips).flat_map(|strip| (0..mixes).map(move |mix| lanes(strip, mix))).collect(),
             step: 1.0 / (FADE_SECONDS * rate),
-            heard: vec![0.0; self.strips * self.mixes],
+            heard: vec![0.0; self.strips * mixes],
             begun: false,
         })
     }
@@ -166,6 +206,8 @@ impl Effect for Desk {
 struct Mixing {
     strips: usize,
     mixes: usize,
+    /// For each strip and each mix, as `heard`.
+    lanes: Vec<Vec<Lane>>,
     /// What a fade moves per sample.
     step: f32,
     /// For each strip and each mix, 0 while mute or solo silences it and 1
@@ -186,8 +228,8 @@ impl Processor for Mixing {
             let own = &mixes[mix * OF_MIX..][..OF_MIX];
             let master = both(own[MIX_LEVEL], level_of);
             let solo_counts = any_solo && is_on(own[FOLLOWS_SOLO]);
-            for side in 0..2 {
-                outputs.get(mix, side).fill(0.0);
+            for channel in 0..outputs.channels(mix) {
+                outputs.get(mix, channel).fill(0.0);
             }
             for strip in 0..self.strips {
                 let own = &strips[strip * of_strip..][..of_strip];
@@ -203,12 +245,13 @@ impl Processor for Mixing {
                     continue;
                 }
                 let (pan_from, pan_to) = (pan(own[PAN].from), pan(own[PAN].to));
-                // A strip with one channel is heard on both sides.
-                let last = inputs.channels(strip) - 1;
-                for side in 0..2 {
-                    let gain = Value { from: start * pan_from[side], to: end * pan_to[side] };
-                    let from = inputs.get(strip, side.min(last));
-                    let to = outputs.get(mix, side);
+                for lane in &self.lanes[strip * self.mixes + mix] {
+                    let gain = match lane.side {
+                        Some(side) => Value { from: start * pan_from[side], to: end * pan_to[side] },
+                        None => Value { from: start * lane.gain, to: end * lane.gain },
+                    };
+                    let from = inputs.get(strip, lane.from);
+                    let to = outputs.get(mix, lane.to);
                     if gain.from == gain.to {
                         to.iter_mut().zip(from).for_each(|(to, from)| *to += from * gain.to);
                     } else {

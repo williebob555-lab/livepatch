@@ -5,6 +5,13 @@ pub trait Effect: Send + Sync {
     fn params(&self) -> &[Param];
     fn inputs(&self) -> usize;
     fn outputs(&self) -> usize;
+    /// Jacks for MIDI. They count apart from those for sound and CV.
+    fn midi_inputs(&self) -> usize {
+        0
+    }
+    fn midi_outputs(&self) -> usize {
+        0
+    }
     /// Channels of an output, given those of every input. An input without a
     /// cable has one.
     fn width(&self, _output: usize, inputs: &[usize]) -> usize {
@@ -19,8 +26,8 @@ pub trait Processor: Send {
     fn process(&mut self, io: &mut Io, values: &Values);
 
     /// True when the first output is the same as the first input at these
-    /// values. The graph then stops calling `process` until that changes, and
-    /// calls `reset` before it starts again.
+    /// values, and MIDI passes unchanged too. The graph then stops calling
+    /// `process` until that changes, and calls `reset` before it starts again.
     fn is_neutral(&self, _values: &Values) -> bool {
         false
     }
@@ -64,12 +71,26 @@ pub(crate) struct Place {
     pub width: usize,
 }
 
-/// The samples of one chunk. What an output holds before it is written is undefined.
+/// A MIDI message of up to three bytes. Shorter ones end in zeros.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Midi {
+    /// The frame in this chunk, or in the cycle where it enters or leaves the graph.
+    pub at: u32,
+    pub bytes: [u8; 3],
+}
+
+/// Messages that fit through a jack in one chunk. More are lost.
+pub const MOST_MIDI: usize = 256;
+
+/// The samples and messages of one chunk. What an output for sound holds before
+/// it is written is undefined. One for MIDI is empty.
 pub struct Io<'a> {
     pub(crate) memory: *mut f32,
     pub(crate) inputs: &'a [Place],
     pub(crate) outputs: &'a [Place],
     pub(crate) frames: usize,
+    pub(crate) midi_in: &'a [Vec<Midi>],
+    pub(crate) midi_out: &'a mut [Vec<Midi>],
 }
 
 impl Io<'_> {
@@ -79,8 +100,8 @@ impl Io<'_> {
 
     pub fn split(&mut self) -> (Inputs<'_>, Outputs<'_>) {
         (
-            Inputs { memory: self.memory, places: self.inputs, frames: self.frames },
-            Outputs { memory: self.memory, places: self.outputs, frames: self.frames },
+            Inputs { memory: self.memory, places: self.inputs, frames: self.frames, midi: self.midi_in },
+            Outputs { memory: self.memory, places: self.outputs, frames: self.frames, midi: self.midi_out },
         )
     }
 }
@@ -89,9 +110,15 @@ pub struct Inputs<'a> {
     memory: *mut f32,
     places: &'a [Place],
     frames: usize,
+    midi: &'a [Vec<Midi>],
 }
 
 impl Inputs<'_> {
+    /// In the order of time.
+    pub fn midi(&self, input: usize) -> &[Midi] {
+        &self.midi[input]
+    }
+
     pub fn channels(&self, input: usize) -> usize {
         self.places[input].width
     }
@@ -111,9 +138,14 @@ pub struct Outputs<'a> {
     memory: *mut f32,
     places: &'a [Place],
     frames: usize,
+    midi: &'a mut [Vec<Midi>],
 }
 
 impl Outputs<'_> {
+    pub fn send(&mut self, output: usize, message: Midi) {
+        push(&mut self.midi[output], message);
+    }
+
     pub fn channels(&self, output: usize) -> usize {
         self.places[output].width
     }
@@ -128,5 +160,14 @@ impl Outputs<'_> {
                 self.frames,
             )
         }
+    }
+}
+
+/// Puts it where its time is, behind what is already there for that frame.
+/// Never allocates.
+pub(crate) fn push(to: &mut Vec<Midi>, message: Midi) {
+    if to.len() < to.capacity() {
+        let place = to.iter().rposition(|m| m.at <= message.at).map_or(0, |last| last + 1);
+        to.insert(place, message);
     }
 }

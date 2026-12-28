@@ -63,13 +63,15 @@ pub enum Direction {
     Out,
 }
 
-/// Both are the same samples to the core. The difference is for people: which
-/// plug and colour a cable has, and what it is sensibly plugged into.
+/// Audio and CV are the same samples to the core, and go into each other's
+/// jacks. The difference is for people: which plug and colour a cable has, and
+/// what it is sensibly plugged into. MIDI is messages, and goes only into MIDI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Signal {
     Audio,
     Cv,
+    Midi,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

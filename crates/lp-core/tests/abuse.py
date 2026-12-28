@@ -101,7 +101,7 @@ def windows(core):
     had = threads(core), memory(core)
     deaf = [raw() for _ in range(100)]
     for s in deaf:
-        s.sendall(frame(json.dumps({'id': 1, 'command': 'hello', 'protocol': 2}).encode()))
+        s.sendall(frame(json.dumps({'id': 1, 'command': 'hello', 'protocol': 3}).encode()))
     core.edit(block('k', 'eq', 'EQ'))
     start = time.time()
     for i in range(3000):

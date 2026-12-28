@@ -16,13 +16,18 @@ mod plan;
 mod processor;
 mod render;
 
-pub use graph::{Edge, End, Graph, GraphError, Layout, Node, What, Wiring};
-pub use processor::{Effect, Inputs, Io, Outputs, Processor, Value, Values};
+pub use graph::{Edge, End, Graph, GraphError, Layout, Node, Sway, What, Wire, Wiring};
+pub use processor::{Effect, Inputs, Io, MOST_MIDI, Midi, Outputs, Processor, Value, Values};
 pub use render::Renderer;
 
 /// Frames that are computed at once. Parameters and CV move in steps of this
 /// length, with a straight line in between.
 pub const CHUNK: usize = 32;
+/// What closes a loop arrives this much later, whatever the buffer size is.
+pub const LOOP_DELAY: usize = CHUNK;
+/// Nothing in a loop gets louder than this (12 dB over full scale), so that one
+/// that feeds itself does not grow for ever.
+pub const LOOP_CEILING: f32 = 4.0;
 /// Cables carry at most this many channels.
 pub const MAX_CHANNELS: usize = 64;
 /// How long anything that comes or goes takes to do so.

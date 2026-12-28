@@ -1,7 +1,8 @@
 //! What the audio thread works through. Built on the control thread, and freed there.
 
-use crate::params::{AtomicF32, Range, Shared};
-use crate::processor::{Place, Processor, Value};
+use crate::graph::Sway;
+use crate::params::{AtomicF32, Range, Shared, SharedSway};
+use crate::processor::{Midi, Place, Processor, Value};
 use std::sync::Arc;
 
 pub struct Plan {
@@ -11,6 +12,10 @@ pub struct Plan {
     pub edges: Vec<PlanEdge>,
     pub taps: Vec<PlanTap>,
     pub memory: Vec<f32>,
+    /// What each MIDI jack holds. Of every node, first the inputs, then the outputs.
+    pub midi: Vec<Vec<Midi>>,
+    /// Those in `edges` that close a loop.
+    pub late: Vec<usize>,
     /// (place here, place in the plan before) of everything that stays.
     pub kept_nodes: Vec<(usize, usize)>,
     pub kept_edges: Vec<(usize, usize)>,
@@ -26,6 +31,17 @@ pub struct PlanNode {
     /// The same parameters as the effect sees them.
     pub values: Vec<Value>,
     pub reading: Arc<AtomicF32>,
+    pub midi: PlanMidi,
+}
+
+/// All places are in [`Plan::midi`].
+pub struct PlanMidi {
+    pub inputs: std::ops::Range<usize>,
+    pub outputs: std::ops::Range<usize>,
+    /// From an output to an input.
+    pub edges: Vec<(usize, usize)>,
+    /// Inputs that have lost a cable. Notes that it held have to end.
+    pub release: Vec<usize>,
 }
 
 pub enum Work {
@@ -34,6 +50,8 @@ pub enum Work {
     Capture { first: usize, open: f32 },
     /// `open` as above, for a device that is connected while there is sound.
     Playback { first: usize, open: f32 },
+    MidiIn { port: usize },
+    MidiOut { port: usize },
     Effect {
         /// `None` only after its state has moved on into a newer plan.
         processor: Option<Box<dyn Processor>>,
@@ -52,7 +70,9 @@ pub struct PlanParam {
 }
 
 pub struct PlanEdge {
+    /// For one that closes a loop, where `late` puts what comes out of it.
     pub from: Place,
+    pub late: Option<Late>,
     pub gain: f32,
     pub gain_to: f32,
     pub amount: Option<Amount>,
@@ -66,6 +86,17 @@ pub struct PlanTap {
 }
 
 pub struct Amount {
-    pub target: Arc<AtomicF32>,
-    pub now: f32,
+    pub target: Arc<SharedSway>,
+    pub now: Sway,
+}
+
+/// A cable that is a little behind.
+pub struct Late {
+    pub from: Place,
+    /// Twice [`LOOP_DELAY`] for each channel, since a chunk is written before
+    /// the last one is read to its end.
+    pub ring: Vec<f32>,
+    pub at: usize,
+    /// Frames until something comes out at the other end. The fade waits for it.
+    pub empty: usize,
 }

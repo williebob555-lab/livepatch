@@ -45,7 +45,7 @@ class Core:
         self.process = subprocess.Popen([BIN], env=ENV) if start else None
         self.socket = socket.socket(socket.AF_UNIX)
         until(lambda: self.socket.connect_ex(ENV['LIVEPATCH_SOCKET']) == 0)
-        self.welcome = self.ask('hello', protocol=2)['ok']
+        self.welcome = self.ask('hello', protocol=3)['ok']
 
     def read(self, count):
         data = b''

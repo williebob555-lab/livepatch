@@ -1,3 +1,4 @@
+use crate::graph::Sway;
 use lp_protocol::{Curve, Param};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -25,6 +26,29 @@ pub struct Shared {
     pub target: AtomicF32,
     /// With CV, for the interface.
     pub shown: AtomicF32,
+}
+
+/// What both threads know of a CV cable.
+#[derive(Debug)]
+pub struct SharedSway {
+    amount: AtomicF32,
+    lowest: AtomicF32,
+    highest: AtomicF32,
+}
+
+impl SharedSway {
+    pub fn new(sway: Sway) -> Self {
+        let Sway { amount, lowest, highest } = sway;
+        Self { amount: AtomicF32::new(amount), lowest: AtomicF32::new(lowest), highest: AtomicF32::new(highest) }
+    }
+    pub fn load(&self) -> Sway {
+        Sway { amount: self.amount.load(), lowest: self.lowest.load(), highest: self.highest.load() }
+    }
+    pub fn store(&self, sway: Sway) {
+        self.amount.store(sway.amount);
+        self.lowest.store(sway.lowest);
+        self.highest.store(sway.highest);
+    }
 }
 
 /// A parameter's range, small enough for the audio thread.

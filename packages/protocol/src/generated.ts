@@ -1,9 +1,20 @@
 // Written by `cargo run -p lp-protocol --example typescript`. Do not edit.
 // The explanations are in crates/lp-protocol.
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "done" };
+
+/**
+ * A knob, key or pad of a MIDI controller that turns a parameter. Nothing
+ * listens to MIDI devices yet, so it is only kept with the patch.
+ */
+export type Binding = { control: Control, block: string, param: string, 
+/**
+ * Where the parameter stands at either end of the knob, in its own unit.
+ * `None`: the end of its range. Lowest above highest turns it around.
+ */
+lowest?: number, highest?: number, };
 
 export type Block = { 
 /**
@@ -15,6 +26,15 @@ kind: string,
  * that other apps see.
  */
 name: string, at: Point, 
+/**
+ * The group that it is in. `None`: it stands on the canvas itself.
+ *
+ * All blocks are in one list, with ids that are unique in the whole patch,
+ * so everything reaches a block in a group the same way as any other. The
+ * jacks of a group are the `group-in`, `group-out`, `group-midi-in` and
+ * `group-midi-out` blocks in it, and their ids are the names of its ports.
+ */
+within?: string, 
 /**
  * Only values that differ from the default, in the parameter's own unit.
  */
@@ -43,18 +63,44 @@ modules?: Array<Module>,
 look?: unknown, };
 
 /**
- * One cable carries any number of channels.
+ * One cable carries any number of channels. An end that is not plugged in lies
+ * somewhere on the canvas, and nothing sounds through the cable.
  */
-export type Cable = { from: Jack, to: Target, 
+export type Cable = { from: Source, to: Target, 
 /**
  * Only for a cable that ends at a parameter: how far full CV moves it, as
  * a share of its travel. Negative turns the movement around.
  */
-amount?: number, look?: unknown, };
+amount?: number, 
+/**
+ * As `amount`: this cable moves the parameter no lower and no higher than
+ * this, in the parameter's own unit.
+ */
+lowest?: number, highest?: number, look?: unknown, };
 
-export type CableChannels = { cable: string, channels: number, };
+export type CableChannels = { cable: string, 
+/**
+ * 0 for MIDI.
+ */
+channels: number, 
+/**
+ * It closes a loop: what goes through it arrives 32 samples later.
+ */
+closesLoop: boolean, };
 
 export type Catalog = { kinds: Array<Kind>, };
+
+export type Control = { 
+/**
+ * Empty: any.
+ */
+device: string, 
+/**
+ * 1 to 16.
+ */
+channel: number, sends: ControlSends, };
+
+export type ControlSends = { "type": "controller", number: number, } | { "type": "note", key: number, } | { "type": "pitchBend" };
 
 /**
  * How the travel of a knob, 0 to 1, maps to its range.
@@ -85,7 +131,7 @@ export type Direction = "in" | "out";
  * The only way a patch changes. Every edit has an inverse, which the core
  * returns, so the interface keeps an undo list without knowing the rules.
  */
-export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit": "removeBlock", id: string, } | { "edit": "renameBlock", id: string, name: string, } | { "edit": "moveBlock", id: string, at: Point, } | { "edit": "setLook", id: string, look: unknown, } | { "edit": "setConfig", id: string, key: string, value: unknown, } | { "edit": "setParam", id: string, param: string, value: number | null, } | { "edit": "addCable", id: string, cable: Cable, } | { "edit": "removeCable", id: string, } | { "edit": "setAmount", id: string, amount: number | null, } | { "edit": "addStrip", id: string, strip: Strip, index: number, } | { "edit": "removeStrip", id: string, strip: string, } | { "edit": "renameStrip", id: string, strip: string, name: string, } | { "edit": "moveStrip", id: string, strip: string, index: number, } | { "edit": "addMix", id: string, mix: Mix, index: number, } | { "edit": "removeMix", id: string, mix: string, } | { "edit": "renameMix", id: string, mix: string, name: string, } | { "edit": "moveMix", id: string, mix: string, index: number, } | { "edit": "addModule", id: string, module: Module, index: number, } | { "edit": "removeModule", id: string, module: string, } | { "edit": "moveModule", id: string, module: string, index: number, };
+export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit": "removeBlock", id: string, } | { "edit": "setWithin", id: string, within: string | null, } | { "edit": "renameBlock", id: string, name: string, } | { "edit": "moveBlock", id: string, at: Point, } | { "edit": "setLook", id: string, look: unknown, } | { "edit": "setConfig", id: string, key: string, value: unknown, } | { "edit": "setParam", id: string, param: string, value: number | null, } | { "edit": "addCable", id: string, cable: Cable, } | { "edit": "removeCable", id: string, } | { "edit": "replug", id: string, from: Source, to: Target, } | { "edit": "setAmount", id: string, amount: number | null, } | { "edit": "setLimits", id: string, lowest: number | null, highest: number | null, } | { "edit": "addBinding", id: string, binding: Binding, } | { "edit": "removeBinding", id: string, } | { "edit": "addStrip", id: string, strip: Strip, index: number, } | { "edit": "removeStrip", id: string, strip: string, } | { "edit": "renameStrip", id: string, strip: string, name: string, } | { "edit": "moveStrip", id: string, strip: string, index: number, } | { "edit": "routeStrip", id: string, strip: string, mix: string, to: Array<number> | null, } | { "edit": "addMix", id: string, mix: Mix, index: number, } | { "edit": "removeMix", id: string, mix: string, } | { "edit": "renameMix", id: string, mix: string, name: string, } | { "edit": "setMixChannels", id: string, mix: string, channels: number, } | { "edit": "moveMix", id: string, mix: string, index: number, } | { "edit": "addModule", id: string, module: Module, index: number, } | { "edit": "removeModule", id: string, module: string, } | { "edit": "moveModule", id: string, module: string, index: number, };
 
 /**
  * Sent to every connected interface without being asked for.
@@ -94,7 +140,8 @@ export type Event = { "event": "edited", revision: number, edits: Array<Edit>, }
 
 export type Jack = { block: string, 
 /**
- * A port of the block's kind, `strip.<id>/<port>` or `mix.<id>/<port>`.
+ * A port of the block's kind, `strip.<id>/<port>` or `mix.<id>/<port>`. For
+ * a group, the id of one of the jacks in it.
  */
 port: string, };
 
@@ -132,6 +179,15 @@ export type LevelsLayout = { id: number, cables: Array<CableChannels>, meters: A
 params: Array<ParamPlace>, };
 
 /**
+ * The end of a cable that is not plugged in.
+ */
+export type Loose = { loose: Point, 
+/**
+ * The group that it lies in.
+ */
+within?: string, };
+
+/**
  * A level inside a block, there with or without a cable.
  */
 export type Meter = { block: string, 
@@ -141,7 +197,7 @@ export type Meter = { block: string,
  */
 path: string, channels: number, };
 
-export type Mix = { id: string, name: string, };
+export type Mix = { id: string, name: string, channels: number, };
 
 export type MixKind = { ports: Array<Port>, params: Array<Param>, 
 /**
@@ -168,7 +224,11 @@ export type Patch = {
 /**
  * Always `livepatch`.
  */
-format: string, version: number, blocks: { [key in string]: Block }, cables: { [key in string]: Cable }, };
+format: string, version: number, blocks: { [key in string]: Block }, cables: { [key in string]: Cable }, 
+/**
+ * Which knob of a MIDI controller turns which parameter.
+ */
+bindings?: { [key in string]: Binding }, };
 
 export type Point = { x: number, y: number, };
 
@@ -215,10 +275,13 @@ rate: number | null,
 quantum: number | null, };
 
 /**
- * Both are the same samples to the core. The difference is for people: which
- * plug and colour a cable has, and what it is sensibly plugged into.
+ * Audio and CV are the same samples to the core, and go into each other's
+ * jacks. The difference is for people: which plug and colour a cable has, and
+ * what it is sensibly plugged into. MIDI is messages, and goes only into MIDI.
  */
-export type Signal = "audio" | "cv";
+export type Signal = "audio" | "cv" | "midi";
+
+export type Source = Jack | Loose;
 
 export type Status = { connected: boolean, 
 /**
@@ -251,10 +314,18 @@ export type Strip = { id: string,
 /**
  * Empty: named after what is plugged in.
  */
-name: string, };
+name: string, 
+/**
+ * For a mix, where each channel of the strip goes in it: the first number
+ * is for the first channel. Channels of a mix count from 1, and 0 is
+ * nowhere. A strip with one channel goes to every channel in the list. A mix
+ * that is not in here gets channel to channel, and one channel goes to the
+ * first two.
+ */
+routes?: { [key in string]: Array<number> }, };
 
 export type StripKind = { ports: Array<Port>, params: Array<Param>, };
 
-export type Target = Jack | { block: string, param: string, };
+export type Target = Jack | { block: string, param: string, } | Loose;
 
 export type Unit = "none" | "decibels" | "hertz" | "seconds" | "percent" | "ratio" | "switch";

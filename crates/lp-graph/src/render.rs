@@ -1,7 +1,7 @@
 use crate::params::AtomicF32;
-use crate::plan::{Plan, PlanEdge, PlanNode, Work};
-use crate::processor::{Io, Place};
-use crate::{CHUNK, FADE_SECONDS};
+use crate::plan::{Amount, Late, Plan, PlanEdge, PlanNode, Work};
+use crate::processor::{Io, Midi, Place, push};
+use crate::{CHUNK, FADE_SECONDS, LOOP_CEILING, LOOP_DELAY};
 use rtrb::Producer;
 use std::ptr;
 use std::sync::Arc;
@@ -47,9 +47,26 @@ pub struct Renderer {
     pub(crate) plan: Box<Plan>,
     pub(crate) used: Producer<Box<Plan>>,
     pub(crate) shared: Arc<Shared>,
+    /// Messages of this cycle with their port.
+    pub(crate) arrived: Vec<(usize, Midi)>,
+    pub(crate) leaving: Vec<(usize, Midi)>,
 }
 
 impl Renderer {
+    /// A message for the next cycle, at the frame where it belongs. In the order
+    /// of time for each port.
+    pub fn midi_arrives(&mut self, port: usize, message: Midi) {
+        if self.arrived.len() < self.arrived.capacity() {
+            self.arrived.push((port, message));
+        }
+    }
+
+    /// Everything that the last cycle sends out, with the port, in the order of
+    /// time for each port.
+    pub fn midi_leaves(&self) -> &[(usize, Midi)] {
+        &self.leaving
+    }
+
     /// One cycle. Never allocates, locks or waits.
     ///
     /// # Safety
@@ -74,13 +91,15 @@ impl Renderer {
         }
         let metering = self.shared.metering.load(Relaxed);
         let plan = &mut *self.plan;
+        self.leaving.clear();
         let mut at = 0;
         while at < frames {
             let n = CHUNK.min(frames - at);
             // SAFETY: as above, and `at + n <= frames`.
-            unsafe { chunk(plan, at, n, rate as f32, inputs, outputs, metering) };
+            unsafe { chunk(plan, at, n, rate as f32, inputs, outputs, metering, &self.arrived, &mut self.leaving) };
             at += n;
         }
+        self.arrived.clear();
         if plan.edges.iter().all(|e| e.gain == e.gain_to) {
             self.shared.settled.store(plan.serial, Release);
         }
@@ -103,9 +122,15 @@ impl Renderer {
             new.values.copy_from_slice(&old.values);
         }
         for &(new, old) in &next.kept_edges {
-            next.edges[new].gain = self.plan.edges[old].gain;
-            if let (Some(new), Some(old)) = (&mut next.edges[new].amount, &self.plan.edges[old].amount) {
+            let (new, old) = (&mut next.edges[new], &mut self.plan.edges[old]);
+            new.gain = old.gain;
+            if let (Some(new), Some(old)) = (&mut new.amount, &old.amount) {
                 new.now = old.now;
+            }
+            if let (Some(new), Some(old)) = (&mut new.late, &mut old.late) {
+                std::mem::swap(&mut new.ring, &mut old.ring);
+                new.at = old.at;
+                new.empty = old.empty;
             }
         }
         let used = std::mem::replace(&mut self.plan, next);
@@ -115,6 +140,7 @@ impl Renderer {
     }
 }
 
+#[allow(clippy::too_many_arguments, reason = "all of a cycle, and called from one place")]
 unsafe fn chunk(
     plan: &mut Plan,
     at: usize,
@@ -123,11 +149,17 @@ unsafe fn chunk(
     inputs: &[*const f32],
     outputs: &[*mut f32],
     metering: bool,
+    arrived: &[(usize, Midi)],
+    leaving: &mut Vec<(usize, Midi)>,
 ) {
     let fade = n as f32 / (FADE_SECONDS * rate);
     let glide = 1.0 - (-(n as f32) / (GLIDE_SECONDS * rate)).exp();
-    let Plan { nodes, edges, memory, taps, .. } = plan;
+    let Plan { nodes, edges, memory, taps, midi, late, .. } = plan;
+    for &edge in &*late {
+        arrive(memory, &edges[edge], n);
+    }
     for node in nodes {
+        collect_midi(node, midi);
         for (place, range) in node.inputs.iter().zip(&node.input_edges) {
             for channel in 0..place.width {
                 memory[place.at + channel * CHUNK..][..n].fill(0.0);
@@ -183,6 +215,19 @@ unsafe fn chunk(
                     }
                 }
             }
+            Work::MidiIn { port } => {
+                let to = &mut midi[node.midi.outputs.start];
+                for (_, message) in arrived.iter().filter(|(p, m)| p == port && (at..at + n).contains(&(m.at as usize))) {
+                    push(to, Midi { at: message.at - at as u32, ..*message });
+                }
+            }
+            Work::MidiOut { port } => {
+                for message in &midi[node.midi.inputs.start] {
+                    if leaving.len() < leaving.capacity() {
+                        leaving.push((*port, Midi { at: message.at + at as u32, ..*message }));
+                    }
+                }
+            }
             Work::Effect { processor: Some(processor), engaged } => {
                 let steered = node.params.iter().any(|p| !p.edges.is_empty());
                 let rests = processor.is_off(&node.values) || !steered && processor.is_neutral(&node.values);
@@ -194,27 +239,97 @@ unsafe fn chunk(
                 let from = engaged.unwrap_or(if rests { 0.0 } else { 1.0 });
                 if rests && from == 0.0 {
                     *engaged = Some(0.0);
-                    copy(memory, node.inputs[0], node.outputs[0], n);
+                    if let (Some(&from), Some(&to)) = (node.inputs.first(), node.outputs.first()) {
+                        copy(memory, from, to, n);
+                    }
+                    let (inputs, outputs) = midi.split_at_mut(node.midi.outputs.start);
+                    if let (Some(from), Some(to)) = (inputs[node.midi.inputs.clone()].first(), outputs.first_mut())
+                        && !node.midi.outputs.is_empty() {
+                            to.extend_from_slice(from);
+                        }
                     continue;
                 }
                 if from == 0.0 {
                     processor.reset();
                 }
-                let mut io =
-                    Io { memory: memory.as_mut_ptr(), inputs: &node.inputs, outputs: &node.outputs, frames: n };
+                let (midi_in, midi_out) = midi.split_at_mut(node.midi.outputs.start);
+                let mut io = Io {
+                    memory: memory.as_mut_ptr(),
+                    inputs: &node.inputs,
+                    outputs: &node.outputs,
+                    frames: n,
+                    midi_in: &midi_in[node.midi.inputs.clone()],
+                    midi_out: &mut midi_out[..node.midi.outputs.len()],
+                };
                 processor.process(&mut io, &node.values);
                 let to = if rests { (from - fade).max(0.0) } else { (from + fade).min(1.0) };
                 *engaged = Some(to);
-                if from < 1.0 || to < 1.0 {
-                    blend(memory, node.inputs[0], node.outputs[0], n, from, to);
-                }
+                if (from < 1.0 || to < 1.0)
+                    && let (Some(&dry), Some(&wet)) = (node.inputs.first(), node.outputs.first()) {
+                        blend(memory, dry, wet, n, from, to);
+                    }
             }
             Work::Effect { processor: None, .. } => {}
+        }
+    }
+    for &edge in &*late {
+        if let Some(late) = &mut edges[edge].late {
+            depart(memory, late, n);
         }
     }
     if metering {
         for tap in taps {
             measure(memory, tap.from, &tap.meter, n);
+        }
+    }
+}
+
+/// Puts what went into a late cable some time ago where its end looks for it.
+fn arrive(memory: &mut [f32], edge: &PlanEdge, n: usize) {
+    let Some(late) = &edge.late else { return };
+    let length = 2 * LOOP_DELAY;
+    for (channel, ring) in late.ring.chunks_exact(length).enumerate() {
+        let to = &mut memory[edge.from.at + channel * CHUNK..][..n];
+        for (i, to) in to.iter_mut().enumerate() {
+            *to = ring[(late.at + LOOP_DELAY + i) % length];
+        }
+    }
+}
+
+/// Takes in what the source of a late cable has just computed.
+fn depart(memory: &[f32], late: &mut Late, n: usize) {
+    let length = 2 * LOOP_DELAY;
+    for (channel, ring) in late.ring.chunks_exact_mut(length).enumerate() {
+        let from = &memory[late.from.at + channel * CHUNK..][..n];
+        for (i, from) in from.iter().enumerate() {
+            // One broken sample would otherwise stay in the loop for ever.
+            let sample = if from.is_finite() { from.clamp(-LOOP_CEILING, LOOP_CEILING) } else { 0.0 };
+            ring[(late.at + i) % length] = sample;
+        }
+    }
+    late.at = (late.at + n) % length;
+    late.empty = late.empty.saturating_sub(n);
+}
+
+/// Everything that arrives at a node's MIDI jacks in this chunk.
+fn collect_midi(node: &mut PlanNode, midi: &mut [Vec<Midi>]) {
+    let places = &mut node.midi;
+    for jack in &mut midi[places.inputs.start..places.outputs.end] {
+        jack.clear();
+    }
+    for input in places.release.drain(..) {
+        for channel in 0..16 {
+            // The pedal up, and all notes off.
+            for controller in [64, 123] {
+                push(&mut midi[input], Midi { at: 0, bytes: [0xB0 | channel, controller, 0] });
+            }
+        }
+    }
+    for &(from, to) in &places.edges {
+        // What a node gets comes from nodes before it.
+        let (before, here) = midi.split_at_mut(places.inputs.start);
+        for &message in &before[from] {
+            push(&mut here[to - places.inputs.start], message);
         }
     }
 }
@@ -226,7 +341,7 @@ fn mix(memory: &mut [f32], edge: &mut PlanEdge, to: Place, n: usize, fade: f32, 
         measure(memory, edge.from, &edge.meter, n);
     }
     let start = edge.gain;
-    edge.gain = approach(start, edge.gain_to, fade);
+    fade_on(edge, fade);
     if start == 0.0 && edge.gain == 0.0 {
         return;
     }
@@ -271,13 +386,17 @@ fn params(
             if metering {
                 measure(memory, edge.from, &edge.meter, n);
             }
-            edge.gain = approach(edge.gain, edge.gain_to, fade);
+            fade_on(edge, fade);
             // A wide CV cable steers with its first channel.
             let cv = memory[edge.from.at + n - 1];
-            if let Some(amount) = &mut edge.amount {
-                amount.now += (amount.target.load() - amount.now) * glide;
+            if let Some(Amount { target, now }) = &mut edge.amount {
+                let target = target.load();
+                now.amount += (target.amount - now.amount) * glide;
+                now.lowest = follow(now.lowest, target.lowest, glide);
+                now.highest = follow(now.highest, target.highest, glide);
                 if cv.is_finite() {
-                    moved += cv * amount.now * edge.gain;
+                    let alone = (param.travel + cv * now.amount).max(now.lowest).min(now.highest);
+                    moved += (alone - param.travel) * edge.gain;
                 }
             }
         }
@@ -291,6 +410,11 @@ fn params(
     }
 }
 
+/// A limit that comes or goes does so at once, because none is infinitely far.
+fn follow(now: f32, target: f32, glide: f32) -> f32 {
+    if now.is_finite() && target.is_finite() { now + (target - now) * glide } else { target }
+}
+
 fn measure(memory: &[f32], from: Place, meters: &[AtomicF32], n: usize) {
     for (channel, meter) in meters.iter().enumerate().take(from.width) {
         let samples = &memory[from.at + channel * CHUNK..][..n];
@@ -298,6 +422,12 @@ fn measure(memory: &[f32], from: Place, meters: &[AtomicF32], n: usize) {
         if peak > meter.load() {
             AtomicF32::store(meter, peak);
         }
+    }
+}
+
+fn fade_on(edge: &mut PlanEdge, step: f32) {
+    if edge.late.as_ref().is_none_or(|late| late.empty == 0) {
+        edge.gain = approach(edge.gain, edge.gain_to, step);
     }
 }
 

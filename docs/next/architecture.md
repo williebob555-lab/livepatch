@@ -85,6 +85,27 @@ generates its controls from it. Values travel in the parameter's own unit, and
 - **One effect, two forms.** A pedal on the canvas and a module in a strip are
   the same kind, with the same code (`asBlock`, `asModule`). Its parameter `on`
   switches it off, in a mixer for each channel.
+- **Blocks inside blocks.** All blocks are in one flat list, and `within` names
+  the group a block lies in. The jacks of a group are blocks in it (`group-in`,
+  `group-out` and the same for MIDI), so they have a place and a name there. A
+  group computes nothing. A CV cable may go from anywhere right to a parameter
+  inside, but a jack is only reached from its own level.
+- **Feedback is allowed.** In every circle one cable arrives 32 frames late
+  (`LOOP_DELAY`), whatever the buffer size, so a patch sounds the same on every
+  machine. `layout` says which one (`lags`). What goes round is held below +12 dB
+  (`LOOP_CEILING`). That keeps a howl finite, not quiet. MIDI can not go in a circle.
+- **MIDI** is a third signal beside audio and CV and only goes into MIDI jacks.
+  Every message has its frame within the cycle, and effects get it at that frame.
+  A cable that is pulled ends the notes that hang on it.
+- **Hardware controls.** `bindings` ties a knob or a key of a MIDI device to a
+  parameter, with the values at both ends.
+- **A cable may have a loose end** that lies somewhere on the canvas. It carries
+  nothing on, but shows what is in it.
+- **CV limits.** `lowest` and `highest` on a cable are the values, in the
+  parameter's own unit, that it may not move the parameter beyond.
+- **Wide mixes.** A mix has 1 to 64 channels. `routes` in a strip says to which of
+  them each of its channels goes. Without a route it goes straight through. Pan
+  works between exactly two channels.
 - **Mixes.** A kind with `mix` has any number of them, each with an own jack
   (`mix.m1/out`), its own parameters (`mix.m1/level`), and a send in every strip
   (`strip.a/mix.m1/level`). Whether a mix follows the solo buttons is a parameter
@@ -151,6 +172,9 @@ What was expensive to find:
 
 Still open:
 
+- MIDI is in the patch and in the graph, but no MIDI port of PipeWire is connected
+  yet, and nothing listens to `bindings`. That comes with the first block that
+  plays notes, as does the scale of pitch CV (one volt per octave).
 - The node stops as soon as the last app stops, which would cut off the tail of
   a delay or reverb. To be solved with the first block that has one.
 - Tested against simulated devices, with PipeWire 1.0.5, 1.4.7 and 1.6.2, and in
