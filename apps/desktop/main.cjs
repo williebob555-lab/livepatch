@@ -36,7 +36,7 @@ function open() {
     minHeight: 500,
     backgroundColor: '#1b1c1f',
     icon: join(__dirname, 'icon.png'),
-    webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true },
+    webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, spellcheck: false },
   });
   win.loadURL(`${page}index.html`);
   // The page is all there is. Links open in the browser.
@@ -50,7 +50,7 @@ function open() {
           autoHideMenuBar: true,
           backgroundColor: '#1b1c1f',
           icon: join(__dirname, 'icon.png'),
-          webPreferences: { preload: undefined, sandbox: true, contextIsolation: true },
+          webPreferences: { preload: undefined, sandbox: true, contextIsolation: true, spellcheck: false },
         },
       };
     }
@@ -59,7 +59,7 @@ function open() {
   });
   win.webContents.on('did-create-window', (child) => {
     child.removeMenu();
-    child.webContents.on('will-navigate', (event) => event.preventDefault());
+    child.webContents.on('will-navigate', (event) => event.url.startsWith(`${page}popout.html`) || event.preventDefault());
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.once('closed', () => child.isDestroyed() || child.close());
   });

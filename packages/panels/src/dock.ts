@@ -80,6 +80,8 @@ export class Dock {
     this.keepWide();
     this.bareCentre();
     this.ready = true;
+    // Dockview takes panels back out of their windows while the page goes. Saved, that would forget the windows.
+    addEventListener('beforeunload', () => (this.ready = false), { capture: true, signal: this.gone.signal });
     this.dragging();
   }
   close(): void {

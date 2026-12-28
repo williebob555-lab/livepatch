@@ -23,10 +23,11 @@ packages/               TypeScript. Everything that can be seen.
   protocol/             generated from lp-protocol, and the framing.
   gear/                 draws blocks, controls, connectors and cables on the GPU.
   bench/                the canvas: camera, placing, plugging, selecting.
+  panels/               Library, Customize and Settings, docked around the bench or in windows of their own.
 apps/desktop/           Electron: the window, menus, packaging.
 ```
 
-Dependencies point one way: `apps/desktop → bench → gear` and
+Dependencies point one way: `apps/desktop → panels → bench → gear` and
 `bench → protocol`. `gear` knows nothing about patches or the core: it is told
 what to draw and answers what is under the pointer.
 
@@ -200,6 +201,10 @@ While the core runs, nobody else has the sound cards (`cards.rs`, `put_back.rs`)
   into one at that moment goes on with it, and one that has just started may see
   it for a moment.
 - A program can open a card directly (`hw:`) while no cable leads to it.
+- `Settings.leave` lists cards that other apps keep. Such a card is never taken, or
+  given back within a second, and `Audio::hide` leaves its devices alone.
+  `Event::Cards` and `Welcome.cards` list all cards and whether they are taken.
+  Clients send the whole `Settings`: one without `leave` takes every card.
 
 ## Versions and updates
 
