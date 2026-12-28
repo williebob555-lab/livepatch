@@ -8,7 +8,7 @@ side. The app in `src/`, `engine/`, `electron/` and `native/` is the current
 Windows version. It stays as it is until the new one can replace it, and the new
 one shares no code with it.
 
-What gets built, and in which order, is agreed with Wilson. No block, control or
+What gets built, and in which order, is agreed first. No block, control or
 behaviour is added here because the old version had it.
 
 ## Layout

@@ -2,7 +2,7 @@
 //! every strip in every mix.
 //!
 //! What is shared by all mixes (gain, pan, mute, solo) and what each mix has for
-//! itself (level) follows the console that is being designed with Wilson. To
+//! itself (level) follows the console that is being designed. To
 //! give every mix its own pan, move that parameter from `strip` to `sends`.
 
 use super::{amplitude, both, is_on, jack, linear, lowest, rests_at, switch};

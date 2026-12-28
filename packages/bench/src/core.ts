@@ -1,4 +1,4 @@
-import { follow, indexLayout, PROTOCOL, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Status } from '@livepatch/protocol';
+import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Status } from '@livepatch/protocol';
 
 export const newId = (letter: string) => letter + Math.random().toString(36).slice(2, 9);
 
@@ -7,8 +7,10 @@ export class Mirror {
   patch: Patch = { format: 'livepatch', version: 0, blocks: {}, cables: {} };
   catalog: Catalog = { kinds: [] };
   devices: Device[] = [];
+  /** The sound cards. Empty with a core that can't share them out yet. */
+  cards: Card[] = [];
   status: Status | null = null;
-  settings: Settings = { rate: null, quantum: null };
+  settings: Settings = { rate: null, quantum: null, leave: [] };
   up = false;
   levels: Float32Array = new Float32Array(0);
   private layout: LevelsLayout | null = null;
@@ -41,7 +43,7 @@ export class Mirror {
       try {
         const w = await this.core.request({ command: 'hello', protocol: PROTOCOL });
         if (w.answer !== 'welcome') return;
-        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, status: w.status, settings: w.settings, revision: w.revision });
+        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, cards: w.cards ?? [], status: w.status, settings: w.settings, revision: w.revision });
         this.undos = [];
         this.redos = [];
         this.arrange(w.layout);
@@ -77,6 +79,9 @@ export class Mirror {
     } else if (e.event === 'devices') {
       this.devices = e.devices;
       this.changed('patch');
+    } else if (e.event === 'cards') {
+      this.cards = e.cards;
+      this.changed('settings');
     } else if (e.event === 'status') {
       this.status = e.status;
       this.changed('status');
@@ -146,9 +151,13 @@ export class Mirror {
     }
   }
   async set(settings: Partial<Settings>): Promise<void> {
+    const before = this.settings;
+    // Known here at once, so that a second change does not undo the first.
+    const now = (this.settings = { ...before, ...settings });
     try {
-      await this.core.request({ command: 'setSettings', settings: { ...this.settings, ...settings } });
+      await this.core.request({ command: 'setSettings', settings: now });
     } catch (e) {
+      if (this.settings === now) this.settings = before;
       this.fail(e);
     }
   }

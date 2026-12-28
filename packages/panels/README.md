@@ -16,6 +16,7 @@ What the app has to provide:
   the same element, moved there, and still runs in the main page's code. Closing the window brings the panel back.
 - esbuild loaders `.woff2=binary`, `.css=text`, `.webp=dataurl`.
 - `window.livepatchApp.startAtLogin()` and `.setStartAtLogin(on)`. Without them that row is not shown.
+- `window.livepatchApp.version()` and `.update`, for the section Updates and the button in the bar when one is ready.
 
-Tests: `tests/`, against the simulated core. A window can only be opened again at start where pop-ups need no click, as in
+Tests: `tests/`, each against a freshly started simulated core. A window can only be opened again at start where pop-ups need no click, as in
 Electron. In a browser the panel comes back into the main window.

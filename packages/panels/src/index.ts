@@ -6,7 +6,7 @@ import { Dock, type Panel } from './dock.ts';
 import { Library, takeDrops } from './library.ts';
 import { iconButton } from './parts.ts';
 import { Pins } from './pins.ts';
-import { SettingsPanel } from './settings.ts';
+import { SettingsPanel, watchUpdate } from './settings.ts';
 import { dress } from './style.ts';
 
 export interface LivePatch {
@@ -33,7 +33,7 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
     { id: 'bench', title: 'Bench', placement: 'centre', size: 800, minimum: 300, element: centre },
     { id: 'library', title: 'Library', placement: 'left', size: 260, minimum: 240, height: 520, element: library.element, first: library.input },
     { id: 'customize', title: 'Customize', placement: 'right', size: 310, minimum: 300, height: 620, element: customize.element, laid: () => customize.laid() },
-    { id: 'settings', title: 'Settings', placement: 'floating', size: 440, minimum: 380, height: 470, element: settings.element },
+    { id: 'settings', title: 'Settings', placement: 'floating', size: 440, minimum: 380, height: 640, element: settings.element },
   ];
 
   const step = (back: boolean) => void bench.mirror?.step(back);
@@ -43,10 +43,13 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
     button.onclick = () => dock.toggle(id);
     return { id, button };
   });
+  const update = el('button', { type: 'button', className: 'pn-button pn-update', textContent: 'Update ready', hidden: true });
+  update.onclick = () => dock.show('settings');
+  const stopUpdate = watchUpdate(({ state }) => (update.hidden = state !== 'ready'));
   const bar = el('header', { className: 'pn-bar' },
     el('div', {}, el('span', { className: 'pn-brand', textContent: 'LivePatch' }), iconButton('undo', 'Undo (Ctrl+Z)', () => step(true)), iconButton('redo', 'Redo (Ctrl+Shift+Z)', () => step(false)), iconButton('all', 'Show all (F)', () => bench.fit())),
     status,
-    el('div', {}, ...toggles.map(({ button }) => button)),
+    el('div', {}, update, ...toggles.map(({ button }) => button)),
   );
   const area = el('main', { className: 'pn-panels' });
   const root = el('div', { className: 'pn-frame' }, bar, area);
@@ -86,6 +89,7 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
     show: (id) => dock.show(id),
     close: () => {
       stop();
+      stopUpdate();
       dock.close();
       for (const one of [library, customize, settings, pins, bench]) one.close();
       root.remove();
