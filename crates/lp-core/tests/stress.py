@@ -79,9 +79,10 @@ class Ear(threading.Thread):
         self.channels, self.steady, self.value = channels, steady, value
         self.now, self.faults, self.heard, self.begun = np.zeros(channels), [], 0, False
         self.beside = 0
+        # By a name that starts with "pw-" the core lets it see other devices.
         maps = aux(channels, 'aux')
         self.process = subprocess.Popen(
-            ['parec', '-d', source, '--format=float32le', f'--rate={RATE}', f'--channels={channels}',
+            ['parec', '--client-name=pw-ear', '-d', source, '--format=float32le', f'--rate={RATE}', f'--channels={channels}',
              f'--channel-map={maps}', '--latency-msec=30', '--raw'], stdout=subprocess.PIPE)
         running.append(self.process)
         self.start()

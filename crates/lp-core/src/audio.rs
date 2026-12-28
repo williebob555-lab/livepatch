@@ -39,6 +39,10 @@ pub const PATIENCE: Duration = Duration::from_secs(1);
 /// The node names of our own devices begin with this.
 const OWN: &str = "livepatch.";
 
+/// What PipeWire's PulseAudio server shows while an app would find no output at all.
+/// It is made anew at once if it is hidden, for ever.
+const NO_DEVICE: &str = "auto_null";
+
 /// The node names of the devices on a sound card that is ours alone.
 const TAKEN: &str = "hardware.";
 
@@ -557,7 +561,8 @@ impl Audio {
                     | (DeviceDirection::Input, "Audio/Source" | "Audio/Source/Virtual" | "Audio/Source/Internal")
                     | (_, "Audio/Duplex")
             );
-            (fits && !props.get("node.name")?.starts_with(OWN)).then_some(id)
+            let name = props.get("node.name")?;
+            (fits && !name.starts_with(OWN) && name != NO_DEVICE).then_some(id)
         })
     }
 
@@ -815,7 +820,7 @@ impl Audio {
     fn retired(&self) -> Option<Vec<(u32, u32)>> {
         let mut pairs = Vec::new();
         for old in &self.retiring {
-            let name = old.made.of.iter().find(|(key, _)| *key == "node.name").map(|(_, name)| name.as_str());
+            let name = value_of(&old.made.of, "node.name");
             let mut all: Vec<u32> = self.nodes.keys().copied().filter(|&id| Some(self.prop(id, "node.name")) == name).collect();
             all.sort_by_key(|&id| self.serial(id));
             let new = all.pop()?;
@@ -825,6 +830,12 @@ impl Audio {
             pairs.extend(all.into_iter().map(|before| (before, new)));
         }
         Some(pairs)
+    }
+
+    fn retiring_ports(&self) -> Vec<u32> {
+        let names: Vec<&str> = self.retiring.iter().filter_map(|node| value_of(&node.made.of, "node.name")).collect();
+        let nodes = self.nodes.keys().copied().filter(|&id| names.contains(&self.prop(id, "node.name")));
+        nodes.flat_map(|id| [DeviceDirection::Input, DeviceDirection::Output].map(|way| self.channels(id, way))).flatten().collect()
     }
 
     /// Whether all channels of one of our own devices are linked with us.
@@ -885,6 +896,8 @@ impl Audio {
                 _ => {}
             }
         }
+        // The block may be gone again before its new device was there.
+        self.retiring.retain(|old| value_of(&old.made.of, "node.name").is_some_and(|name| wanted.contains_key(name)));
         for (name, of) in wanted {
             if !self.devices.contains_key(&name)
                 && let Some(made) = self.make::<pw::node::Node>("adapter", of) {
@@ -949,8 +962,10 @@ impl Audio {
                 }
             }
         }
-        if self.ready() && self.retired().is_some() {
-            self.links.retain(|link, _| wanted.contains(link));
+        if self.ready() {
+            // One with an old title goes on until the new one is connected.
+            let old: Vec<u32> = if self.retired().is_none() { self.retiring_ports() } else { Vec::new() };
+            self.links.retain(|link, _| wanted.contains(link) || old.contains(&link.0) || old.contains(&link.1));
         }
     }
 
@@ -1063,6 +1078,10 @@ pub fn show_all() {
             client.update_permissions(&things);
         }
     });
+}
+
+fn value_of<'a>(props: &'a [(&'static str, String)], key: &str) -> Option<&'a str> {
+    props.iter().find(|(one, _)| *one == key).map(|(_, value)| value.as_str())
 }
 
 /// The session manager has to know everything, and so do the tools that look for
