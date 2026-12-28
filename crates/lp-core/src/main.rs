@@ -1,5 +1,8 @@
+use lp_core::cards::Cards;
 use lp_core::kinds::Kinds;
+use lp_core::put_back::put_back;
 use lp_core::service::{Message, Service};
+use lp_core::audio::Event;
 use lp_core::{files, server};
 use pipewire as pw;
 use pw::loop_::{Signal, Timeout};
@@ -11,6 +14,11 @@ use std::rc::Rc;
 use std::time::Instant;
 
 fn main() -> ExitCode {
+    // What systemd runs when the core is gone, also after a crash.
+    if std::env::args().nth(1).as_deref() == Some("--put-back") {
+        put_back();
+        return ExitCode::SUCCESS;
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -44,8 +52,18 @@ fn run() -> Result<(), Box<dyn Error>> {
     // The lock before the patch, so that no other core has the file.
     let _lock = server::listen(&socket, move |message| sender.send(message).is_ok())
         .map_err(|error| format!("{}: {error}", socket.display()))?;
+    let (sender, receiver) = pw::channel::channel();
+    let _cards_receiver = receiver.attach(main.loop_(), {
+        let put = put.clone();
+        move |lines| put(Message::Audio(Event::Cards(lines)))
+    });
+    // Without them the devices of the session manager are used, beside other apps.
+    let simulated = std::env::var_os("LIVEPATCH_SIMULATE").is_some();
+    let cards = (!simulated).then(|| Cards::take(move |lines| drop(sender.send(lines)))).and_then(|taken| {
+        taken.inspect_err(|error| eprintln!("The sound cards can not be taken: {error}")).ok()
+    });
     let tell = Rc::new(move |event| put(Message::Audio(event)));
-    let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell);
+    let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell, cards);
 
     while !service.ended() {
         let next = service.tick();
@@ -63,6 +81,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         main.loop_().iterate(Timeout::Finite(end.saturating_duration_since(Instant::now())));
     }
     drop(service);
+    if !simulated {
+        put_back();
+    }
     let _ = std::fs::remove_file(socket);
     Ok(())
 }

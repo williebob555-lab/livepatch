@@ -136,7 +136,7 @@ export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit":
 /**
  * Sent to every connected interface without being asked for.
  */
-export type Event = { "event": "edited", revision: number, edits: Array<Edit>, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
+export type Event = { "event": "edited", revision: number, edits: Array<Edit>, patch?: Patch, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
 
 export type Jack = { block: string, 
 /**

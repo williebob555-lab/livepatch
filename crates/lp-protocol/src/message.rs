@@ -29,6 +29,7 @@ pub enum Command {
     Quit,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum Reply {
@@ -91,7 +92,17 @@ pub enum ProblemCode {
 pub enum Event {
     /// Also sent to the interface that made the edits. Apply it only when
     /// `revision` is newer than what is on the screen.
-    Edited { revision: u32, edits: Vec<Edit> },
+    ///
+    /// `patch` is the whole patch afterwards. It is left out when all that has
+    /// changed are values and places ([`Edit::is_small`]), which can be applied
+    /// one by one while a knob is turned.
+    Edited {
+        revision: u32,
+        edits: Vec<Edit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        patch: Option<Patch>,
+    },
     Loaded { revision: u32, patch: Patch },
     Settings { settings: Settings },
     Devices { devices: Vec<Device> },

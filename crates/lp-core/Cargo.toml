@@ -19,6 +19,9 @@ libspa-sys = "0.10"
 serde.workspace = true
 serde_json.workspace = true
 thiserror = "2"
+dbus = "0.9"
+alsa = "0.12.2"
+libc = "0.2.192"
 
 [lints]
 workspace = true

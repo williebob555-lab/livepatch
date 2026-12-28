@@ -5,11 +5,14 @@
 //! callbacks only put an [`Event`] into a queue, so none of them runs into the
 //! middle of something else.
 
+use crate::cards::Line;
 use crate::compile::Endpoint;
+use crate::put_back::Note;
 use lp_graph::Renderer;
 use lp_protocol::{Device, DeviceDirection, Settings};
 use pipewire as pw;
 use pw::link::LinkState;
+use pw::node::NodeState;
 use pw::properties::PropertiesBox;
 use pw::proxy::{ProxyListener, ProxyT};
 use pw::registry::GlobalObject;
@@ -34,6 +37,9 @@ pub const PATIENCE: Duration = Duration::from_secs(1);
 /// The node names of our own devices begin with this.
 const OWN: &str = "livepatch.";
 
+/// The node names of the devices on a sound card that is ours alone.
+const TAKEN: &str = "hardware.";
+
 pub enum Event {
     Global(GlobalObject<PropertiesBox>),
     Gone(u32),
@@ -43,6 +49,10 @@ pub enum Event {
     /// From PipeWire's settings: the smallest buffer it allows, or the one it is
     /// told to use.
     Quantum { forced: bool, value: u32 },
+    /// From PipeWire's settings: the rate it uses if nobody asks for another.
+    Rate(u32),
+    /// All that there is on the sound cards that are ours alone.
+    Cards(Vec<Line>),
     /// An object that we made is gone or was refused. The number is ours.
     Lost(u32, Option<String>),
     /// A link that we made can carry sound now.
@@ -117,6 +127,67 @@ impl Sound {
     }
 }
 
+/// A sound card that is not there, for work on the interface without PipeWire.
+pub struct Simulation {
+    at: f32,
+    inputs: Vec<Vec<f32>>,
+    outputs: Vec<Vec<f32>>,
+}
+
+impl Default for Simulation {
+    fn default() -> Self {
+        let silence = vec![vec![0.0; Self::FRAMES]; MOST_PORTS];
+        Self { at: 0.0, inputs: silence.clone(), outputs: silence }
+    }
+}
+
+impl Simulation {
+    const FRAMES: usize = 960;
+    pub const EVERY: Duration = Duration::from_millis(20);
+
+    /// A tone on every input that swells and fades, on each at another time.
+    /// What comes out goes nowhere.
+    pub fn cycle(&mut self, sound: &Sound) {
+        for (channel, input) in self.inputs.iter_mut().enumerate() {
+            let swell = (self.at * 0.8 + channel as f32 * 1.3).sin().max(0.0) * 0.6;
+            for (i, sample) in input.iter_mut().enumerate() {
+                let time = self.at + i as f32 / 48_000.0;
+                *sample = swell * (time * std::f32::consts::TAU * 110.0 * (channel % 5 + 1) as f32).sin();
+            }
+        }
+        self.at = (self.at + Self::FRAMES as f32 / 48_000.0) % 1000.0;
+        let inputs: Vec<_> = self.inputs.iter().map(|i| i.as_ptr()).collect();
+        let outputs: Vec<_> = self.outputs.iter_mut().map(|o| o.as_mut_ptr()).collect();
+        let started = Instant::now();
+        // SAFETY: there is no connection to PipeWire, so nobody else has it, and
+        // every buffer has that many samples.
+        let meter = unsafe {
+            let engine = &mut *sound.0.get();
+            engine.renderer.process(Self::FRAMES, 48_000, &inputs, &outputs);
+            &engine.meter
+        };
+        let load = started.elapsed().as_secs_f32() / Self::EVERY.as_secs_f32();
+        meter.load.store(load.to_bits(), Relaxed);
+        meter.rate.store(48_000, Relaxed);
+        meter.quantum.store(Self::FRAMES as u32, Relaxed);
+    }
+
+    pub fn devices() -> Vec<Device> {
+        let device = |id: &str, name: &str, direction, channels, is_default| Device {
+            id: id.into(),
+            name: name.into(),
+            direction,
+            channels: (0..channels).map(|i| format!("AUX{i}")).collect(),
+            is_default,
+        };
+        vec![
+            device("simulated.input.828", "828", DeviceDirection::Input, 22, true),
+            device("simulated.output.828", "828", DeviceDirection::Output, 24, true),
+            device("simulated.output.tv", "Television", DeviceDirection::Output, 2, false),
+        ]
+    }
+}
+
 /// What the patch asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Want {
@@ -142,6 +213,12 @@ struct Made<T> {
     object: T,
 }
 
+struct OwnNode {
+    // Before the object that it listens to.
+    _listener: pw::node::NodeListener,
+    made: Made<pw::node::Node>,
+}
+
 struct Link {
     made: Made<pw::link::Link>,
     since: Instant,
@@ -159,7 +236,7 @@ pub struct Audio {
     /// The last ones in use that were hardware.
     pub real: [String; 2],
     /// By node name.
-    devices: BTreeMap<String, Made<pw::node::Node>>,
+    devices: BTreeMap<String, OwnNode>,
     /// By the ports, from and to.
     links: BTreeMap<(u32, u32), Link>,
     next_number: u32,
@@ -174,6 +251,8 @@ pub struct Audio {
     clock_set: Settings,
     pub least_quantum: u32,
     pub forced_quantum: u32,
+    usual_rate: u32,
+    lines: Vec<Line>,
     // The rest goes in this order.
     metadata: BTreeMap<u32, (pw::metadata::MetadataListener, pw::metadata::Metadata)>,
     filter: Option<Filter>,
@@ -187,11 +266,13 @@ pub struct Audio {
 }
 
 impl Audio {
+    #[allow(clippy::too_many_arguments)]
     pub fn connect(
         main: &pw::main_loop::MainLoopRc,
         sound: Sound,
         settings: Settings,
         real: [String; 2],
+        lines: Vec<Line>,
         tell: Tell,
     ) -> Result<Self, pw::Error> {
         let mut props = PropertiesBox::new();
@@ -241,6 +322,8 @@ impl Audio {
             clock_set: Settings::default(),
             least_quantum: 0,
             forced_quantum: 0,
+            usual_rate: 48_000,
+            lines,
             metadata: BTreeMap::new(),
             filter: None,
             sound,
@@ -290,11 +373,13 @@ impl Audio {
             }
             Event::Default { direction, chosen: true, name } => self.chosen[direction as usize] = name,
             Event::Default { direction, chosen: false, name } => self.now[direction as usize] = name,
+            Event::Rate(rate) => self.usual_rate = rate,
+            Event::Cards(lines) => self.lines = lines,
             Event::Quantum { forced: true, value } => self.forced_quantum = value,
             Event::Quantum { forced: false, value } => self.least_quantum = value,
             Event::Lost(number, refusal) => {
                 self.links.retain(|_, link| link.made.number != number);
-                self.devices.retain(|_, made| made.number != number);
+                self.devices.retain(|_, node| node.made.number != number);
                 if let Some(why) = refusal {
                     self.refusals += 1;
                     // Once is normal: the device went while we were connecting to it.
@@ -325,6 +410,9 @@ impl Audio {
                 let listener = metadata
                     .add_listener_local()
                     .property(move |_, key, _, value| {
+                        if let (Some("clock.rate"), Some(rate)) = (key, value.and_then(|v| v.parse().ok())) {
+                            tell(Event::Rate(rate));
+                        }
                         if let Some(key @ ("clock.min-quantum" | "clock.force-quantum")) = key {
                             let value = value.and_then(|v| v.parse().ok()).unwrap_or(0);
                             tell(Event::Quantum { forced: key == "clock.force-quantum", value });
@@ -438,13 +526,37 @@ impl Audio {
     /// and not whichever PipeWire takes while ours are not there yet.
     fn default(&self, direction: DeviceDirection) -> Option<u32> {
         let name = if self.is_ours(direction) { &self.real } else { &self.now };
-        let name = &name[direction as usize];
-        if let Some(id) = self.hardware(direction).find(|&id| self.prop(id, "node.name") == name) {
-            return Some(id);
-        }
+        self.named(direction, &name[direction as usize]).or_else(|| self.best(direction))
+    }
+
+    fn best(&self, direction: DeviceDirection) -> Option<u32> {
         self.hardware(direction)
-            .filter(|&id| !self.prop(id, "media.class").ends_with("/Internal"))
+            .filter(|&id| {
+                self.prop(id, "node.name").starts_with(TAKEN) || !self.prop(id, "media.class").ends_with("/Internal")
+            })
             .max_by_key(|&id| self.prop(id, "priority.session").parse().unwrap_or(0))
+    }
+
+    /// The device with this node name. A card has other names while it is ours
+    /// alone than when the session manager has it, and it is the same card.
+    fn named(&self, direction: DeviceDirection, name: &str) -> Option<u32> {
+        let find = |name: &str| self.hardware(direction).find(|&id| self.prop(id, "node.name") == name);
+        if name.is_empty() {
+            return None;
+        }
+        find(name)
+            .or_else(|| {
+                let line = self.lines.iter().find(|line| line.direction == direction && line.is_on_card_of(name))?;
+                find(&line.node_name())
+            })
+            .or_else(|| {
+                let kind = if direction == DeviceDirection::Input { "input" } else { "output" };
+                let (card, _) = name.strip_prefix(TAKEN)?.strip_prefix(kind)?.strip_prefix('.')?.rsplit_once('.')?;
+                let theirs = format!("alsa_{kind}.{card}.");
+                self.hardware(direction)
+                    .filter(|&id| self.prop(id, "node.name").starts_with(&theirs))
+                    .max_by_key(|&id| self.channels(id, direction).len())
+            })
     }
 
     /// Whether one of our devices is the system's default, or will be as soon as it is there.
@@ -463,7 +575,7 @@ impl Audio {
             // Silent when it is not there. A mix that is meant for one device
             // must not come out of whichever other one is left.
             Endpoint::Hardware { direction, device, .. } => {
-                self.hardware(*direction).find(|&id| self.prop(id, "node.name") == device)
+                self.named(*direction, device)
             }
         }
     }
@@ -537,6 +649,9 @@ impl Audio {
     /// Before the end. The next one to use the system finds it as it was.
     pub fn release(&mut self) {
         self.set_clock(Settings::default());
+        // The cards have to be free when others are told that they are.
+        self.links.clear();
+        self.devices.retain(|name, _| !name.starts_with(TAKEN));
     }
 
     /// The clock belongs to the whole system. Somebody who sets it here decides
@@ -547,6 +662,9 @@ impl Audio {
     /// for ever and without a sound (seen with PipeWire 1.4.7).
     fn set_clock(&mut self, settings: Settings) {
         let Some((_, _, clock)) = &self.clock else { return };
+        if settings != Settings::default() {
+            Note::Clock.write();
+        }
         for (key, value, had) in [
             ("clock.force-rate", settings.rate, self.clock_set.rate),
             ("clock.force-quantum", settings.quantum, self.clock_set.quantum),
@@ -556,13 +674,23 @@ impl Audio {
             }
         }
         self.clock_set = settings;
+        if settings == Settings::default() {
+            Note::Clock.remove();
+        }
     }
 
     /// Makes devices and links what they should be.
     pub fn settle(&mut self) {
         for direction in [DeviceDirection::Input, DeviceDirection::Output] {
             let now = &self.now[direction as usize];
-            if !self.is_ours(direction) && !now.is_empty() {
+            let chosen = &self.chosen[direction as usize];
+            if self.is_ours(direction) {
+                continue;
+            }
+            // While the cards are ours, whatever is left is in use instead.
+            if self.named(direction, chosen).is_some() {
+                self.real[direction as usize] = chosen.clone();
+            } else if self.lines.is_empty() && self.named(direction, now).is_some() {
                 self.real[direction as usize] = now.clone();
             }
         }
@@ -589,6 +717,9 @@ impl Audio {
                 ("audio.position", positions(*channels).into()),
                 // What says "true" here, KDE hides from its lists of devices.
                 ("node.virtual", "false".into()),
+                // Rather than any device that is not on a sound card, such as a
+                // loudspeaker in the network, which nobody picked.
+                ("priority.session", "3000".into()),
                 // Makes the volume that an app or the desktop shows for it work.
                 ("monitor.channel-volumes", "true".into()),
                 // It goes with us. Apps then use the real device again, and do
@@ -597,11 +728,31 @@ impl Audio {
             ];
             wanted.entry(node).or_insert(of);
         }
-        self.devices.retain(|name, made| wanted.get(name) == Some(&made.of));
+        let rate = self.settings.rate.unwrap_or(self.usual_rate);
+        for line in &self.lines {
+            // The session manager is still putting its own away.
+            if self.nodes.values().any(|p| p.get("node.name").is_some_and(|name| line.is_on_card_of(name))) {
+                continue;
+            }
+            if let Some(form) = line.form(rate) {
+                wanted.insert(line.node_name(), hardware_node(line, form));
+            }
+        }
+        self.devices.retain(|name, node| wanted.get(name) == Some(&node.made.of));
         for (name, of) in wanted {
             if !self.devices.contains_key(&name)
-                && let Some(made) = self.make("adapter", of) {
-                    self.devices.insert(name, made);
+                && let Some(made) = self.make::<pw::node::Node>("adapter", of) {
+                    let (tell, number) = (self.tell.clone(), made.number);
+                    let listener = made
+                        .object
+                        .add_listener_local()
+                        .info(move |info| {
+                            if let NodeState::Error(why) = info.state() {
+                                tell(Event::Lost(number, Some(why.into())));
+                            }
+                        })
+                        .register();
+                    self.devices.insert(name, OwnNode { _listener: listener, made });
                 }
         }
     }
@@ -676,6 +827,47 @@ impl Audio {
     }
 }
 
+/// Leaves rate and buffer size to PipeWire again, after a core that could not.
+pub fn free_clock() {
+    let free = || -> Result<(), pw::Error> {
+        pw::init();
+        let main = pw::main_loop::MainLoopRc::new(None)?;
+        let context = pw::context::ContextRc::new(&main, None)?;
+        let core = context.connect_rc(None)?;
+        let registry = core.get_registry_rc()?;
+        let found = Rc::new(std::cell::RefCell::new(None));
+        let _listener = registry
+            .add_listener_local()
+            .global({
+                let (registry, found) = (registry.clone(), found.clone());
+                move |global| {
+                    let name = global.props.and_then(|p| p.get("metadata.name"));
+                    if global.type_ == ObjectType::Metadata && name == Some("settings") {
+                        *found.borrow_mut() = registry.bind::<pw::metadata::Metadata, _>(global).ok();
+                    }
+                }
+            })
+            .register();
+        // It may be PipeWire that has crashed. Then there is nothing to undo.
+        let turn = |until: Instant, done: &dyn Fn() -> bool| {
+            while !done() && Instant::now() < until {
+                main.loop_().iterate(pw::loop_::Timeout::Finite(Duration::from_millis(20)));
+            }
+        };
+        turn(Instant::now() + Duration::from_secs(1), &|| found.borrow().is_some());
+        if let Some(clock) = &*found.borrow() {
+            for key in ["clock.force-rate", "clock.force-quantum"] {
+                clock.set_property(0, key, None, Some("0"));
+            }
+            turn(Instant::now() + Duration::from_millis(100), &|| false);
+        }
+        Ok(())
+    };
+    if let Err(error) = free() {
+        eprintln!("The rate could not be given back: {error}");
+    }
+}
+
 /// What both kinds of objects that we make have in common.
 trait ObjectOf {
     fn proxy(&self) -> &pw::proxy::Proxy;
@@ -691,6 +883,37 @@ impl ObjectOf for pw::link::Link {
     fn proxy(&self) -> &pw::proxy::Proxy {
         self.upcast_ref()
     }
+}
+
+/// Plays into a sound card, or records from it, without a session manager.
+fn hardware_node(line: &Line, (rate, channels): (u32, u32)) -> Vec<(&'static str, String)> {
+    let input = line.direction == DeviceDirection::Input;
+    let position = match channels {
+        1 => "MONO".into(),
+        2 => "FL,FR".into(),
+        _ => (0..channels).map(|i| format!("AUX{i}")).collect::<Vec<_>>().join(","),
+    };
+    vec![
+        ("factory.name", if input { "api.alsa.pcm.source" } else { "api.alsa.pcm.sink" }.into()),
+        ("node.name", line.node_name()),
+        ("node.description", line.name.clone()),
+        // Apps and the desktop do not list this kind.
+        ("media.class", if input { "Audio/Source/Internal" } else { "Audio/Sink/Internal" }.into()),
+        ("api.alsa.path", format!("hw:{},{}", line.card, line.device)),
+        ("api.alsa.pcm.card", line.card.to_string()),
+        ("api.alsa.pcm.stream", if input { "capture" } else { "playback" }.into()),
+        ("audio.rate", rate.to_string()),
+        ("audio.channels", channels.to_string()),
+        ("audio.position", position),
+        ("adapter.auto-port-config", "{ mode = dsp monitor = false control = false position = preserve }".into()),
+        ("priority.session", line.rank.to_string()),
+        // One of these gives the time to all others. As in the session manager,
+        // that is an input if there is one.
+        ("priority.driver", (line.rank + if input { 2000 } else { 1000 }).to_string()),
+        // Nobody else would put it to sleep.
+        ("node.pause-on-idle", "true".into()),
+        ("object.linger", "false".into()),
+    ]
 }
 
 /// PipeWire writes into the name of a card that its usual channels do not fit

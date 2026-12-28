@@ -1,7 +1,8 @@
 //! Everything that is decided: the patch, who is told what, and what the audio
 //! and the graph should be. Runs on the main thread.
 
-use crate::audio::{self, Audio, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
+use crate::audio::{self, Audio, Simulation, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
+use crate::cards::{Cards, Line};
 use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap};
 use crate::document::{self, find_param, problem};
 use crate::kinds::Kinds;
@@ -84,6 +85,11 @@ pub struct Service {
     /// The system's own default devices, for when ours take their place.
     real: [String; 2],
     stop_metering: Due,
+    /// What is on the sound cards that are ours alone.
+    lines: Vec<Line>,
+    /// After `audio`, which has to be done with them first.
+    _cards: Option<Cards>,
+    simulation: Option<Simulation>,
 }
 
 /// While sound runs, the status is looked at this often.
@@ -93,7 +99,8 @@ const ARRIVAL: Duration = Duration::from_millis(20);
 const FADE_POLL: Duration = Duration::from_millis(3);
 
 impl Service {
-    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell) -> Self {
+    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell, cards: Option<Cards>) -> Self {
+        let simulation = std::env::var_os("LIVEPATCH_SIMULATE").map(|_| Simulation::default());
         let (graph, renderer) = Graph::new(48_000);
         let (sound, meter) = Sound::new(renderer);
         let mut service = Self {
@@ -125,6 +132,9 @@ impl Service {
             save: Due::default(),
             unsaved: None,
             real: Default::default(),
+            lines: Vec::new(),
+            _cards: cards,
+            simulation,
             stop_metering: Due::default(),
         };
         service.read_files();
@@ -302,7 +312,8 @@ impl Service {
         self.revision += 1;
         self.save.within(Duration::from_secs(1));
         let revision = self.revision;
-        self.broadcast(Event::Edited { revision, edits });
+        let patch = (!edits.iter().all(Edit::is_small)).then(|| self.patch.clone());
+        self.broadcast(Event::Edited { revision, edits, patch });
         self.look();
         Ok(Answer::Edited { revision, undo })
     }
@@ -413,7 +424,17 @@ impl Service {
     // ---- sound ---------------------------------------------------------------
 
     fn connect_audio(&mut self) {
-        match Audio::connect(&self.main, self.sound.clone(), self.settings, self.real.clone(), self.tell.clone()) {
+        if let Some(simulation) = &mut self.simulation {
+            simulation.cycle(&self.sound);
+            self.connect.within(Simulation::EVERY);
+            if !self.running {
+                self.running = true;
+                self.poll.within(LOOK);
+                self.look();
+            }
+            return;
+        }
+        match Audio::connect(&self.main, self.sound.clone(), self.settings, self.real.clone(), self.lines.clone(), self.tell.clone()) {
             Ok(audio) => {
                 self.audio = Some(audio);
                 self.want_audio();
@@ -446,6 +467,7 @@ impl Service {
                 self.running = *running;
                 self.poll.within(FADE_POLL);
             }
+            audio::Event::Cards(lines) => self.lines = lines.clone(),
             _ => {}
         }
         if self.audio.as_mut().is_some_and(|audio| audio.handle(event)) {
@@ -508,6 +530,7 @@ impl Service {
             }
         }
         match &self.audio {
+            None if self.simulation.is_some() => self.devices = Simulation::devices(),
             None => problems.push(problem(ProblemCode::NoAudio, "There is no connection to PipeWire.")),
             Some(audio) => {
                 for (block, endpoint) in self.compiled.endpoints.values() {
@@ -527,7 +550,7 @@ impl Service {
             }
         }
         let status = Status {
-            connected: self.audio.is_some(),
+            connected: self.audio.is_some() || self.simulation.is_some(),
             running: self.running,
             rate: self.meter.rate(),
             quantum: self.meter.quantum(),

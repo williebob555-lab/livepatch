@@ -7,6 +7,8 @@ Wants=pipewire.service
 [Service]
 ExecStart=/usr/bin/livepatch-core
 # "Quit" in LivePatch ends it on purpose, and then it stays off until the next login.
+# Also after a crash: gives back what does not come back by itself.
+ExecStopPost=/usr/bin/livepatch-core --put-back
 Restart=on-failure
 RestartSec=1
 
