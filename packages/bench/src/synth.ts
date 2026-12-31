@@ -108,6 +108,7 @@ export const PANELS: Record<string, Panel> = {
     },
   },
   vca: { w: 80, knobs: [['level', 40, ONE], ['amount', 40, TWO]], jacks: [['in', 22, UPPER], ['cv', 58, UPPER], ['out', 58, LOWER]], level: 'out' },
+  'mini-mix': { w: 120, knobs: [['level1', 23, MID, 12], ['level2', 60, MID, 12], ['level3', 97, MID, 12]], jacks: [['in1', 23, UPPER], ['in2', 60, UPPER], ['in3', 97, UPPER], ['out', 97, LOWER]], level: 'out' },
   lfo: {
     w: 110,
     knobs: [['rate', 55, MID, 17]],
@@ -152,7 +153,7 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
   for (const [param, x, y, r = R] of panel.knobs) {
     const spec = kind?.params.find((q) => q.id === param);
     if (!spec) continue;
-    knob(p, id, b, param, spec, x, y, r, Math.min(b.kind === 'envelope' ? 36 : 44, w - 10));
+    knob(p, id, b, param, spec, x, y, r, Math.min(b.kind === 'envelope' || b.kind === 'mini-mix' ? 36 : 44, w - 10));
     part(p, param, p.style.labels?.[param] ?? spec.title, [x, y], [x - 20, y - 20, x + 20, y + 35]);
   }
   for (const [port, x, y] of panel.jacks) {

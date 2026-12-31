@@ -37,12 +37,14 @@ export const KINDS: Record<string, Kind> = {
   eq: { title: 'EQ', about: 'Low cut, low, mid and high', look: 'orange', group: 'Effects', also: 'equalizer tone filter bass treble' },
   compressor: { title: 'Compressor', about: 'Evens out loud and quiet', look: 'blue', group: 'Effects', also: 'dynamics loudness squash' },
   'noise-gate': { title: 'Noise Gate', about: 'Silence between the words', look: 'red', group: 'Effects', also: 'dynamics noise silence expander' },
+  gain: { title: 'Gain', about: 'Louder or quieter, and adds up what goes in', look: 'teal', group: 'Effects', also: 'volume level boost amplifier amp louder quieter attenuator trim combine sum merge mix' },
   'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', build: (...all) => buildModule(...all), settings: (m, id) => keyboardSettings(m, id) },
   oscillator: { title: 'Oscillator', about: 'A tone in four shapes', look: 'yellow', group: 'Synth', also: 'vco osc sine saw pulse square triangle tone sound source', build: (...all) => buildModule(...all) },
   filter: { title: 'Filter', about: 'Takes away the highs, and can sing', look: 'indigo', group: 'Synth', also: 'vcf ladder low pass resonance cutoff moog', build: (...all) => buildModule(...all) },
   envelope: { title: 'Envelope', about: 'How a note begins and ends', look: 'magenta', group: 'Synth', also: 'adsr attack decay sustain release eg gate cv', build: (...all) => buildModule(...all) },
   vca: { title: 'VCA', about: 'Loudness by CV', look: 'lime', group: 'Synth', also: 'amplifier level gain volume tremolo cv', build: (...all) => buildModule(...all) },
   lfo: { title: 'LFO', about: 'Slow movement for other knobs', look: 'ivory', group: 'Synth', also: 'modulation wobble vibrato random sample hold clock cv', build: (...all) => buildModule(...all) },
+  'mini-mix': { title: 'Mini Mix', about: 'Three signals into one, sound or CV', look: 'orange', group: 'Synth', also: 'mixer sum add combine merge attenuverter attenuator invert offset cv gain level', build: (...all) => buildModule(...all) },
   group: { title: 'Custom Block', about: 'A workspace of its own, in a Pod Go', look: 'black', group: 'Custom', also: 'pod go pedalboard group custom block nested multi effects floor unit skin', build: (p, id, b, m) => buildUnit(p, id, b, m, saying(p)) },
   'group-in': { title: 'Portal In', about: 'Inside a custom block: one of its jacks', look: 'rack', group: 'Custom', also: 'group input jack effects return', build: (p, id, b, m) => buildPortal(p, id, b, m, saying(p)) },
   'group-out': { title: 'Portal Out', about: 'Inside a custom block: one of its jacks', look: 'rack', group: 'Custom', also: 'group output jack effects send main', build: (p, id, b, m) => buildPortal(p, id, b, m, saying(p)) },
@@ -422,8 +424,10 @@ export function knob(p: Piece, block: string, b: Block, path: string, spec: Para
 function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   const kind = m.kind(b.kind);
   const app = isApp(b.kind);
-  if (app) p.h = 160;
-  const middle = app ? 60 : 140;
+  const small = b.kind === 'gain';
+  if (app || small) p.h = 160;
+  if (small) p.w = 140;
+  const middle = app || small ? 60 : 140;
   for (const port of kind?.ports ?? []) {
     const out = port.direction === 'out';
     p.sockets.push(socket(`${id}:${port.id}`, out ? p.w : 0, middle, out ? 1 : -1, 0, out));
@@ -442,6 +446,19 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
     return;
   }
   if (SCREENS[b.kind]) return effect(p, id, b, m, title);
+  if (small) {
+    // One knob needs no more than half a pedal.
+    const [gain, on] = ['gain', 'on'].map((q) => kind?.params.find((s) => s.id === q));
+    if (!gain || !on) return;
+    knob(p, id, b, 'gain', gain, 70, 48, 25);
+    part(p, 'gain', p.style.labels?.['gain'] ?? gain.title, [70, 48], [38, 14, 102, 104]);
+    p.controls.push({ id: 'on', part: 'on', type: 'foot', x: 112, y: 132, r: 15, length: 0, value: valueOf(b, 'on', on) >= 0.5 ? 1 : 0 });
+    p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
+    part(p, 'on', 'On and off', [112, 132], [94, 98, 130, 150]);
+    heading(p, id, b.name, title, 12, 134, 78, 22);
+    part(p, 'name', 'Name', [12, 134], [9, 112, 92, 148]);
+    return;
+  }
   const knobs = (kind?.params ?? []).filter((q) => q.unit !== 'switch');
   const top = Math.ceil(knobs.length / 2);
   knobs.forEach((spec, i) => {
