@@ -3,6 +3,7 @@ use lp_core::kinds::Kinds;
 use lp_core::put_back::put_back;
 use lp_core::service::{Message, Service};
 use lp_core::audio::Event;
+use lp_core::shortcuts::Shortcuts;
 use lp_core::{files, server};
 use lp_protocol::Settings;
 use pipewire as pw;
@@ -74,8 +75,17 @@ fn run() -> Result<(), Box<dyn Error>> {
     let cards = (!simulated).then(|| Cards::take(leave, move |lines| drop(sender.send(lines)))).and_then(|taken| {
         taken.inspect_err(|error| eprintln!("The sound cards can not be taken: {error}")).ok()
     });
+    let (sender, receiver) = pw::channel::channel();
+    let _shortcuts_receiver = receiver.attach(main.loop_(), {
+        let put = put.clone();
+        move |told| put(Message::Shortcut(told))
+    });
+    // A simulated core leaves the desktop alone, unless a test wants its keys.
+    let shortcuts = (!simulated || std::env::var_os("LIVEPATCH_SHORTCUTS").is_some())
+        .then(|| Shortcuts::start(move |told| drop(sender.send(told))))
+        .and_then(|started| started.inspect_err(|error| eprintln!("No keyboard shortcuts: {error}")).ok());
     let tell = Rc::new(move |event| put(Message::Audio(event)));
-    let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell, cards);
+    let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell, cards, shortcuts);
 
     // A new version is on trial until then, see `lp-start`.
     let mut worked = std::env::var_os("LIVEPATCH_WORKED").map(|file| (Instant::now() + TRIAL, PathBuf::from(file)));
