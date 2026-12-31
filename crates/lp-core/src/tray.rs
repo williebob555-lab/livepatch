@@ -9,6 +9,7 @@ use dbus::arg::{PropMap, RefArg, Variant};
 use std::collections::BTreeMap;
 use std::io;
 use std::process::Command;
+use std::time::Duration;
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const ITEM: &str = "org.kde.StatusNotifierItem";
@@ -80,9 +81,16 @@ fn be_there(inbox: &mut Inbox<Vec<Mixer>>, menu: &mut Menu, tell: &impl Fn(Chose
     let register = || {
         let watcher = bus.bus.with_proxy(WATCHER, "/StatusNotifierWatcher", PATIENCE);
         let name = bus.bus.unique_name().to_string();
-        let done: Result<(), _> = watcher.method_call(WATCHER, "RegisterStatusNotifierItem", (name,));
-        if let Err(why) = done {
-            eprintln!("No tray icon: {why}");
+        // KDE takes its name on the bus a moment before it can answer there.
+        let mut pause = Duration::from_millis(50);
+        loop {
+            let done: Result<(), _> = watcher.method_call(WATCHER, "RegisterStatusNotifierItem", (name.clone(),));
+            let Err(why) = done else { return };
+            if pause > Duration::from_secs(1) {
+                return eprintln!("No tray icon: {why}");
+            }
+            std::thread::sleep(pause);
+            pause *= 2;
         }
     };
     if bus.has_owner(WATCHER) {
