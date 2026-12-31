@@ -160,15 +160,28 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   the node runs also when nothing sounds, because no MIDI arrives otherwise.
   CC 64 is the middle, and the step nearest to 0 is exactly 0. A window learns with
   the command `learn`, and nothing turns meanwhile.
-- **A cable may have a loose end** that lies somewhere on the canvas. It carries
-  nothing on, but shows what is in it. The interface makes a cable's end loose
-  the moment its plug leaves the jack (`Mirror.lift`), so the sound stops there
-  and not when the plug is put down. `finish` joins that with what follows into
-  one undo, and `putBack` ends it without a trace. A new cable that reaches no
-  jack is not kept. What is in a jack is what a press there takes; Shift, or the
-  plug's menu, begins another cable. Up to 0.2.12 the name beside a jack began
-  one on every press, and the metal of a loose plug could not be taken.
+- **A cable joins two jacks.** Only a cable in the hand has a loose end, and only a
+  wireless module keeps one. The sound stops the moment a plug leaves its jack
+  (`Mirror.lift`) and not when it is put down. `finish` joins that with what
+  follows into one undo, and `putBack` ends it without a trace. A plug let go
+  away from any jack ends its cable. The core still accepts loose ends, which
+  versions up to 0.2.16 saved, and the bench removes them when it opens (`tidy`).
+  What is in a jack is what a press there takes; Shift, or the plug's menu,
+  begins another cable, and so does a drag from the middle of one.
   `packages/bench/tests/plugs.js` tests this.
+- **Shared jacks are only a matter of looks** (`bench/src/share.ts`). To the core
+  there are cables from jack to jack, and several into one input add up. A cable
+  pulled out of another one, or dropped on it, keeps where in `look.taps`: the
+  cable (`of`) and the share of its length (`at`). It is drawn with a Y there for as
+  long as both are in the same jack, and otherwise its plug stands on the others in
+  the jack (`STACK` in `gear/src/looks.ts`). Aim all cables before any plug is
+  placed: a Y asks where its trunk is, and ids are random, so the trunk may come
+  later. Getting this wrong opened a saved patch empty, about half the time.
+- **One block may have several bodies** (`bench/src/bodies.ts`): Gain and Mix are
+  each a pedal or a Eurorack module. `look.body` says which. The kind, its
+  parameters and the names of its jacks are the same in every body, so cables and
+  settings stay when it changes. Read `BODIES` only inside functions, because
+  `gear.ts` and `bodies.ts` import each other.
 - **A wireless module is a cable with a channel** (`wireless`, 1 to 32) and at
   most one end in a jack: `from` a jack it sends, `to` a jack or a parameter it gets. Its other
   end is loose, and says where the module lies while it is in no jack. For each

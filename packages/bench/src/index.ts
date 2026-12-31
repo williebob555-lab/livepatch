@@ -778,11 +778,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const plugs: Plug[] = [];
       const taken = new Set<string>();
       calm.keep(new Set(wires.keys()));
+      // All of them first: a plug at a Y asks where another cable is, and that one may come later here.
+      for (const id of wires.keys()) {
+        const rest = resting.get(id);
+        if (rest) calm.aim(id, rest);
+      }
       for (const [id, wire] of wires) {
         const a = end(id, 'from');
         const b = end(id, 'to');
-        const rest = resting.get(id);
-        if (rest) calm.aim(id, rest);
         for (const [side, e] of [['from', a], ['to', b]] as const) {
           const spot = wire[side];
           const jack = 'jack' in spot ? spot.jack : null;
