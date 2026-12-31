@@ -276,7 +276,7 @@ function photograph(mirror: Mirror, kinds: string[], into: Map<string, string>):
     const pen = cut.getContext('2d')!;
     pen.beginPath();
     if (p.outline) for (const [x, y] of p.outline) pen.lineTo(x * k, y * k);
-    else pen.roundRect(0, 0, p.w * k, p.h * k, 6 * k);
+    else pen.roundRect(0, 0, p.w * k, p.h * k, (p.pack ? 14 : 6) * k);
     pen.clip();
     pen.drawImage(canvas, view.x * k, view.y * k);
     into.set(kind, cut.toDataURL('image/webp', 0.92));
