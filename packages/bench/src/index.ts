@@ -790,13 +790,22 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const a = glassOf(q);
       return p.x > a.x && p.x < a.x + a.w && p.y > a.y && p.y < a.y + a.h;
     });
+  /** The unit that is being zoomed into. Its screen can slide out from under a pointer that rests, on its way to the middle. */
+  let aim: { id: string; at: Point } | null = null;
+  function aimed(at: Point): Piece | undefined {
+    const under = screenAt(bench(at));
+    if (under) aim = { id: under.id, at };
+    else if (aim && Math.hypot(at.x - aim.at.x, at.y - aim.at.y) > 4) aim = null;
+    return under ?? list.find((q) => q.screen && q.id === aim?.id);
+  }
   /** Zooms at the pointer. Over a screen it goes on through the glass, and out of a unit the same way. */
   function zoom(by: number, at: Point): void {
     const [w, h] = [across(), down()];
     for (let left = by, i = 0; Math.abs(Math.log(left)) > 1e-6 && i < 4; i++) {
       const want = view.scale * left;
+      if (left < 1) aim = null;
       const out = left < 1 ? outlet() : null;
-      const p = left > 1 ? (screenAt(bench(at)) ?? (view.scale > 4 ? screenAt(bench({ x: w / 2, y: h / 2 })) : undefined)) : undefined;
+      const p = left > 1 ? (aimed(at) ?? (view.scale > 4 ? screenAt(bench({ x: w / 2, y: h / 2 })) : undefined)) : undefined;
       const area = out ?? (p ? glassOf(p) : null);
       if (!area) {
         const next = Math.max(0.2, Math.min(Math.max(4, view.scale), want));
