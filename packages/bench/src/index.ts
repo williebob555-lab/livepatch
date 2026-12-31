@@ -576,7 +576,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const [first] = p.panes ?? [];
       if (!p.drawn || !first) return [];
       const raised = up(p, first.x + first.w / 2, first.y + first.h / 2);
-      return p.drawn.filter((q) => !covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)).map((q) => ({ ...q, x: p.x + q.x, y: p.y + q.y - raised }));
+      // The screens of a console lie at different heights, and slope with its face.
+      const height = (q: Mark) => (p.form === 'console' ? up(p, q.x + q.w / 2, q.y + q.h / 2) : raised);
+      return p.drawn.filter((q) => !covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)).map((q) => ({ ...q, x: p.x + q.x, y: p.y + q.y - height(q) }));
     });
   }
   function marks(): Mark[] {
