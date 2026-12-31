@@ -6,7 +6,7 @@ export const newId = (letter: string) => letter + Math.random().toString(36).sli
 /** A copy of the core's patch. Values and places change here at once, and in the core a moment later. */
 export class Mirror {
   patch: Patch = { format: 'livepatch', version: 0, blocks: {}, cables: {} };
-  catalog: Catalog = { kinds: [] };
+  catalog: Catalog = { kinds: [], wireless: 0 };
   devices: Device[] = [];
   /** The sound cards. Empty with a core that can't share them out yet. */
   cards: Card[] = [];

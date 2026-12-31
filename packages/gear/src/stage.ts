@@ -252,7 +252,7 @@ export class Stage {
   }
 
   private body(g: Gear): THREE.Group {
-    const key = JSON.stringify([g.form, g.round, g.look, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
+    const key = JSON.stringify([g.form, g.round, g.look, g.pack, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
     const old = this.bodies.get(g.id);
     if (old?.key === key) return old.group;
     if (old) this.drop(old.group);

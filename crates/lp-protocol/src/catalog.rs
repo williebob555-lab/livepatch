@@ -7,6 +7,9 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 pub struct Catalog {
     pub kinds: Vec<Kind>,
+    /// How many wireless channels there are, see [`crate::Cable::wireless`].
+    #[serde(default)]
+    pub wireless: u32,
 }
 
 impl Catalog {

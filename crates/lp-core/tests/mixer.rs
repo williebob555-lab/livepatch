@@ -447,3 +447,101 @@ fn next_and_previous_skip_empty_keys() {
     let empty: Block = serde_json::from_value(json!({ "kind": "mixer", "name": "Desk" })).unwrap();
     assert!(recall("desk", &empty, &kinds, "next", None).is_err());
 }
+
+/// A wireless module in a jack, or in none.
+fn wireless(id: &str, channel: u32, from: Option<[&str; 2]>, to: Option<[&str; 2]>) -> Edit {
+    let end = |jack: Option<[&str; 2]>| match jack {
+        Some([block, port]) => json!({ "block": block, "port": port }),
+        None => json!({ "loose": { "x": 0, "y": 0 } }),
+    };
+    let module = json!({ "from": end(from), "to": end(to), "wireless": channel });
+    Edit::AddCable { id: id.into(), cable: serde_json::from_value(module).unwrap() }
+}
+
+#[test]
+fn wireless_modules_on_one_channel_are_connected() {
+    let mut desk = Desk::new();
+    let gone = |id: &str| Edit::RemoveCable { id: id.into() };
+    let on = |id: &str, channel| Edit::SetWireless { id: id.into(), channel };
+    // From the microphone `1` to the strip that its cable went to.
+    desk.edit(&[gone("a"), gone("b"), wireless("send", 3, Some(["1", "out"]), None)]);
+    desk.is([0.0; 6]);
+    assert_eq!(desk.wire()["cable send"].channels, 1, "its level shows although nobody listens");
+    desk.edit(&[wireless("get", 3, None, Some(["desk", "strip.a/in"]))]);
+    desk.is([A; 6]);
+    // Two that send are mixed, and two that receive both get it.
+    desk.edit(&[wireless("send2", 3, Some(["2", "out"]), None)]);
+    desk.is([BOTH[0], BOTH[1], BOTH[0], BOTH[1], BOTH[0], BOTH[1]]);
+    let undo = desk.edit(&[wireless("get2", 3, None, Some(["desk", "strip.b/in"]))]);
+    desk.is([BOTH[0] * 2.0, BOTH[1] * 2.0, BOTH[0] * 2.0, BOTH[1] * 2.0, BOTH[0] * 2.0, BOTH[1] * 2.0]);
+    desk.edit(&undo);
+    // A change of the channel does not click, and can be taken back.
+    let before = desk.patch.clone();
+    desk.settle();
+    desk.step = 0.0;
+    let undo = desk.edit(&[on("send", 4)]);
+    desk.is([B[0], B[1], B[0], B[1], B[0], B[1]]);
+    desk.edit(&[on("get", 4)]);
+    desk.is([A; 6]);
+    assert!(desk.step < 0.02, "{}", desk.step);
+    desk.edit(&[on("get", 3)]);
+    desk.edit(&undo);
+    assert_eq!(desk.patch, before);
+    // Its level is there, and with a cable of its own the jack still sends.
+    assert_eq!(desk.wire()["cable get"].channels, 2);
+    // Pulled out and plugged into an input it turns into one that receives.
+    let away = |jack: &str| Edit::Replug {
+        id: "send2".into(),
+        from: serde_json::from_value(json!({ "loose": { "x": 0, "y": 0 } })).unwrap(),
+        to: serde_json::from_value(json!({ "block": "desk", "port": jack })).unwrap(),
+    };
+    desk.edit(&[away("strip.b/in")]);
+    desk.is([A * 2.0; 6]);
+    let (fitting, told) = fit(desk.patch.clone(), &desk.kinds).unwrap();
+    assert_eq!((fitting.cables, told), (desk.patch.cables.clone(), vec![]));
+    // The block goes, and its module with it.
+    desk.edit(&[Edit::RemoveBlock { id: "1".into() }]);
+    assert!(!desk.patch.cables.contains_key("send"));
+    desk.is([0.0; 6]);
+}
+
+#[test]
+fn wireless_goes_in_and_out_of_a_custom_block_and_round_in_circles() {
+    let mut desk = Desk::new();
+    let block = |value| serde_json::from_value::<Block>(value).unwrap();
+    let add = |id: &str, block| Edit::AddBlock { id: id.into(), block };
+    let gone = |id: &str| Edit::RemoveCable { id: id.into() };
+    desk.edit(&[
+        gone("a"),
+        gone("b"),
+        add("box", block(json!({ "kind": "group", "name": "Box" }))),
+        add("eq", block(json!({ "kind": "eq", "name": "EQ", "within": "box" }))),
+        wireless("1", 1, Some(["1", "out"]), None),
+        wireless("2", 1, None, Some(["eq", "in"])),
+        wireless("3", 2, Some(["eq", "out"]), None),
+        wireless("4", 2, None, Some(["desk", "strip.a/in"])),
+    ]);
+    desk.is([A; 6]);
+    // What a mixer sends to itself is held, as with a cable.
+    desk.edit(&[wireless("5", 9, Some(["desk", "mix.m3/out"]), None), wireless("6", 9, None, Some(["desk", "strip.b/in"]))]);
+    desk.settle();
+    assert!(desk.last.iter().all(|v| v.is_finite() && v.abs() < 50.0), "{:?}", desk.last);
+}
+
+#[test]
+fn a_wireless_module_has_one_jack_and_a_channel() {
+    let mut desk = Desk::new();
+    desk.edit(&[wireless("lies", 32, None, None)]);
+    let before = desk.patch.clone();
+    for edit in [
+        wireless("x", 0, None, None),
+        wireless("x", 33, None, None),
+        wireless("x", 1, Some(["1", "out"]), Some(["desk", "strip.b/in"])),
+        wireless("x", 1, Some(["desk", "strip.a/in"]), None),
+        Edit::SetWireless { id: "lies".into(), channel: 33 },
+        Edit::SetWireless { id: "a".into(), channel: 1 },
+    ] {
+        apply(&mut desk.patch, &desk.kinds, std::slice::from_ref(&edit)).unwrap_err();
+        assert_eq!(desk.patch, before, "{edit:?}");
+    }
+}

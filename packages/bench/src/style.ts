@@ -40,6 +40,13 @@ export const STYLE = `
 .lp-ties { display: grid; gap: 6px; margin: -4px; padding: 4px; max-height: 330px; overflow: auto; }
 .lp-ties > button { text-align: left; display: flex; justify-content: space-between; gap: 14px; }
 .lp-ties > button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-air { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+.lp-air button { padding: 5px 0; font-variant-numeric: tabular-nums; }
+.lp-mates { display: grid; gap: 4px; max-height: 200px; overflow: auto; }
+.lp-mates > * { display: flex; align-items: baseline; gap: 10px; text-align: left; }
+.lp-mates > div { padding: 2px 10px; }
+.lp-mates b { min-width: 18px; }
+.lp-mates span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lp-way { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lp-way[hidden] { display: none; }
 .lp-bench > .lp-way { position: absolute; left: 12px; top: 10px; z-index: 1; padding: 4px 12px; border-radius: 8px; background: #12161cd9; }
