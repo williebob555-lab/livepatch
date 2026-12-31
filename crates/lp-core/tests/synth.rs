@@ -1,0 +1,262 @@
+//! The modules of the synthesizer, measured, and one voice made of them.
+
+use lp_core::compile::{Effects, Endpoint, compile, travel};
+use lp_core::document::{find_param, fit};
+use lp_core::kinds::Kinds;
+use lp_core::names::Names;
+use lp_graph::{Edge, End, Graph, Midi, Node, Renderer, What};
+use lp_protocol::*;
+use serde_json::{Value, json};
+
+const FRAMES: usize = 64;
+const RATE: u32 = 48_000;
+
+/// A patch whose cables are `from.port > to.port`. What goes into `out.1`, `out.2`… is recorded.
+struct Bench {
+    graph: Graph,
+    renderer: Renderer,
+    outs: usize,
+}
+
+impl Bench {
+    fn new(blocks: Value, cables: &[&str]) -> Self {
+        let kinds = Kinds::standard();
+        let mut patch = json!({ "format": "livepatch", "version": 2, "blocks": blocks, "cables": {} });
+        let mut outs = 0;
+        for (i, cable) in cables.iter().enumerate() {
+            let (from, to) = cable.split_once(" > ").unwrap();
+            let jack = |text: &str| {
+                let (block, port) = text.split_once('.').unwrap();
+                json!({ "block": block, "port": port })
+            };
+            let to = if to.starts_with("out") {
+                outs += 1;
+                let id = format!("out{outs}");
+                patch["blocks"][&id] = json!({ "kind": "hardware-out", "name": id, "config": { "channels": [outs] } });
+                json!({ "block": id, "port": "in" })
+            } else {
+                jack(to)
+            };
+            patch["cables"][i.to_string()] = json!({ "from": jack(from), "to": to });
+        }
+        let patch: Patch = serde_json::from_value(patch).unwrap();
+        let (patch, lost) = fit(patch, &kinds).unwrap();
+        assert!(lost.is_empty(), "{lost:?}");
+        let (mut graph, renderer) = Graph::new(RATE);
+        let mut wiring = compile(&patch, &kinds, &Names::default(), &mut Effects::default(), |_, endpoint| match endpoint {
+            Endpoint::Hardware { channels, .. } => Some(channels[0]),
+            _ => None,
+        })
+        .wiring;
+        wiring.nodes.insert("keys".into(), Node { what: What::MidiIn { port: 0 }, params: vec![] });
+        if patch.blocks.contains_key("midi") {
+            wiring.edges.insert("keys".into(), Edge { from: ("keys".into(), 0), to: End::Midi("midi midi-in".into(), 0), may_lag: false });
+        }
+        for (id, block) in &patch.blocks {
+            for (param, value) in &block.params {
+                assert_eq!(travel(block, param, find_param(&kinds, block, param).unwrap()), find_param(&kinds, block, param).unwrap().to_travel(*value) as f32, "{id}");
+            }
+        }
+        graph.set(wiring).unwrap();
+        Self { graph, renderer, outs }
+    }
+
+    fn send(&mut self, bytes: [u8; 3]) {
+        self.renderer.midi_arrives(0, Midi { at: 0, bytes });
+    }
+
+    fn play(&mut self, seconds: f64) -> Vec<Vec<f32>> {
+        let mut played = vec![Vec::<f32>::new(); self.outs];
+        for _ in 0..(seconds * RATE as f64) as usize / FRAMES {
+            self.graph.poll();
+            let mut out = vec![[0.0f32; FRAMES]; self.outs];
+            let to: Vec<_> = out.iter_mut().map(|c| c.as_mut_ptr()).collect();
+            // SAFETY: all of them are `FRAMES` long, and apart from each other.
+            unsafe { self.renderer.process(FRAMES, RATE, &[], &to) };
+            played.iter_mut().zip(&out).for_each(|(all, new)| all.extend(new));
+        }
+        assert!(played.iter().flatten().all(|s| s.is_finite()));
+        played
+    }
+}
+
+fn peak(sound: &[f32]) -> f32 {
+    sound.iter().fold(0.0, |peak, s| peak.max(s.abs()))
+}
+
+/// From the first to the last time that it goes up through 0.
+fn hertz(sound: &[f32]) -> f64 {
+    let ups: Vec<f64> = (1..sound.len()).filter(|&i| sound[i - 1] < 0.0 && sound[i] >= 0.0).map(|i| i as f64 - (sound[i] / (sound[i] - sound[i - 1])) as f64).collect();
+    (ups.len() - 1) as f64 * RATE as f64 / (ups[ups.len() - 1] - ups[0])
+}
+
+/// How loud one frequency is.
+fn tone(sound: &[f32], hertz: f64) -> f64 {
+    let (mut re, mut im, mut all) = (0.0, 0.0, 0.0);
+    for (i, s) in sound.iter().enumerate() {
+        let share = i as f64 / sound.len() as f64;
+        let window = 0.42 - 0.5 * (std::f64::consts::TAU * share).cos() + 0.08 * (2.0 * std::f64::consts::TAU * share).cos();
+        let a = std::f64::consts::TAU * hertz * i as f64 / RATE as f64;
+        (re, im, all) = (re + *s as f64 * window * a.cos(), im + *s as f64 * window * a.sin(), all + window);
+    }
+    2.0 * (re * re + im * im).sqrt() / all
+}
+
+fn near(is: f64, wanted: f64, within: f64) {
+    assert!((is - wanted).abs() <= within, "{is} is not {wanted}");
+}
+
+#[test]
+fn a_key_plays_its_pitch() {
+    let mut bench = Bench::new(json!({ "midi": { "kind": "midi-in", "name": "Keys" }, "osc": { "kind": "oscillator", "name": "Osc" } }), &["midi.pitch > osc.pitch", "osc.sine > out", "osc.triangle > out", "osc.saw > out", "osc.pulse > out"]);
+    for key in [33u8, 60, 69, 96] {
+        bench.send([0x90, key, 100]);
+        bench.play(0.1);
+        for (shape, wave) in bench.play(0.5).iter().enumerate() {
+            let wanted = 440.0 * 2f64.powf((f64::from(key) - 69.0) / 12.0);
+            // A tenth of a cent for the sine, whose way through 0 is where it should be.
+            near(1200.0 * (hertz(wave) / wanted).log2(), 0.0, if shape == 0 { 0.1 } else { 1.0 });
+            assert!((0.42..0.56).contains(&peak(wave)), "shape {shape} at key {key}: {}", peak(wave));
+        }
+    }
+    bench.send([0xE0, 0x7F, 0x7F]);
+    bench.play(0.1);
+    near(1200.0 * (hertz(&bench.play(0.5)[0]) / (2093.0045 * 2f64.powf(2.0 / 12.0))).log2(), 0.0, 1.0);
+}
+
+#[test]
+fn high_notes_stay_clean() {
+    // 5 kHz: overtones above 24 kHz would fold back to 23, 18, 13, 8 and 3 kHz and so on.
+    let mut bench = Bench::new(json!({ "osc": { "kind": "oscillator", "name": "Osc", "params": { "frequency": 4_100.0 } } }), &["osc.triangle > out", "osc.saw > out", "osc.pulse > out"]);
+    bench.play(0.1);
+    for (wave, most) in bench.play(0.5).iter().zip([-40.0, -25.0, -25.0]) {
+        // What the overtones from 7 on fold back to, all below 20 kHz, against the note itself.
+        let note = tone(wave, 4_100.0);
+        for overtone in 7..12 {
+            let decibels = 20.0 * (tone(wave, 48_000.0 - 4_100.0 * f64::from(overtone)) / note).log10();
+            assert!(decibels < most, "overtone {overtone} at {decibels} dB");
+        }
+    }
+}
+
+#[test]
+fn the_newest_key_sounds_and_the_gate_opens_again() {
+    let mut bench = Bench::new(json!({ "midi": { "kind": "midi-in", "name": "Keys" } }), &["midi.pitch > out", "midi.gate > out", "midi.velocity > out", "midi.mod > out"]);
+    let now = |bench: &mut Bench| bench.play(0.05).iter().map(|c| c[c.len() - 1]).collect::<Vec<_>>();
+    assert_eq!(now(&mut bench), [0.0; 4]);
+    bench.send([0x90, 72, 127]);
+    assert_eq!(now(&mut bench)[..3], [0.1, 1.0, 1.0]);
+    bench.send([0x90, 48, 127]);
+    let gate = bench.play(0.05).remove(1);
+    assert!(gate[0] == 0.0 && gate[47] == 0.0 && gate[60] == 1.0, "shut for a millisecond");
+    assert_eq!(now(&mut bench)[0], -0.1);
+    bench.send([0x80, 48, 0]);
+    assert_eq!(now(&mut bench)[..2], [0.1, 1.0], "back to the key that is still down");
+    // With the pedal it sounds on.
+    bench.send([0xB0, 64, 127]);
+    bench.send([0x90, 72, 0]);
+    assert_eq!(now(&mut bench)[1], 1.0);
+    bench.send([0xB0, 64, 0]);
+    assert_eq!(now(&mut bench)[1], 0.0);
+    bench.send([0xB0, 1, 127]);
+    near(now(&mut bench)[3] as f64, 1.0, 1e-3);
+}
+
+#[test]
+fn an_envelope_takes_the_time_on_its_knobs() {
+    let params = json!({ "attack": 0.1, "decay": 0.2, "sustain": 50.0, "release": 0.4 });
+    let mut bench = Bench::new(json!({ "midi": { "kind": "midi-in", "name": "Keys" }, "env": { "kind": "envelope", "name": "Env", "params": params } }), &["midi.gate > env.gate", "env.out > out"]);
+    bench.play(0.05);
+    bench.send([0x90, 60, 100]);
+    let up = bench.play(1.0).remove(0);
+    let seconds = |i: usize| i as f64 / RATE as f64;
+    let top = up.iter().position(|s| *s >= 1.0).unwrap();
+    near(seconds(top), 0.1, 0.002);
+    near(seconds(up.iter().skip(top).position(|s| *s <= 0.501).unwrap()), 0.2, 0.04);
+    assert_eq!(up[up.len() - 1], 0.5);
+    bench.send([0x80, 60, 0]);
+    let down = bench.play(1.0).remove(0);
+    near(seconds(down.iter().position(|s| *s <= 0.0).unwrap()), 0.4, 0.09);
+}
+
+#[test]
+fn a_filter_cuts_follows_and_sings() {
+    let filter = |params: Value| json!({ "osc": { "kind": "oscillator", "name": "Osc" }, "f": { "kind": "filter", "name": "F", "params": params }, "midi": { "kind": "midi-in", "name": "Keys" } });
+    let cables = ["osc.sine > f.in", "midi.pitch > f.pitch", "f.out > out"];
+    let loud = |cutoff: f64| {
+        let mut bench = Bench::new(filter(json!({ "cutoff": cutoff })), &cables);
+        bench.play(0.2);
+        20.0 * tone(&bench.play(0.3)[0], 261.625_565).log10()
+    };
+    let open = loud(20_000.0);
+    near(open, -6.5, 1.0);
+    // 24 dB for an octave, once far enough.
+    near(loud(65.4) - loud(32.7), 24.0, 1.0);
+    // Without anything going in, it sings at its cutoff, and a key an octave up moves it there.
+    let mut bench = Bench::new(filter(json!({ "cutoff": 500.0, "resonance": 100.0 })), &cables[1..]);
+    bench.play(1.0);
+    let song = bench.play(0.5).remove(0);
+    assert!((0.1..1.0).contains(&peak(&song)), "{}", peak(&song));
+    near(1200.0 * (hertz(&song) / 500.0).log2(), 0.0, 30.0);
+    bench.send([0x90, 72, 100]);
+    bench.play(0.5);
+    near(1200.0 * (hertz(&bench.play(0.5)[0]) / 1000.0).log2(), 0.0, 30.0);
+}
+
+#[test]
+fn an_lfo_turns_and_steps() {
+    let mut bench = Bench::new(json!({ "lfo": { "kind": "lfo", "name": "LFO", "params": { "rate": 10.0 } } }), &["lfo.sine > out", "lfo.triangle > out", "lfo.square > out", "lfo.random > out"]);
+    let waves = bench.play(1.0);
+    near(hertz(&waves[0]), 10.0, 0.01);
+    for wave in &waves[..3] {
+        near(peak(wave) as f64, 0.5, 0.001);
+    }
+    // The first value is the middle, then there are nine others.
+    let mut values: Vec<u32> = waves[3][1000..].iter().map(|s| s.to_bits()).collect();
+    values.dedup();
+    assert!((9..=11).contains(&values.len()), "{}", values.len());
+}
+
+/// Keyboard, oscillator, filter, amplifier, with an envelope on the last two.
+fn voice() -> Bench {
+    let blocks = json!({
+        "midi": { "kind": "midi-in", "name": "Keys", "params": { "glide": 0.04 } },
+        "osc": { "kind": "oscillator", "name": "Osc", "params": { "pwmAmount": 60.0 } },
+        "lfo": { "kind": "lfo", "name": "LFO", "params": { "rate": 0.4 } },
+        "env": { "kind": "envelope", "name": "Env", "params": { "attack": 0.003, "decay": 0.35, "sustain": 25.0, "release": 0.35 } },
+        "f": { "kind": "filter", "name": "Filter", "params": { "cutoff": 220.0, "resonance": 62.0, "drive": 6.0, "amount": 45.0 } },
+        "vca": { "kind": "vca", "name": "VCA" },
+    });
+    Bench::new(blocks, &["midi.pitch > osc.pitch", "midi.pitch > f.pitch", "midi.gate > env.gate", "lfo.triangle > osc.pwm", "osc.saw > f.in", "osc.pulse > f.in", "env.out > f.cv", "env.out > vca.cv", "f.out > vca.in", "vca.out > out"])
+}
+
+#[test]
+fn a_voice_is_silent_until_a_key_is_pressed() {
+    let mut bench = voice();
+    assert!(peak(&bench.play(0.5)[0]) < 1e-5);
+    bench.send([0x90, 45, 100]);
+    let note = bench.play(0.5).remove(0);
+    assert!((0.1..1.0).contains(&peak(&note)), "{}", peak(&note));
+    bench.send([0x80, 45, 0]);
+    bench.play(0.6);
+    assert!(peak(&bench.play(0.2)[0]) < 1e-5);
+}
+
+/// Writes a tune to the file named in `TUNE`, as raw 32 bit floats: `TUNE=/tmp/tune.f32 cargo test -p lp-core --test synth tune`.
+#[test]
+fn tune() {
+    let Ok(to) = std::env::var("TUNE") else { return };
+    let mut bench = voice();
+    let mut sound = Vec::new();
+    for round in 0..4 {
+        for (i, key) in [33u8, 45, 40, 48, 33, 52, 43, 45].into_iter().enumerate() {
+            let key = key + [0, 0, 5, 3][round];
+            bench.send([0x90, key, 100]);
+            sound.extend(bench.play(if i % 3 == 0 { 0.17 } else { 0.1 }).remove(0));
+            bench.send([0x80, key, 0]);
+            sound.extend(bench.play(if i % 3 == 0 { 0.05 } else { 0.12 }).remove(0));
+        }
+    }
+    sound.extend(bench.play(0.8).remove(0));
+    std::fs::write(to, sound.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<_>>()).unwrap();
+}
