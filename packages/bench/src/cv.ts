@@ -34,13 +34,16 @@ export function amountFor(m: Mirror, at: Place): number {
   return spec?.unit === 'switch' && b && valueOf(b, at.param, spec) >= 0.5 ? -USUAL : USUAL;
 }
 
-/** The place for the jack of a control, from the corner of its piece. */
-export function beside(c: Control): { x: number; y: number } {
+/** The place for the jack of a control, from the corner of its piece. It is on the side that its cable comes from, so
+    that this need not go over the control. */
+export function beside(c: Control, left: boolean): { x: number; y: number } {
+  const side = left ? -1 : 1;
   if (c.type === 'fader') return { x: c.x - 29, y: c.y + c.length / 2 - 7 };
-  if (c.type === 'key') return { x: c.x + c.r, y: c.y - c.length / 2 };
-  if (c.type === 'pedal') return { x: c.x + c.r - 14, y: c.y - c.length / 2 + 14 };
-  const far = (c.r + (c.r < 10 ? 6.5 : 8)) * Math.SQRT1_2;
-  return { x: c.x + far, y: c.y - far };
+  if (c.type === 'key') return { x: c.x + side * c.r, y: c.y - c.length / 2 };
+  if (c.type === 'pedal') return { x: c.x + side * (c.r - 14), y: c.y - c.length / 2 + 14 };
+  // Outside of the range that is drawn around it.
+  const far = (c.r + (c.type === 'foot' ? 4 : 11.5)) * Math.SQRT1_2;
+  return { x: c.x + side * far, y: c.y - far };
 }
 /** The control that turns this parameter. When none does now, the one that is nearest to it stands for it. */
 export function controlFor(m: Mirror, list: Piece[], at: Place): { piece: Piece; control: Control | null; hidden: boolean } | null {
@@ -204,10 +207,12 @@ export function cvPanel(m: Mirror, at: Place, again: () => void): HTMLElement[] 
     el('strong', { textContent: placeText(m, at) }),
     ...(rows.length ? [el('span', { textContent: 'Moved by' }), ...rows] : []),
     ...(rows.length && spec.unit !== 'switch' ? [el('small', { textContent: 'Below 0 % it moves the other way. Ctrl and dragging the control does the same.' })] : []),
-    ...(more.length ? [el('span', { textContent: rows.length ? 'Add' : 'Move it with' }), el('div', { className: 'lp-ties' }, ...more)] : rows.length ? [] : [el('small', { textContent: 'Nothing here gives CV yet. An LFO or an Envelope from the Library does, and any other output can be plugged in too.' })]),
+    ...(more.length ? [rows.length ? el('details', {}, el('summary', { textContent: 'Add another' }), el('div', { className: 'lp-ties' }, ...more)) : el('span', { textContent: 'Move it with' }), ...(rows.length ? [] : [el('div', { className: 'lp-ties' }, ...more)])] : rows.length ? [] : [el('small', { textContent: 'Nothing here gives CV yet. An LFO or an Envelope from the Library does, and any other output can be plugged in too.' })]),
   ];
 }
 export const CV_STYLE = `
+.lp-bench summary { cursor: pointer; }
+.lp-bench details[open] summary { margin-bottom: 6px; }
 .lp-sway { display: grid; gap: 6px; padding: 8px; background: #0e1217; border-radius: 6px; }
 .lp-sway .lp-row { align-items: center; }
 .lp-sway .lp-row > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

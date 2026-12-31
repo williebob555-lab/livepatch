@@ -237,11 +237,12 @@ fn cv_moves_levels_and_flips_switches() {
         Edit::AddCable { id: to.replace(['/', '.'], "-"), cable: serde_json::from_value(cable).unwrap() }
     };
     desk.edit(&[cable("strip.a/mute"), cable("strip.b/mix.m1/level")]);
-    desk.run(200, 0.4);
+    // A switch turns at 1 V, which is 0.1.
+    desk.run(200, 0.08);
     assert!((desk.last[2] - BOTH[0]).abs() < 1e-4, "not muted yet, and not half: {:?}", desk.last);
-    assert!((desk.last[0] - A - B[0] * 10f32.sqrt()).abs() < 1e-4, "all the way up: {:?}", desk.last);
-    desk.run(200, 0.6);
+    desk.run(200, 0.4);
     assert!((desk.last[2] - B[0]).abs() < 1e-4, "{:?}", desk.last);
+    assert!((desk.last[0] - B[0] * 10f32.sqrt()).abs() < 1e-4, "all the way up: {:?}", desk.last);
 }
 
 #[test]

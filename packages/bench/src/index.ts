@@ -489,7 +489,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!at || !found) return;
     const { piece: p, control, hidden } = found;
     const glass = p.screen;
-    const { x, y } = control ? beside(control) : glass ? { x: glass.x + glass.w / 2, y: glass.y + glass.h / 2 } : { x: p.w / 2, y: 14 };
+    // The first of its cables counts for the side.
+    const wire = hand?.type === 'cable' && 'jack' in hand.wire.to && hand.wire.to.jack === jack ? hand.wire : null;
+    const from = cvInto(mirror, at).find(([, c]) => !c.wireless && 'port' in c.from)?.[1].from;
+    const start = from && 'port' in from ? sockets.get(`${from.block}:${from.port}`) : wire && 'jack' in wire.from ? sockets.get(wire.from.jack) : undefined;
+    const left = !!start && !!control && start.piece.x + start.socket.x < p.x + control.x;
+    const { x, y } = control ? beside(control, left) : glass ? { x: glass.x + glass.w / 2, y: glass.y + glass.h / 2 } : { x: p.w / 2, y: 14 };
     const socket: Socket = { id: jack, x, y, dx: 0, dy: 0, output: false, front: true };
     if (!hidden) p.sockets.push(socket);
     sockets.set(jack, { piece: p, socket, cv: { ...at, control, hidden } });
@@ -1576,6 +1581,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       for (const side of ['from', 'to'] as const) {
         const e = end(id, side);
         const far = (p.x - e.x) * e.dx + (p.y - e.y) * e.dy;
+        const place = wires.get(id)![side];
+        // No other cable begins beside one that is in a control, so that its plug is easier to take.
+        if ('jack' in place && cvOf(place.jack)) {
+          const d = Math.hypot(p.x - e.x, p.y - e.y);
+          if (d < 10 && d <= least) [best, least] = [{ on: 'plug', id, side }, d];
+          continue;
+        }
         // On the gear, right beside a plug, begins another cable from the same jack.
         if (far < 0 && 'jack' in wires.get(id)![side]) continue;
         const spot = wires.get(id)![side];
