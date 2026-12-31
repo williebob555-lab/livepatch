@@ -248,6 +248,47 @@ What was expensive to find:
 - The first 64 channels in each direction are there from the start. More of them
   reopen the node, which interrupts the sound for a moment.
 
+## Apps with sockets of their own (Ableton, other DAWs)
+
+A DAW with an ASIO or JACK driver does not pick a device: it is a node with ports of
+its own (`media.role` DSP, `media.category` Duplex). It gets nothing from our
+devices, for reasons that are in the drivers:
+
+- PipeASIO links itself only to the system's default sink and source. It leaves out
+  classes with `Internal`, which our cards have, and ports with
+  `port.monitor`. The sockets that an App Mic is recorded from are such ports, so Ableton had no
+  input at all. Its own settings list only the exact class `Audio/Source`.
+- WineASIO links itself only to ports that count as physical. Ours do not.
+
+So LivePatch plugs them in. An `app-in` or `app-out` with `app` in its config (the
+node name) makes no device. It is an `Endpoint::App`: `appChannels` says which of
+the app's ports, counted from 1. `Welcome.apps` and `Event::Apps` list what runs.
+
+- **PipeWire refuses a link when the app may not see the other end** ("Operation not
+  permitted"), whoever asks for it. Since `Audio::hide` hides us and the cards, it
+  makes an exception for the client of an app that a block is plugged into.
+- What the app linked by itself to a device of ours or a card is removed from the
+  ports that a block uses (`unplug_others`), or it would be heard twice.
+- **`direct`** in the config links the app and a card without us in between, when one
+  cable is all there is between the two. Our links stay beside it for the meters.
+  While the app is away nothing is linked in its place: a way through us until it
+  comes back would double its first moments. Switching `direct` is the one change
+  that may click, since the sound moves to other links.
+- **The delay.** Out of the app, through us and back into it takes one cycle (256
+  samples at 96 kHz, 2.7 ms), as with a plain link, because PipeWire breaks every
+  circle there. Out of simulated hardware and back in, it was two or three cycles
+  through us, and one or two with `direct`. Which one depends on the order in which
+  the links were made. A real card adds its own delay.
+- **A link can keep PipeWire's mark for a circle that is gone** (`link.feedback`).
+  PipeWire computes the ends of the link that closes a circle in reverse order, and
+  decides that only once, when the link is made. If the circle is opened and a longer
+  way between the same two is linked later, each node waits for another and all sound
+  stops for good, although every link says "active". Seen in 13 of 39 starts of an app
+  with `direct` and the outputs looped to the inputs. `Audio::drop_stale` makes such
+  a link anew, which interrupts it for a moment.
+- PipeASIO has 2 inputs and 2 outputs unless its settings say more, and the app takes
+  a new number only when the driver is picked again.
+
 ## Taking the cards
 
 While the core runs, nobody else has the sound cards (`cards.rs`, `put_back.rs`).
@@ -390,6 +431,12 @@ nonsense, floods, damaged files, a full disk, a killed core. `cargo run --releas
 Without realtime priority, as in a container, gaps of one cycle appear every few
 seconds. PipeWire's own `pw-loopback` has as many there. Compare with it before
 looking for the reason in the core.
+
+`daw.py` plugs two `pw-cat` that look like a DAW into blocks. The real driver can be
+tested without a DAW: PipeASIO's own `asio_loopback.exe` under Wine sends numbered
+samples and says whether they come back whole and how late. Give Wine a clean
+environment (`env -i`), and look for a core left over from an aborted test first
+(`pgrep -af livepatch-core`): two at once double the sound and shift channels.
 
 `takeover.py` checks the taking of cards. It needs a kernel with `snd-aloop` and a
 WirePlumber of its own, so run it on a virtual computer. There, compare dropouts
