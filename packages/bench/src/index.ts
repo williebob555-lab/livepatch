@@ -1081,6 +1081,20 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const raised = up(p, x + w / 2, y + h / 2);
       for (const [r, color] of [[4.6, '#0b0e11'], [3.4, '#ffffff']] as const) fresh.push({ kind: 'bar', x: cx - r, y: cy - r - raised, w: 2 * r, h: 2 * r, r, color: rgb(color) });
     }
+    // The step that a sequencer is at.
+    for (const p of list) {
+      if (!p.stages) continue;
+      const key = `${p.id} stage`;
+      const now = mirror.levels.length ? mirror.reading(p.blocks[0]!) : -1;
+      const at = Number.isNaN(now) ? -1 : now;
+      if (shown.get(key)?.lamps !== at) changed = true;
+      live.add(key);
+      shown.set(key, { lamps: at, level: 0, peak: 0, since: 0, clipped: 0 });
+      for (const q of p.stages[at] ?? []) {
+        const raised = up(p, q.x + q.w / 2, q.y + q.h / 2);
+        if (!covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
+      }
+    }
     // How far CV moves each control, and where it has it now.
     for (const [jack, { piece: p, cv }] of sockets) {
       const c = cv?.control;
@@ -1828,7 +1842,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const [gx, gy] = spotOf(g);
         const [dx, dy] = [Math.abs(x - gx), low + up(q, gx, gy) - gy];
         // Beside a grip its line counts for less, so that two on one line can both be taken.
-        const d = Math.min(Math.hypot(dx, dy), g.grip.line && low + up(q, gx, gy) > g.y && low + up(q, gx, gy) < g.y + g.h ? dx + 4 : Infinity);
+        const d = Math.min(Math.hypot(dx, dy), g.grip.line && low + up(q, gx, gy) > g.y && low + up(q, gx, gy) < g.y + g.h ? (typeof g.grip.line !== 'number' ? dx + 4 : dx < g.grip.line ? 4 + dx / 100 : Infinity) : Infinity);
         if (d < far) [grip, far] = [g, d];
       }
       if (grip) return { on: 'grip', piece: q, id: grip.id };

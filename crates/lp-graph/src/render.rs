@@ -262,6 +262,7 @@ unsafe fn chunk(
                 let mut io = Io {
                     memory: memory.as_mut_ptr(),
                     inputs: &node.inputs,
+                    cables: &node.input_edges,
                     outputs: &node.outputs,
                     frames: n,
                     midi_in: &midi_in[node.midi.inputs.clone()],

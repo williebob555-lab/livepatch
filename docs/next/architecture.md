@@ -358,7 +358,7 @@ A constant stream of moving bars was too much to look at in an earlier design.
 
 ## Modules of a synthesizer
 
-MIDI In, Keyboard, Oscillator, Filter, Envelope, VCA and LFO (`crates/lp-core/src/blocks`, shared
+MIDI In, Keyboard, Sequencer, Oscillator, Noise, Filter, Envelope, VCA, LFO, Sample & Hold and Math (`crates/lp-core/src/blocks`, shared
 parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
 
 - **Volts:** a sample of 1.0 is 10 V. Pitch is one volt per octave (0.1), with 0 V at
@@ -379,6 +379,14 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   `channels()` in `audio.rs` leaves MIDI ports out, or they would shift the channels.
   When a keyboard goes, its port gets "all notes off", so that no note stays.
   A cable in the MIDI jack of a MIDI In takes the place of its keyboard.
+- **The Sequencer** takes four steps per beat by its own clock, until a cable is in its
+  Clock jack: then each pulse is a step, and the gate is as long as its share of the
+  last one. A reset within 2 ms after a pulse belongs to that pulse, because both
+  can come from one cable by different ways. Its reading is the step, which the bench
+  lights up with `Piece.stages`, without building the gear anew.
+- **An empty jack** is silent. An effect that does something else then asks
+  `Inputs::is_wired`: Sample & Hold takes random voltages of its own without a cable.
+- **Math** multiplies so that 10 V leave the other signal as it is.
 - **The Keyboard module** is played in the window: with the mouse, or with the computer's
   keys while its Type button is lit (`packages/bench/src/piano.ts`). Those are taken
   before all shortcuts, but never with Ctrl, Alt or Meta, nor where somebody writes. Each
@@ -398,7 +406,8 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
 - `crates/lp-core/tests/keys.py` plays a synth from a MIDI file through a real PipeWire.
 - `crates/lp-core/tests/synth.rs` checks pitch, times and aliasing, and writes a melody
   with `TUNE=<file>` (raw 32-bit float, mono, 48 kHz). `packages/bench/tests/synth.js`
-  checks patching with the mouse, and `piano.js` the Keyboard.
+  checks patching with the mouse, `piano.js` the Keyboard, and `sequence.js` the
+  Sequencer and the modules beside it.
 
 ## Pressing faster than the core answers
 

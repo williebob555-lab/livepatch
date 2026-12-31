@@ -1,6 +1,7 @@
 //! From the patch to what the graph computes and which devices it needs.
 
 use crate::document::{find_param, path};
+use crate::blocks::sequencer::SEQUENCER;
 use crate::names::Names;
 use crate::kinds::{APP_IN, APP_OUT, GROUP, HARDWARE_IN, HARDWARE_OUT, Kinds, group_jack};
 use crate::midi::{KEYBOARD, KEYBOARD_PORTS, MIDI_IN, MIDI_JACK, keyboard_of, port_of};
@@ -333,7 +334,7 @@ pub fn tap(block: &str, path: &str) -> String {
 pub fn readings(patch: &Patch, kinds: &Kinds) -> Vec<(Reading, String)> {
     let mut all = Vec::new();
     for (id, block) in &patch.blocks {
-        if kinds.get(&block.kind).is_some_and(|k| k.as_module || k.id == KEYBOARD) {
+        if kinds.get(&block.kind).is_some_and(|k| k.as_module || k.id == KEYBOARD || k.id == SEQUENCER) {
             all.push((Reading { block: id.clone(), path: String::new() }, main_node(id, block)));
         }
         for strip in &block.strips {
