@@ -11,6 +11,7 @@ import { hasRows, isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf
 import { carry as overNetwork, channelsIn, combine, isApp, MOST_INPUTS, pull, single, strands, trunkOf, type Some } from './inputs.ts';
 import { disarm, mixerMenu } from './mixer.ts';
 import { put, takes } from './modules.ts';
+import { freePlace, onRack, rackPlace } from './rack.ts';
 import { scenesOf } from './scenes.ts';
 import { typed } from './typed.ts';
 import { Motors } from './motors.ts';
@@ -22,6 +23,7 @@ import { choices, darkJack, freshPortal, idle, isPortal, isUnit, placesOf, porta
 export { blockSettings } from './block-settings.ts';
 export { fresh } from './blocks.ts';
 export { el } from './chrome.ts';
+export { onRack, setRack } from './rack.ts';
 export { condition, Mirror } from './core.ts';
 export { load } from './fonts.ts';
 export { fits, isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, valueOf, type Look, type Piece, type Style } from './gear.ts';
@@ -466,6 +468,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const at = place(spot);
     if ('jack' in spot) {
       const s = sockets.get(spot.jack)?.socket;
+      if (s?.front) {
+        // It hangs out of a jack in a face: down, and a little towards its other end.
+        const far = place(wire[other(side)]);
+        const [dx, dy] = [far.x - at.x, Math.max(0, far.y - at.y) + Math.abs(far.x - at.x) * 0.8 + 30];
+        const l = Math.hypot(dx, dy);
+        return { ...at, dx: dx / l, dy: dy / l, front: true };
+      }
       return { ...at, dx: s?.dx ?? 1, dy: s?.dy ?? 0 };
     }
     const far = place(wire[other(side)]);
@@ -483,7 +492,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (key === laid) return;
     laid = key;
     const own = new Set(strands.filter((s) => !held || loosened(s.id) || !resting.has(s.id)).map((s) => s.id));
-    const jacks = new Map([...sockets].map(([id, { piece, socket }]): [string, End] => [id, { x: piece.x + socket.x, y: piece.y + socket.y, dx: socket.dx, dy: socket.dy }]));
+    const jacks = new Map([...sockets].map(([id, { piece, socket }]): [string, End] => [id, { x: piece.x + socket.x, y: piece.y + socket.y, dx: socket.dx, dy: socket.dy, front: socket.front }]));
     const next = layer.lay(boxes, jacks, strands, own, held);
     resting = new Map([...next].map(([id, { path }]) => [id, path]));
   }
@@ -503,6 +512,17 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const from = 'jack' in wire.from ? sockets.get(wire.from.jack) : null;
     return from ? (from.socket.color ?? from.piece.look.cable) : GREY;
   };
+  /** Is this end in a jack in a face? */
+  const inFace = (s: Spot) => 'jack' in s && !!sockets.get(s.jack)?.socket.front;
+  /** The line of a cable in the picture. When the camera leans, the ends in a face go up with it. */
+  function hung(path: Path, wire: Wire): Path {
+    if (!view.lean) return path;
+    const [a, b] = [wire.from, wire.to].map((s) => {
+      const q = 'jack' in s ? sockets.get(s.jack) : null;
+      return q?.socket.front ? up(q.piece, q.socket.x, q.socket.y) : 0;
+    }) as [number, number];
+    return a || b ? path.map(([x, y], i) => [x, y - a - ((b - a) * i) / (path.length - 1)]) : path;
+  }
   /** The cables of what is under the pointer or picked. */
   function lit(id: string): boolean {
     if (hand?.type === 'cable') return hand.id === id;
@@ -537,6 +557,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           if (jack && taken.has(jack)) continue;
           if (jack) taken.add(jack);
           const high = jack && lifted.has(sockets.get(jack)?.piece.id ?? '') ? 14 : 0;
+          if (e.front) {
+            plugs.push({ ...e, turn: 0, wide: 1, color: tone(wire), high: seatOf(sockets.get(jack!)!.piece, 0, 0).high + high });
+            continue;
+          }
           plugs.push({ ...e, turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), net: isNet(wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
             high: jack ? high : view.lean ? 0 : hand?.type === 'cable' && hand.id === id && hand.side === side ? 14 : -8,
           });
@@ -548,8 +572,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (dirty.cables || dirty.gear || dirty.marks) {
       const rest: CableShape[] = [];
       const front: CableShape[] = [];
-      for (const [id, wire] of wires) (lit(id) ? front : rest).push({ path: calm.shape(id), color: tone(wire), front: lit(id), net: isNet(wire) });
+      const above: CableShape[] = [];
+      for (const [id, wire] of wires) {
+        const over = inFace(wire.from) || inFace(wire.to);
+        (lit(id) ? front : over ? above : rest).push({ path: hung(calm.shape(id), wire), color: tone(wire), front: lit(id), thin: over, net: isNet(wire) });
+      }
       paint.cables('cables', rest);
+      paint.cables('over', above);
       paint.cables('front', front);
     }
     if (dirty.gear || dirty.words) {
@@ -599,7 +628,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const q = sockets.get(jack);
       if (!q) return;
       const x = q.piece.x + q.socket.x + q.socket.dx * 6;
-      const y = q.piece.y + q.socket.y + q.socket.dy * 6;
+      const y = q.piece.y + q.socket.y + q.socket.dy * 6 - (q.socket.front ? up(q.piece, q.socket.x, q.socket.y) : 0);
+      if (q.socket.front) return void all.push({ kind: 'ring', x: x - 12, y: y - 12, w: 24, h: 24, r: 12, color: WHITE, line });
       all.push({ kind: 'ring', x: x - 21, y: y - 21, w: 42, h: 42, r: 21, color: WHITE, line });
     };
     if (picked?.on === 'gear' && hand?.type !== 'gear') {
@@ -607,6 +637,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (p) around(p);
     }
     if (hand?.type !== 'gear') for (const p of list) if (many.has(p.id)) around(p);
+    if (hand?.type === 'gear' && !returning && hand.piece.form === 'module') {
+      // Where it will stand.
+      const { piece: p, rest } = hand;
+      const at = free(p, p.x, p.y, ROOM, rest.map(({ piece, by }) => ({ ...piece, x: p.x + by.x, y: p.y + by.y })));
+      for (const q of [{ piece: p, by: { x: 0, y: 0 } }, ...rest]) all.push({ kind: 'ring', x: at.x + q.by.x, y: at.y + q.by.y, w: q.piece.w, h: q.piece.h, r: 2, color: WHITE, line: 1.6 });
+    }
     if (hand?.type === 'box') {
       const { x, y, w, h } = frameOf(hand);
       all.push({ kind: 'ring', x, y, w, h, r: 2, color: WHITE, line: 1.6 });
@@ -975,14 +1011,24 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
 
   // -------------------------------------------------------------- changes
+  /** Whether modules of a synth fall in with the rack now. Ctrl turns it around while one is in the hand. */
+  let rack = onRack();
   /** The nearest free place on the grid for this gear. Plugs need room too, so nothing stands right before a jack. What
       is `along` keeps its place beside it, and the place is free for all of them. */
   function free(p: Piece, x: number, y: number, ahead = ROOM, along: Piece[] = [], leaving: ReadonlySet<string> = new Set()): Point {
     const body = (q: Piece): Box => ({ x: q.x, y: q.y, w: q.w, h: q.h });
-    const room = (q: Piece): Box[] => q.sockets.map(({ x: sx, y: sy, dx, dy }) => ({ x: q.x + sx + (dx < 0 ? -ahead : dx ? 0 : -50), y: q.y + sy + (dy < 0 ? -ahead : dy ? 0 : -50), w: dx ? ahead : 100, h: dy ? ahead : 100 }));
+    const room = (q: Piece): Box[] => q.sockets.filter((s) => !s.front).map(({ x: sx, y: sy, dx, dy }) => ({ x: q.x + sx + (dx < 0 ? -ahead : dx ? 0 : -50), y: q.y + sy + (dy < 0 ? -ahead : dy ? 0 : -50), w: dx ? ahead : 100, h: dy ? ahead : 100 }));
     const mine = [p, ...along].map((q) => ({ ...q, x: q === p ? 0 : q.x - p.x, y: q === p ? 0 : q.y - p.y })).map((q) => [body(q), ...room(q)]);
     const own = new Set([p, ...along].map((q) => q.id));
-    const others = list.filter((q) => !own.has(q.id) && !leaving.has(q.id) && q !== carried).map((q) => [body(q), ...room(q)]);
+    const near = list.filter((q) => !own.has(q.id) && !leaving.has(q.id) && q !== carried);
+    const others = near.map((q) => [body(q), ...room(q)]);
+    if ([p, ...along].some((q) => q.form === 'module')) {
+      const lump = (boxes: Box[], q: Piece) => ({ module: q.form === 'module', boxes });
+      const [here, there] = [mine.map((b, i) => lump(b, [p, ...along][i]!)), others.map((b, i) => lump(b, near[i]!))];
+      const want = { x: Math.round(x), y: Math.round(y) };
+      const at = (rack ? rackPlace : freePlace)(here, there, want, GRID * 2);
+      if (at) return at;
+    }
     const apart = (a: Box, b: Box, gap: number) => a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y;
     const clear = (px: number, py: number) => {
       return mine.every((one) => {
@@ -1323,6 +1369,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         // On the gear, right beside a plug, begins another cable from the same jack.
         if (far < 0 && 'jack' in wires.get(id)![side]) continue;
         const spot = wires.get(id)![side];
+        if (e.front) {
+          // A plug in a face is small, and around it begins another cable from the same jack.
+          const d = Math.hypot(p.x - e.x, p.y - e.y);
+          if (d < 9 && d < least) [best, least] = [{ on: 'plug', id, side }, d];
+          continue;
+        }
         const d = off(limb(e, 'jack' in spot ? layer.turn(spot.jack) : 0), p);
         // With several cables in one jack it takes the newest.
         if (d <= least) [best, least] = [{ on: 'plug', id, side }, d];
@@ -1330,6 +1382,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     if (best) return best;
     for (const [jack, { piece, socket }] of sockets) {
+      if (socket.front) {
+        if (Math.hypot(p.x - piece.x - socket.x, p.y - piece.y - socket.y + up(piece, socket.x, socket.y)) < 15) return { on: 'socket', jack, socket };
+        continue;
+      }
       const along = (p.x - piece.x - socket.x) * socket.dx + (p.y - piece.y - socket.y) * socket.dy;
       const across = Math.abs((p.x - piece.x - socket.x) * socket.dy + (p.y - piece.y - socket.y) * socket.dx);
       // The name printed beside a unit's jack belongs to its face.
@@ -1504,6 +1560,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     } else if (hand.type === 'gear') {
       hand.piece = { ...hand.piece, x: at.x - hand.off.x, y: at.y - hand.off.y };
       give(inBay(e) ? hand.piece : null);
+      rack = onRack() !== e.ctrlKey;
       touch('gear', 'cables');
     } else if (hand.type === 'value') {
       const { action, last } = hand;
@@ -1534,11 +1591,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const far = wire?.[other(side)];
     // The network goes between a mixer and apps.
     const mixer = net && !!far && 'jack' in far && sockets.get(far.jack)?.piece.kind === 'mixer';
-    let least = Math.max(46, 26 / view.scale);
+    const near = Math.max(46, 26 / view.scale);
+    let least = near;
     for (const [jack, { piece, socket }] of sockets) {
       if (socket.output !== (side === 'from') || !!socket.net !== net || (net && (piece.kind === 'mixer') === mixer)) continue;
       const d = Math.hypot(p.x - piece.x - socket.x - socket.dx * 14, p.y - piece.y - socket.y - socket.dy * 14);
-      if (d < least) [best, least] = [jack, d];
+      // Jacks in a face stand close together.
+      if (d < least && (!socket.front || d < near / 2)) [best, least] = [jack, d];
     }
     return best;
   }
@@ -1568,7 +1627,11 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       } else if (h?.type !== 'value' && h?.type !== 'grip' && h?.type !== 'pan' && !(e.shiftKey && !u)) many = new Set();
       if (h?.type !== 'value' && h?.type !== 'grip' && h?.type !== 'pan' && h?.type !== 'press' && !e.shiftKey) picked = !u || same(u, picked) || u.on === 'control' || u.on === 'grip' || u.on === 'socket' ? null : u.on === 'plug' ? { on: 'cable', id: u.id } : u;
     } else if (h?.type === 'gear' && returning) removeAll([h.piece, ...h.rest.map((q) => q.piece)]);
-    else if (h?.type === 'gear') void drop(h.piece, h.rest);
+    else if (h?.type === 'gear') {
+      rack = onRack() !== e.ctrlKey;
+      void drop(h.piece, h.rest);
+      rack = onRack();
+    }
     else if (h?.type === 'cable') void plugIn(h);
     if (h?.type === 'value' || (h?.type === 'grip' && moved)) void mirror.release();
     give(null);
@@ -1597,7 +1660,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   async function drop(p: Piece, rest: Extract<Hand, { type: 'gear' }>['rest'] = []): Promise<void> {
     const along = rest.map(({ piece, by }) => ({ ...piece, x: p.x + by.x, y: p.y + by.y }));
     const at = free(p, p.x, p.y, ROOM, along);
-    const to = [p, ...along].map((q): [Piece, Point] => [q, { x: at.x + q.x - p.x, y: at.y + q.y - p.y }]);
+    const to: [Piece, Point][] = [[p, at], ...rest.map(({ piece, by }): [Piece, Point] => [piece, { x: at.x + by.x, y: at.y + by.y }])];
     for (const [q, there] of to) moving.set(q.id, there);
     touch('gear', 'cables');
     await mirror.edit(to.flatMap(([q, there]) => q.blocks.map((id): Edit => ({ edit: 'moveBlock', id, at: there }))));

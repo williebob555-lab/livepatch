@@ -3,7 +3,7 @@
 
 export const PROTOCOL = 3;
 
-export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, cards: Array<Card>, shortcuts: Array<Shortcut>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "done" };
+export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, cards: Array<Card>, shortcuts: Array<Shortcut>, keyboards: Array<Keyboard>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "done" };
 
 /**
  * A knob, key or pad of a MIDI controller that turns a parameter. Nothing
@@ -157,7 +157,7 @@ export type Event = { "event": "edited", revision: number, edits: Array<Edit>, p
 /**
  * How long the parameters are on their way, see [`Command::Edit`].
  */
-seconds?: number, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "cards", cards: Array<Card>, } | { "event": "shortcuts", shortcuts: Array<Shortcut>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
+seconds?: number, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "cards", cards: Array<Card>, } | { "event": "shortcuts", shortcuts: Array<Shortcut>, } | { "event": "keyboards", keyboards: Array<Keyboard>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
 
 export type Jack = { block: string, 
 /**
@@ -165,6 +165,15 @@ export type Jack = { block: string,
  * a group, the id of one of the jacks in it.
  */
 port: string, };
+
+/**
+ * A MIDI keyboard, or anything else that plays notes.
+ */
+export type Keyboard = { 
+/**
+ * Goes into the `keyboard` setting of a MIDI In block. Without one it hears all.
+ */
+id: string, name: string, };
 
 export type Kind = { id: string, title: string, ports: Array<Port>, params: Array<Param>, 
 /**

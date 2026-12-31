@@ -1,0 +1,167 @@
+/* The modules of a synthesizer, in the form of Eurorack: all are as high as each other, stand side by side without a gap,
+   and have small jacks in their face. Outputs stand on a light plate. What is where is in `PANELS`, everything about the
+   values comes from the core's catalog. The sums of the pictures are those of the core (crates/lp-core/src/blocks). */
+import { rgb, type Mark, type Rgb } from '@livepatch/gear';
+import type { Block } from '@livepatch/protocol';
+import { el } from './chrome.ts';
+import type { Mirror } from './core.ts';
+import { fitted, knob, part, valueOf, word, type Piece } from './gear.ts';
+import type { Box, Read } from './screens.ts';
+
+type Place = [id: string, x: number, y: number, r?: number];
+interface Panel {
+  w: number;
+  knobs: Place[];
+  jacks: Place[];
+  /** What is on its screen. */
+  draw?(read: Read, box: Box, color: Rgb): Mark[];
+  /** A level in place of a picture. */
+  level?: string;
+  /** Or words. */
+  text?(b: Block, m: Mirror): string;
+}
+/** The keyboard that is set, or an empty text for any. */
+const keyboardOf = (b: Block) => (b.config?.['keyboard'] as string | undefined) ?? '';
+/** Which keyboard a MIDI In hears. */
+export function keyboardSettings(m: Mirror, id: string): () => HTMLElement[] {
+  return () => {
+    const b = m.patch.blocks[id];
+    if (!b) return [];
+    const now = keyboardOf(b);
+    const option = (value: string, textContent: string) => el('option', { value, textContent });
+    const list = el('select', { ariaLabel: 'Keyboard' }, option('', 'Any keyboard'), ...m.keyboards.map((k) => option(k.id, k.name)));
+    if (now && !m.keyboards.some((k) => k.id === now)) list.append(option(now, 'Unplugged'));
+    list.value = now;
+    list.onchange = () => void m.edit([{ edit: 'setConfig', id, key: 'keyboard', value: list.value }]);
+    return [el('label', {}, 'Keyboard', list), el('small', { textContent: 'It plays one note at a time, the newest key.' })];
+  };
+}
+export const HIGH = 260;
+/** Heights of the screen, two rows of knobs and two of jacks. */
+const SCREEN = { y: 36, h: 36 };
+const [ONE, TWO, UPPER, LOWER] = [90, 144, 207, 243];
+const MID = 114;
+const R = 10;
+
+export const PANELS: Record<string, Panel> = {
+  'midi-in': {
+    w: 100,
+    knobs: [['glide', 50, MID, 17]],
+    jacks: [['pitch', 30, UPPER], ['gate', 70, UPPER], ['velocity', 30, LOWER], ['mod', 70, LOWER]],
+    text: (b, { keyboards }) => {
+      const id = keyboardOf(b);
+      if (id) return keyboards.find((k) => k.id === id)?.name ?? 'Unplugged';
+      return keyboards.length ? 'Any keyboard' : 'No keyboard';
+    },
+  },
+  oscillator: {
+    w: 160,
+    knobs: [['frequency', 38, MID, 20], ['fine', 86, ONE], ['width', 130, ONE], ['fmAmount', 86, TWO], ['pwmAmount', 130, TWO]],
+    jacks: [['pitch', 26, UPPER], ['fm', 80, UPPER], ['pwm', 134, UPPER], ['sine', 26, LOWER], ['triangle', 62, LOWER], ['saw', 98, LOWER], ['pulse', 134, LOWER]],
+    draw: (read, box, color) => {
+      const width = read('width') / 100;
+      const waves: [number, number][][] = [
+        Array.from({ length: 13 }, (_, i): [number, number] => [i / 12, Math.sin((i / 6) * Math.PI)]),
+        [[0, 0], [0.25, 1], [0.75, -1], [1, 0]],
+        [[0, -1], [1, 1], [1, -1]],
+        [[0, -1], [0, 1], [width, 1], [width, -1], [1, -1]],
+      ];
+      const each = box.w / 4;
+      return waves.flatMap((wave, k) => line(wave.map(([x, y]): [number, number] => [box.x + each * (k + 0.14 + x * 0.72), box.y + box.h * (0.5 - y * 0.36)]), color));
+    },
+  },
+  filter: {
+    w: 140,
+    knobs: [['cutoff', 36, MID, 20], ['resonance', 96, ONE], ['drive', 75, TWO], ['amount', 116, TWO]],
+    jacks: [['in', 28, UPPER], ['pitch', 70, UPPER], ['cv', 112, UPPER], ['out', 112, LOWER]],
+    draw: (read, box, color) => {
+      const [cutoff, k] = [read('cutoff'), (read('resonance') / 100) * 3.9];
+      const n = 60;
+      const places = Array.from({ length: n + 1 }, (_, i): [number, number] => {
+        const w = (20 * 1000 ** (i / n)) / cutoff;
+        // Four poles in a row and the way back: 1 / ((1 + iw)^4 + k).
+        const [re, im] = [1 - w * w, 2 * w];
+        const [re4, im4] = [re * re - im * im + k, 2 * re * im];
+        const decibels = 20 * Math.log10((1 + k * 0.5) / Math.hypot(re4, im4));
+        return [box.x + (i / n) * box.w, box.y + box.h * Math.max(0.04, Math.min(1.2, (22 - decibels) / 62))];
+      });
+      return line(places.filter(([, y]) => y <= box.y + box.h), color);
+    },
+  },
+  envelope: {
+    w: 160,
+    knobs: [['attack', 23, MID, 12], ['decay', 61, MID, 12], ['sustain', 99, MID, 12], ['release', 137, MID, 12]],
+    jacks: [['gate', 28, LOWER], ['out', 132, LOWER]],
+    draw: (read, box, color) => {
+      // Each time takes as much room as its knob is turned.
+      const long = (id: string) => 0.03 + (Math.log(read(id) / 0.001) / Math.log(10_000)) * 0.25;
+      const [a, d, r, s] = [long('attack'), long('decay'), long('release'), read('sustain') / 100];
+      const hold = Math.max(0.08, 1 - a - d - r);
+      const bend = (t: number) => (Math.exp(-4 * t) - Math.exp(-4)) / (1 - Math.exp(-4));
+      const steps = [0, 0.15, 0.3, 0.5, 0.75, 1];
+      const places: [number, number][] = [
+        ...steps.map((t): [number, number] => [a * t, (1 - Math.exp(-1.47 * t)) / 0.77]),
+        ...steps.map((t): [number, number] => [a + d * t, s + (1 - s) * bend(t)]),
+        ...steps.map((t): [number, number] => [a + d + hold + r * t, s * bend(t)]),
+      ];
+      return line(places.map(([x, y]): [number, number] => [box.x + (x / (a + d + hold + r)) * box.w, box.y + 2 + (box.h - 4) * (1 - y)]), color);
+    },
+  },
+  vca: { w: 80, knobs: [['level', 40, ONE], ['amount', 40, TWO]], jacks: [['in', 22, UPPER], ['cv', 58, UPPER], ['out', 58, LOWER]], level: 'out' },
+  lfo: {
+    w: 110,
+    knobs: [['rate', 55, MID, 17]],
+    jacks: [['reset', 22, UPPER], ['sine', 88, UPPER], ['triangle', 22, LOWER], ['square', 55, LOWER], ['random', 88, LOWER]],
+    draw: (read, box, color) => {
+      // More rounds the faster it turns, from half of one to six.
+      const rounds = 0.5 * 12 ** (Math.log(read('rate') / 0.02) / Math.log(2500));
+      const n = 64;
+      return line(Array.from({ length: n + 1 }, (_, i): [number, number] => [box.x + (i / n) * box.w, box.y + box.h * (0.5 - 0.42 * Math.sin((i / n) * rounds * 2 * Math.PI))]), color);
+    },
+  },
+};
+
+function line(places: [number, number][], color: Rgb, thick = 1.9): Mark[] {
+  return places.slice(1).map(([x1, y1], i) => {
+    const [x0, y0] = places[i]!;
+    const long = Math.hypot(x1 - x0, y1 - y0) + thick;
+    return { kind: 'bar', x: (x0 + x1 - long) / 2, y: (y0 + y1 - thick) / 2, w: long, h: thick, r: thick / 2, turn: Math.atan2(y1 - y0, x1 - x0), color };
+  });
+}
+
+export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
+  const panel = PANELS[b.kind]!;
+  const kind = m.kind(b.kind);
+  const { w } = panel;
+  Object.assign(p, { form: 'module', w, h: HIGH });
+  p.names.set('name', { block: id });
+  p.words.push(fitted(word(p, b.name, w / 2, 22, 17, { font: 'heavy', names: 'name', part: 'name' }), w - 14, 8));
+
+  const read = (param: string) => {
+    const spec = kind?.params.find((q) => q.id === param);
+    return spec ? valueOf(b, param, spec) : 0;
+  };
+  const pane: Box = { x: 10, y: SCREEN.y, w: w - 20, h: SCREEN.h };
+  const lit = p.look.cable;
+  if (panel.level) p.meters.push({ id: 'level', x: pane.x + 4, y: pane.y + 10, w: pane.w - 8, h: 16, upright: false });
+  else {
+    p.panes = [{ part: 'screen', ...pane }];
+    if (panel.draw) p.drawn = panel.draw(read, { x: pane.x + 6, y: pane.y + 5, w: pane.w - 12, h: pane.h - 10 }, lit);
+    if (panel.text) p.words.push(fitted(word(p, panel.text(b, m), w / 2, pane.y + pane.h / 2, 10, { color: lit }), pane.w - 10, 6));
+  }
+  for (const [param, x, y, r = R] of panel.knobs) {
+    const spec = kind?.params.find((q) => q.id === param);
+    if (!spec) continue;
+    knob(p, id, b, param, spec, x, y, r, Math.min(b.kind === 'envelope' ? 36 : 44, w - 10));
+    part(p, param, p.style.labels?.[param] ?? spec.title, [x, y], [x - 20, y - 20, x + 20, y + 35]);
+  }
+  for (const [port, x, y] of panel.jacks) {
+    const spec = kind?.ports.find((q) => q.id === port);
+    if (!spec) continue;
+    const output = spec.direction === 'out';
+    p.sockets.push({ id: `${id}:${port}`, x, y, dx: 0, dy: 0, output, front: true });
+    const key = `jack ${port}`;
+    p.names.set(`label ${key}`, { block: id, label: { id: key, usual: spec.title } });
+    p.words.push(fitted(word(p, p.style.labels?.[key] ?? spec.title, x, y - 15.5, 7.5, { names: `label ${key}`, ...(output ? { color: rgb(p.look.body) } : {}) }), 29, 5.5));
+  }
+}

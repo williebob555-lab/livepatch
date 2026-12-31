@@ -1,5 +1,5 @@
 /* What holds for all of LivePatch. A change counts at once, and the core keeps it. */
-import { el, type Bench } from '@livepatch/bench';
+import { el, onRack, setRack, type Bench } from '@livepatch/bench';
 import type { Card, Settings as Kept } from '@livepatch/protocol';
 import { onOff } from './parts.ts';
 
@@ -67,8 +67,10 @@ export class SettingsPanel {
     this.delay.onchange = () => this.set({ quantum: this.delay.value ? +this.delay.value : null });
     const again = el('button', { type: 'button', className: 'pn-button', textContent: 'Reset' });
     again.onclick = reset;
+    const rack = onOff('Rack for synth modules', onRack(), setRack);
+    const workspace = section('Workspace', row('Rack for synth modules', 'They line up in rows, as in a real case. Hold Ctrl while you move one to do the opposite.', rack));
     const computer = section('Computer', row('Windows', 'Puts the panels back where they were at first.', again));
-    this.element.append(section('Sound', this.now, ...this.rows), this.cardsAll, computer);
+    this.element.append(section('Sound', this.now, ...this.rows), this.cardsAll, workspace, computer);
     this.updates();
     void window.livepatchApp?.startAtLogin?.().then((is) => {
       const login = onOff('Start at login', is, (on) => void window.livepatchApp?.setStartAtLogin?.(on).catch(() => (login.ariaChecked = String(!on))));

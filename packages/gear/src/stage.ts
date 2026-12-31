@@ -126,6 +126,8 @@ const bands = (wide: number) => Math.max(1, Math.min(3, wide));
 /** Travel of a fader in units. */
 export const FADER = 118;
 const dimmed = (c: Rgb): Rgb => c.map((v) => 0.07 + v * 0.1) as Rgb;
+/** A 3.5 mm jack and its plug, against a 6.3 mm one. */
+const MINI = 0.56;
 const RUBBER = new THREE.Color('#2c3034');
 
 export class Stage {
@@ -136,7 +138,7 @@ export class Stage {
   private readonly lamp: THREE.DirectionalLight;
   private readonly bodies = new Map<string, { key: string; group: THREE.Group }>();
   private readonly skins = new Map<string, THREE.Material>();
-  private readonly controls: Record<'black' | 'white' | 'fader' | 'key' | 'foot' | 'lamp' | 'socket', Lot>;
+  private readonly controls: Record<'black' | 'white' | 'fader' | 'key' | 'foot' | 'lamp' | 'socket' | 'mini' | 'upright', Lot>;
   /** The parts that forms bring along, by form and name. */
   private readonly own = new Map<string, Lot>();
   /** By the bands on them, and then by the way they turn. */
@@ -171,6 +173,8 @@ export class Stage {
       key: new Lot(keyCap(), 240, true),
       foot: new Lot(shapes.footSwitch(), 60),
       lamp: new Lot(shapes.lamp('#ff9a2e'), 60),
+      mini: new Lot(shapes.socket(false), 600),
+      upright: new Lot(shapes.straightPlug('#ffffff', 1), 400, true),
       socket: new Lot(turned(shapes.socket(true), 'z', -Math.PI / 2), 240),
     };
     const angled = (side: -1 | 1, wide: number) => {
@@ -189,7 +193,7 @@ export class Stage {
 
   /** What is `lifted` is in the hand, and hangs above the others. */
   gear(list: Gear[], lifted: ReadonlySet<string> = new Set()): void {
-    const lots = [...Object.values(this.controls), ...this.own.values(), this.net.socket];
+    const lots = [...Object.values(this.controls), ...this.own.values(), this.net.socket].filter((lot) => lot !== this.controls.upright);
     for (const lot of lots) lot.begin();
     const seen = new Set<string>();
     for (const g of list) {
@@ -223,7 +227,8 @@ export class Stage {
           if (c.value) this.controls.lamp.add(at(c.x, c.y - 42));
         }
       }
-      for (const s of g.sockets) (s.net ? this.net.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
+      for (const s of g.sockets) if (s.front) this.controls.mini.add({ ...at(s.x, s.y), size: MINI });
+      else (s.net ? this.net.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
     }
     for (const [id, { group }] of this.bodies) {
       if (seen.has(id)) continue;
@@ -238,9 +243,10 @@ export class Stage {
     const key = JSON.stringify(list);
     if (key === this.plugs_) return;
     this.plugs_ = key;
-    const lots = [...this.plugged.flatMap((q) => Object.values(q)), ...Object.values(this.net.plugs)];
+    const lots = [this.controls.upright, ...this.plugged.flatMap((q) => Object.values(q)), ...Object.values(this.net.plugs)];
     for (const lot of lots) lot.begin();
-    for (const p of list) (p.net ? this.net.plugs : this.plugged[bands(p.wide) - 1]!)[p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
+    for (const p of list) if (p.front) this.controls.upright.add({ x: p.x * MM, y: p.high, z: p.y * MM, size: MINI, color: tint(p.color) });
+    else (p.net ? this.net.plugs : this.plugged[bands(p.wide) - 1]!)[p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
     for (const lot of lots) lot.end();
     this.changed = true;
   }
@@ -473,6 +479,17 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
     shell.translate(0, -0.7, -(w - 1.4) / 2);
     shell.rotateY(-Math.PI / 2);
     still.add(solid(shell, skin, w / 2, 0, h / 2), solid(shapes.slab(w - 6, h - 6, 3, 2, 0.5), m.rubber, w / 2, 0, h / 2));
+  } else if (g.form === 'module') {
+    // A thin panel with a groove around it, over the case that holds it. A row of them looks like a rack.
+    still.add(solid(shapes.slab(w - 0.2, h, top - 3, 0.6, 0.3), m.body, w / 2, 0, h / 2), solid(shapes.slab(w - 0.7, h - 0.7, 2.6, 0.5, 0.45), skin, w / 2, top - 2.6, h / 2));
+    for (const x of w > 45 ? [4.4, w - 4.4] : [w / 2]) {
+      for (const y of [3.4, h - 3.4]) {
+        still.add(solid(new THREE.CylinderGeometry(2.1, 2.3, 1.1, 24), m.nickel, x, top + 0.5, y));
+        const slot = solid(new THREE.BoxGeometry(3, 0.1, 0.55), m.recess, x, top + 1.08, y);
+        slot.rotation.y = x + y;
+        still.add(slot);
+      }
+    }
   } else {
     still.add(solid(shapes.slab(w - 5, h - 5, top - 4, 3, 1), m.body, w / 2, 0, h / 2), solid(shapes.slab(w, h, 4, 3, 1), skin, w / 2, top - 4, h / 2));
   }
@@ -519,7 +536,15 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
         }
       }
       for (const [x0, y0, x1, y1] of g.rules) line(x0, y0, x1, y1, 1);
+      // As on Eurorack, outputs stand on a plate of the lettering's colour.
       for (const s of g.sockets) {
+        if (!s.front || !s.output) continue;
+        pen.beginPath();
+        pen.roundRect(s.x - 16.5, s.y - 22, 33, 34, 4);
+        pen.fill();
+      }
+      for (const s of g.sockets) {
+        if (s.front) continue;
         // An arrow at every socket: which way the sound goes. Before it as many bars as the plug has bands.
         const back = 15 + (s.neck ?? 0);
         for (let i = 0; i < (s.wide ? bands(s.wide) : 0); i++) {

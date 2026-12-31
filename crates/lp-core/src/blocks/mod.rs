@@ -2,9 +2,16 @@
 //! value of a block is at the top of its file.
 
 pub mod compressor;
+pub mod envelope;
 pub mod eq;
+pub mod filter;
 pub mod gate;
+pub mod lfo;
+pub mod midi_in;
 pub mod mixer;
+pub mod modular;
+pub mod oscillator;
+pub mod vca;
 
 use crate::kinds::KindOf;
 use lp_graph::{Effect, Processor, Value};
@@ -12,7 +19,18 @@ use lp_protocol::*;
 use std::sync::Arc;
 
 pub fn all() -> Vec<Box<dyn KindOf>> {
-    vec![Box::new(mixer::Mixer), Box::new(eq::Eq), Box::new(compressor::Compressor), Box::new(gate::Gate)]
+    vec![
+        Box::new(mixer::Mixer),
+        Box::new(eq::Eq),
+        Box::new(compressor::Compressor),
+        Box::new(gate::Gate),
+        Box::new(midi_in::MidiIn),
+        Box::new(oscillator::Oscillator),
+        Box::new(filter::Filter),
+        Box::new(envelope::Envelope),
+        Box::new(vca::Vca),
+        Box::new(lfo::Lfo),
+    ]
 }
 
 /// An effect with one input and one output, that is a block of its own and a
