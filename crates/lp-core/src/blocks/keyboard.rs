@@ -53,39 +53,40 @@ impl Keys {
         Self { rate, keys: [Key::default(); 128], sounding: 0, newest: None, voice: Voice::new(rate) }
     }
 
-    fn say(&mut self, outputs: &mut Outputs, at: usize, glide: f32, bytes: [u8; 3]) {
+    /// Everything arrives at the start of a cycle, so nothing is lost by taking it at the start of a chunk.
+    fn say(&mut self, outputs: &mut Outputs, glide: f32, bytes: [u8; 3]) {
         self.voice.hear(bytes, glide > 0.0);
-        outputs.send(0, Midi { at: at as u32, bytes });
+        outputs.send(0, Midi { at: 0, bytes });
     }
 
-    fn end(&mut self, key: usize, outputs: &mut Outputs, at: usize, glide: f32) {
+    fn end(&mut self, key: usize, outputs: &mut Outputs, glide: f32) {
         if let Some(note) = self.keys[key].note.take() {
             self.sounding -= 1;
             // Two keys can have the same note, if the octave changed between them.
             if !self.keys.iter().any(|k| k.note == Some(note)) {
-                self.say(outputs, at, glide, [0x80, note, 0]);
+                self.say(outputs, glide, [0x80, note, 0]);
             }
         }
     }
 
-    fn press(&mut self, key: u8, velocity: u8, octave: i32, hold: bool, outputs: &mut Outputs, at: usize, glide: f32) {
+    fn press(&mut self, key: u8, velocity: u8, octave: i32, hold: bool, outputs: &mut Outputs, glide: f32) {
         let was = self.keys[usize::from(key)];
         if hold && !self.keys.iter().any(|k| k.down) {
             // What is held makes way for the first new key, and the same key again only ends it.
-            (0..128).for_each(|k| self.end(k, outputs, at, glide));
+            (0..128).for_each(|k| self.end(k, outputs, glide));
             if was.note.is_some() {
                 self.keys[usize::from(key)].down = true;
                 return;
             }
         } else {
-            self.end(usize::from(key), outputs, at, glide);
+            self.end(usize::from(key), outputs, glide);
         }
         let note = u8::try_from(i32::from(key) + 12 * octave).ok().filter(|n| *n < 128);
         self.keys[usize::from(key)] = Key { down: true, note, rest: (LEAST_SECONDS * self.rate) as u32 };
         if let Some(note) = note {
             self.sounding += 1;
             self.newest = Some(key);
-            self.say(outputs, at, glide, [0x90, note, velocity]);
+            self.say(outputs, glide, [0x90, note, velocity]);
         }
     }
 }
@@ -100,15 +101,14 @@ impl Processor for Keys {
                 let Key { down, note, rest } = self.keys[key];
                 self.keys[key].rest = rest.saturating_sub(frames as u32);
                 if note.is_some() && !down && !hold && rest == 0 {
-                    self.end(key, &mut outputs, 0, glide);
+                    self.end(key, &mut outputs, glide);
                 }
             }
         }
-        // Everything arrives at the start of a cycle, so nothing is lost by taking it at the start of a chunk.
         for message in inputs.midi(0) {
             let [status, key, velocity] = message.bytes;
             match status & 0xF0 {
-                0x90 if velocity > 0 => self.press(key & 0x7F, velocity & 0x7F, octave, hold, &mut outputs, 0, glide),
+                0x90 if velocity > 0 => self.press(key & 0x7F, velocity & 0x7F, octave, hold, &mut outputs, glide),
                 0x80 | 0x90 => self.keys[usize::from(key & 0x7F)].down = false,
                 _ => {}
             }

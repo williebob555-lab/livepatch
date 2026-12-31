@@ -12,6 +12,7 @@ use crate::names::Names;
 use crate::remote::SECONDS;
 use crate::shortcuts::{self, Action, Shortcuts, Told};
 use crate::files;
+use crate::controls::{self, Controls};
 use crate::scenes;
 use crate::tray::{self, Tray};
 use lp_graph::{Graph, GraphError};
@@ -27,6 +28,8 @@ pub enum Message {
     Client(FromClient),
     Shortcut(shortcuts::Told),
     Tray(tray::Chosen),
+    /// Something was moved on a MIDI controller.
+    Controls,
     /// The system wants the core to end.
     End,
 }
@@ -102,6 +105,9 @@ pub struct Service {
     keyboards: Vec<Keyboard>,
     /// Keys of keyboards on the bench that are down, with the window that holds them.
     down: BTreeMap<(BlockId, u8), u64>,
+    controls: Controls,
+    /// The window that wants to know which control is moved.
+    learner: Option<u64>,
     /// What is on the sound cards that are ours alone.
     found: Found,
     /// After `audio`, which has to be done with them first.
@@ -127,7 +133,7 @@ impl Service {
     pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell, cards: Option<Cards>, shortcuts: Option<Shortcuts>, tray: Option<Tray>) -> Self {
         let simulation = std::env::var_os("LIVEPATCH_SIMULATE").map(|_| Simulation::default());
         let (graph, renderer) = Graph::new(48_000);
-        let (sound, meter) = Sound::new(renderer);
+        let (sound, meter, moved) = Sound::new(renderer);
         let mut service = Self {
             kinds,
             patch: Patch::default(),
@@ -149,6 +155,8 @@ impl Service {
             apps: Vec::new(),
             keyboards: Vec::new(),
             down: BTreeMap::new(),
+            controls: Controls::new(moved),
+            learner: None,
             status: Status::default(),
             windows: HashMap::new(),
             folder,
@@ -180,6 +188,11 @@ impl Service {
         service.offer_shortcuts();
         service.show_scenes.within(Duration::ZERO);
         service
+    }
+
+    /// Can be read when there is a [`Message::Controls`] to be handled.
+    pub fn bell(&self) -> controls::Bell {
+        self.controls.bell()
     }
 
     pub fn ended(&self) -> bool {
@@ -221,6 +234,7 @@ impl Service {
             }
             Message::Client(FromClient::Left(id)) => {
                 self.windows.remove(&id);
+                self.learn(id, false);
             }
             Message::Client(FromClient::Said(id, request)) => self.request(id, request),
             Message::Shortcut(Told::Keys(keys)) => {
@@ -233,6 +247,7 @@ impl Service {
                 self.recall_here(&id, scene);
             }
             Message::Tray(tray::Chosen { mixer, scene }) => self.recall_here(&mixer, &scene),
+            Message::Controls => self.moved(),
             Message::End => self.end(),
         }
         self.let_go();
@@ -308,6 +323,10 @@ impl Service {
                 Ok(Answer::Done)
             }
             Command::Play { block, key, velocity } => self.play(from, block, key, velocity),
+            Command::Learn { on } => {
+                self.learn(from, on);
+                Ok(Answer::Done)
+            }
             Command::Load { patch } => self.load(patch),
             Command::SetSettings { settings } => self.set_settings(settings),
             Command::Levels => return self.levels(from),
@@ -416,6 +435,38 @@ impl Service {
         self.keys.iter().map(shortcut).collect()
     }
 
+    // ---- MIDI controllers ----------------------------------------------------
+
+    fn learn(&mut self, window: u64, on: bool) {
+        let learner = if on { Some(window) } else { self.learner.filter(|had| *had != window) };
+        if learner != self.learner {
+            self.learner = learner;
+            self.want_audio();
+        }
+    }
+
+    /// The controllers to listen to, by their ids.
+    fn listen_to(&self) -> Vec<String> {
+        let ids = self.keyboards.iter().map(|k| k.id.clone());
+        controls::wanted(&self.patch, if self.learner.is_some() { ids.collect() } else { Vec::new() })
+    }
+
+    fn moved(&mut self) {
+        let moves = self.controls.take();
+        if let Some(learner) = self.learner {
+            for (control, value) in moves {
+                self.send(learner, json(&Event::Moved { control, value }));
+            }
+            return;
+        }
+        let edits = self.controls.edits(&self.patch, &self.kinds, &moves);
+        if !edits.is_empty()
+            && let Err(why) = self.edit(edits, Some(controls::SECONDS))
+        {
+            eprintln!("{}", why.message);
+        }
+    }
+
     // ---- the patch -----------------------------------------------------------
 
     fn edit(&mut self, edits: Vec<Edit>, seconds: Option<f32>) -> Result<Answer, Problem> {
@@ -429,6 +480,9 @@ impl Service {
             self.adopt(patch, names)?;
         } else {
             self.patch = patch;
+            if edits.iter().any(|edit| matches!(edit, Edit::AddBinding { .. } | Edit::RemoveBinding { .. })) {
+                self.want_audio();
+            }
             edits.iter().for_each(|edit| self.turn(edit, seconds.unwrap_or(0.0)));
         }
         self.revision += 1;
@@ -599,8 +653,9 @@ impl Service {
     // ---- sound ---------------------------------------------------------------
 
     fn connect_audio(&mut self) {
+        let controls = if self.simulation.is_some() { self.listen_to() } else { Vec::new() };
         if let Some(simulation) = &mut self.simulation {
-            simulation.cycle(&self.sound);
+            simulation.cycle(&self.sound, &controls);
             self.connect.within(Simulation::EVERY);
             if !self.running {
                 self.running = true;
@@ -668,6 +723,10 @@ impl Service {
     }
 
     fn want_audio(&mut self) {
+        let controls = self.listen_to();
+        self.controls.listen_to(controls.clone());
+        // Nothing arrives from a controller while the node sleeps.
+        let awake = self.compiled.awake || self.keyboards.iter().any(|k| controls.contains(&k.id)) || controls.iter().any(String::is_empty) && !self.keyboards.is_empty();
         let Some(audio) = &mut self.audio else { return };
         let want = |place: &Place| Want {
             endpoint: place.endpoint.clone(),
@@ -676,7 +735,7 @@ impl Service {
             direct: place.direct.clone(),
         };
         let wants = self.places.values().chain(self.leaving.values()).map(want).collect();
-        if let Err(error) = audio.want(wants, self.compiled.keyboards.clone(), self.compiled.awake) {
+        if let Err(error) = audio.want(wants, self.compiled.keyboards.clone(), controls, awake) {
             self.lost_audio(&error.to_string());
         }
     }
@@ -743,6 +802,9 @@ impl Service {
                 if keyboards != self.keyboards {
                     self.keyboards = keyboards.clone();
                     self.broadcast(Event::Keyboards { keyboards });
+                    if self.learner.is_some() || !self.patch.bindings.is_empty() {
+                        self.want_audio();
+                    }
                 }
             }
         }

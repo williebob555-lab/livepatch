@@ -152,7 +152,14 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   Every message has its frame within the cycle, and effects get it at that frame.
   A cable that is pulled ends the notes that hang on it.
 - **Hardware controls.** `bindings` ties a knob or a key of a MIDI device to a
-  parameter, with the values at both ends.
+  parameter, with the values at both ends. The core turns it (`controls.rs`), also
+  without a window: the audio thread puts the messages into a ring and rings an
+  eventfd, and the main thread makes an ordinary edit of them. So every window sees
+  it, and it is no step to undo. Our node has 8 more MIDI ports for this, one per
+  controller, apart from those of MIDI In. While a bound controller is plugged in,
+  the node runs also when nothing sounds, because no MIDI arrives otherwise.
+  CC 64 is the middle, and the step nearest to 0 is exactly 0. A window learns with
+  the command `learn`, and nothing turns meanwhile.
 - **A cable may have a loose end** that lies somewhere on the canvas. It carries
   nothing on, but shows what is in it. The interface makes a cable's end loose
   the moment its plug leaves the jack (`Mirror.lift`), so the sound stops there
@@ -384,6 +391,10 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   reads both.
 - A block that makes sound by itself (`KindOf::sounds_alone`) keeps the node running
   while it reaches hardware, as a microphone does.
+- `crates/lp-core/tests/controls.py` turns a parameter from a MIDI file through a real
+  PipeWire. `packages/bench/tests/faster.js` learns in the window: the simulated core
+  takes messages from the file that `LIVEPATCH_SIMULATE_MIDI` names. It also tests
+  copying, cutting and duplicating.
 - `crates/lp-core/tests/keys.py` plays a synth from a MIDI file through a real PipeWire.
 - `crates/lp-core/tests/synth.rs` checks pitch, times and aliasing, and writes a melody
   with `TUNE=<file>` (raw 32-bit float, mono, 48 kHz). `packages/bench/tests/synth.js`
@@ -432,7 +443,8 @@ hand once. Later ones come by themselves and need no password, because they go t
 
 Still open:
 
-- Nothing listens to `bindings`, and no block sends MIDI out of the graph.
+- No block sends MIDI out of the graph. `bindings` know no endless knobs that send
+  steps instead of a place, and were never tried with a real controller.
 - The node stops as soon as the last app stops, which would cut off the tail of
   a delay or reverb. To be solved with the first block that has one.
 - Tested against simulated devices, with PipeWire 1.0.5, 1.4.7 and 1.6.2, and in

@@ -1,4 +1,5 @@
 import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Keyboard, type Shortcut, type Status } from '@livepatch/protocol';
+import type { Hear } from './learn.ts';
 import { TRAVEL_SECONDS } from './motors.ts';
 
 /** What takes back the pull, once the core has done it. Null when it did not. */
@@ -100,6 +101,8 @@ export class Mirror {
     } else if (e.event === 'keyboards') {
       this.keyboards = e.keyboards;
       this.changed('patch');
+    } else if (e.event === 'moved') {
+      this.hear?.(e.control, e.value);
     } else if (e.event === 'status') {
       this.status = e.status;
       this.changed('status');
@@ -225,6 +228,20 @@ export class Mirror {
       await new Promise((go) => setTimeout(go, 50));
     }
     this.failed(`${keys} is already used by something else.`);
+  }
+  private hear: Hear | null = null;
+  /** Tells what is moved on a MIDI controller, which turns nothing meanwhile. Until it is called with null. */
+  async learn(hear: Hear | null): Promise<void> {
+    if (!hear && !this.hear) return;
+    this.hear = hear;
+    // A core from before this does not know what is asked, and answers to nobody.
+    const old = setTimeout(() => this.hear && this.failed('Restart LivePatch first. Its sound is still on the version before MIDI controllers.'), 2000);
+    try {
+      await this.core.request({ command: 'learn', on: !!hear });
+    } catch (e) {
+      if (hear) this.fail(e);
+    }
+    clearTimeout(old);
   }
   async set(settings: Partial<Settings>): Promise<void> {
     const before = this.settings;

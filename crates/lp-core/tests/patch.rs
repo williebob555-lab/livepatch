@@ -333,7 +333,7 @@ fn groups_can_be_taken_apart_and_put_back() {
     apply(&mut patch, &kinds, &nested()).unwrap();
     let bind = |id: &str, block: &str| {
         let control = Control { device: String::new(), channel: 1, sends: ControlSends::Controller { number: 7 } };
-        let binding = Binding { control, block: block.into(), param: "low".into(), lowest: Some(2.0), highest: Some(0.5) };
+        let binding = Binding { control, block: block.into(), param: "low".into(), lowest: Some(2.0), highest: Some(0.5), flips: false };
         Edit::AddBinding { id: id.into(), binding }
     };
     let lying = json!({ "from": { "loose": { "x": 1, "y": 2 }, "within": "inner" }, "to": { "loose": { "x": 3, "y": 4 } } });

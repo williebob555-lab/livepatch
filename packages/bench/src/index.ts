@@ -12,6 +12,7 @@ import { caught, freed, notch, twoWay } from './detent.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
 import { hasRows, isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Hold, type Piece } from './gear.ts';
 import { carry as overNetwork, channelsIn, combine, isApp, MOST_INPUTS, pull, single, strands, trunkOf, type Some } from './inputs.ts';
+import { bind, bindingsOf, learnPanel, type Hear } from './learn.ts';
 import { disarm, mixerMenu } from './mixer.ts';
 import { force, handsOf } from './piano.ts';
 import { put, takes } from './modules.ts';
@@ -304,6 +305,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (what === 'status') tellStatus();
       else touch('gear', 'words', 'marks', ...(what === 'patch' ? (['cables'] as const) : []));
       if (what === 'patch') arrived();
+      if (what === 'patch') relearn?.();
       if (what === 'patch' || what === 'values') for (const s of open) s.refresh();
       void hear();
       news(what);
@@ -311,6 +313,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     (message) => chrome.say(message),
   );
 
+  /** Draws the panel anew that waits for a MIDI controller, when one was plugged in. */
+  let relearn: (() => void) | null = null;
   /** Settings that are being shown somewhere. */
   const open = new Set<Settings>();
   /** A new block that has not been put down yet. */
@@ -1259,13 +1263,22 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const middleOf = (p: Box): Point => ({ x: p.x + p.w / 2, y: p.y + p.h / 2 });
   const frameOf = ({ from, to }: { from: Point; to: Point }): Box => ({ x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), w: Math.abs(to.x - from.x), h: Math.abs(to.y - from.y) });
   function copy(picks: Piece[]): void {
+    copied = lifted(picks) ?? copied;
+  }
+  /** Beside itself, and what was copied before stays that. */
+  const duplicate = (picks: Piece[]) => void paste(lifted(picks), true);
+  function cut(picks: Piece[]): void {
+    copy(picks);
+    removeAll(picks);
+  }
+  function lifted(picks: Piece[]): typeof copied {
     const those = picks.filter((p) => !isPack(p));
-    if (!those.length) return;
+    if (!those.length) return null;
     const ids = new Set(those.flatMap((p) => p.blocks));
     const tops = new Set(ids);
     // With a custom block goes everything inside it. A set also goes through what is added on the way.
     for (const id of ids) if (isUnit(mirror.patch.blocks[id]!.kind)) for (const [q, b] of Object.entries(mirror.patch.blocks)) if (b.within === id) ids.add(q);
-    copied = {
+    return {
       tops,
       blocks: [...ids].map((id) => [id, structuredClone(mirror.patch.blocks[id]!)]),
       // A wireless module goes along with its jack, on the same channel.
@@ -1275,10 +1288,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     };
   }
   /** Puts what was copied where the pointer is, or beside the last one, with the same cables between them. */
-  async function paste(): Promise<void> {
-    if (!copied || !mirror.up) return;
-    const { corner } = copied;
-    let { blocks, cables, tops } = copied;
+  async function paste(what = copied, aside = !over): Promise<void> {
+    if (!what || !mirror.up) return;
+    const { corner } = what;
+    let { blocks, cables, tops } = what;
     const portals = blocks.filter(([id, b]) => tops.has(id) && isPortal(b.kind));
     if (portals.length) {
       const there = floor.id ? [...portalsOf(mirror, floor.id), ...portals.map(([id, b]): [string, Block] => [`copy ${id}`, b])] : [];
@@ -1289,8 +1302,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         cables = cables.filter((c) => ![c.from, c.to].some((e) => 'block' in e && left.has(e.block)));
       }
     }
-    const by = GRID * 2 * ++copied.times;
-    const to = over ? bench(mouse) : { x: corner.x + by, y: corner.y + by };
+    const by = GRID * 2 * ++what.times;
+    const to = !aside ? bench(mouse) : { x: corner.x + by, y: corner.y + by };
     const names = new Map(blocks.map(([id]) => [id, newId('b')]));
     const units = new Map<string, string>();
     const taken = new Set(Object.values(mirror.patch.blocks).map((b) => b.name));
@@ -2109,6 +2122,38 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     };
     show();
   }
+  /** Which controls of a MIDI controller turn a control. Without one, it waits for something to be moved. */
+  function controllerPanel(action: Extract<Action, { does: 'param' }>): void {
+    const all: Place[] = [action, ...(action.also ?? [])].map(({ block, param }) => ({ block, param }));
+    const where = { ...mouse };
+    let [learning, redraws] = [false, false];
+    const learn = (on: boolean) => {
+      learning = on;
+      void mirror.learn(on ? heard : null);
+    };
+    const heard: Hear = (control, value) => {
+      // A key that comes up is the end of what was before.
+      if (!learning || (control.sends.type === 'note' && !value)) return;
+      learn(false);
+      const edits = bind(mirror, all, control, value);
+      void (edits.length ? mirror.edit(edits) : Promise.resolve()).then(() => relearn && show());
+    };
+    const show = () => {
+      const parts = learnPanel(mirror, all, learning, () => (learn(true), show()), () => chrome.open && relearn && show());
+      redraws = true;
+      if (parts) chrome.panel(where.x + 34, where.y - 60, closed, ...parts);
+      else chrome.hide();
+      redraws = false;
+      relearn = parts && (() => learning && show());
+    };
+    const closed = () => {
+      if (redraws) return;
+      relearn = null;
+      if (learning) learn(false);
+    };
+    learn(!bindingsOf(mirror, all[0]!).length);
+    show();
+  }
   /** Exact values, and the way back to the usual one. */
   function adjust(p: Piece, id: string): Item[] {
     const action = p.actions.get(id);
@@ -2156,7 +2201,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (u?.on === 'gear' && many.has(u.piece.id)) {
       const those = chosen();
       if (isApp(those[0]!.kind) && those.every((p) => p.kind === those[0]!.kind)) items.push({ text: `Combine ${those.length} ${KINDS[those[0]!.kind]!.title}s into one`, go: () => void combineAll(those) });
-      items.push({ text: `Copy ${those.length} blocks`, go: () => copy(those) }, { text: `Remove ${those.length} blocks`, go: () => removeAll(those) });
+      items.push({ text: `Copy ${those.length} blocks`, go: () => copy(those) }, { text: `Duplicate ${those.length} blocks`, go: () => duplicate(those) }, { text: `Remove ${those.length} blocks`, go: () => removeAll(those) });
     } else if (u?.on === 'gear' || u?.on === 'control') {
       const p = u.piece;
       const here = bench(mouse);
@@ -2174,6 +2219,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         items.push({ text: `Put on ${mirror.patch.blocks[unit]?.name}`, go: () => tiesPanel(unit, about) });
       }
       if (action?.does === 'param') items.push({ text: cvInto(mirror, action).length ? 'What moves it…' : 'Move it with CV…', go: () => swayPanel(action) });
+      if (action?.does === 'param') items.push({ text: bindingsOf(mirror, action).length ? 'MIDI controller…' : 'Turn it with a MIDI controller…', go: () => controllerPanel(action) });
       if (action?.does === 'param' && channelsOnAir(mirror) && !sockets.get(cvJack(action))?.pack) items.push({ text: 'Plug in a wireless module', go: () => void plugModule(newId('w'), { jack: cvJack(action) }) });
       if (u.on === 'control') items.push(...adjust(p, u.id));
       if (key) items.push({ text: 'Rename', go: () => rename(p.id, key, here) });
@@ -2201,7 +2247,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         });
         if (p.meters.length) items.push({ text: around.isPinned(p.id) ? 'Stop keeping its levels in view' : 'Keep its levels in view', go: () => around.pin(p.id) });
       }
-      items.push({ text: 'Copy', go: () => copy([p]) });
+      items.push({ text: 'Copy', go: () => copy([p]) }, { text: 'Duplicate', go: () => duplicate([p]) });
       const name = p.names.has('title') ? titleOf(mirror.patch.blocks[p.blocks[0]!]!) : mirror.patch.blocks[p.blocks[0]!]?.name;
       items.push({ text: `Remove ${name}`, go: () => remove({ on: 'gear', piece: p }) });
     }
@@ -2283,6 +2329,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         }
       } else if (command && (key === 'z' || key === 'y')) hand || void mirror.step(key === 'z' && !e.shiftKey);
       else if (command && !chrome.open && key === 'c' && chosen().length) copy(chosen());
+      else if (command && !chrome.open && key === 'x' && chosen().length) hand || cut(chosen());
+      else if (command && !chrome.open && key === 'd') hand || duplicate(chosen());
       else if (command && !chrome.open && key === 'v') void paste();
       // A click on a module opens its panel, which has nothing to type in.
       else if ((e.key === 'Delete' || e.key === 'Backspace') && picked?.on === 'gear' && isPack(picked.piece) && !(e.target instanceof HTMLInputElement)) {
