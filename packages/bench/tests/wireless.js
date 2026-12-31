@@ -26,7 +26,7 @@ if(process.env.SHOT)await p.screenshot({path:process.env.SHOT.replace('.png','-p
 await p.click('.lp-air button:text-is("7")');await p.waitForTimeout(300);const e=await S(()=>t.sockets.get('e:in').pack);
 ok('another channel',(await air())[e].ch===7&&await p.locator('.lp-air button[aria-pressed=true]').textContent()==='7');
 await p.click('.lp-mates button:has-text("Guitar")');await p.waitForTimeout(300);ok('sync with another one',(await air())[e].ch===by('g:out').ch);
-await key('Escape');await key('Control+z');ok('undo',(await air())[e].ch===7);await key('Control+Shift+z');
+await key('Escape');await key('Control+z');await until(async()=>(await air())[e].ch===7);ok('undo',(await air())[e].ch===7);await key('Control+Shift+z');
 // Dragged from an input to an output it turns around.
 const g=await S(()=>t.sockets.get('g:out').pack);await S(()=>t.mirror.edit([{edit:'removeCable',id:t.sockets.get('e:out').pack}]));await p.waitForTimeout(300);
 await drag(await at('e:in'),await jack('e:out',44));ok('turns around',(await air())[e]?.from==='e:out',JSON.stringify(await air()));
