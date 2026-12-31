@@ -256,6 +256,10 @@ A constant stream of moving bars was too much to look at in an earlier design.
 
 - The curves repeat the sums of `crates/lp-core/src/blocks`. Whoever changes one there
   changes it here too, or the screen shows something else than what is heard.
+- What can be dragged on a screen are its `grips`. Each says where it is and which values
+  bring it to another place, so the line goes through the hand. `gripsOf` in `gear.ts` ties
+  them to the parameters of a block, and the bench does the rest. A grip may lie past the
+  edge of the picture, for values that it has no room for: a drag counts from there.
 - A new effect gets a screen with one entry in `SCREENS`.
 - An effect that rests has no reading (`NaN`). The dot is then on the thin line.
 - `packages/bench/tests/screens.js` tests them.

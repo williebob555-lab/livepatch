@@ -7,7 +7,7 @@ import { fresh, nextJack, unused } from './blocks.ts';
 import { condition, Mirror, newId } from './core.ts';
 import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
-import { isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Piece } from './gear.ts';
+import { isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Hold, type Piece } from './gear.ts';
 import { disarm, mixerMenu } from './mixer.ts';
 import { put, takes } from './modules.ts';
 import { scenesOf } from './scenes.ts';
@@ -43,12 +43,15 @@ type Hand =
   /** Draws a box around what is to be picked, besides what was picked `before`. */
   | { type: 'box'; from: Point; to: Point; before: Set<string> }
   | { type: 'value'; piece: string; action: Extract<Action, { does: 'param' }>; control: string; travel: number; long: number; last: Point; was: Edit[] }
+  /** A place on a screen. `x` and `y` are where it would be without an end to its way, as in `Grip.at`. */
+  | { type: 'grip'; piece: string; held: Hold; x: number; y: number; last: Point; was: Edit[] }
   | { type: 'cable'; id: string; wire: Wire; side: Side; at: Point; fresh: boolean; target: string | null }
   | { type: 'press'; go(): void };
 type Under =
   | { on: 'plug'; id: string; side: Side }
   | { on: 'socket'; jack: string; socket: Socket }
   | { on: 'control'; piece: Piece; id: string }
+  | { on: 'grip'; piece: Piece; id: string }
   | { on: 'gear'; piece: Piece }
   | { on: 'cable'; id: string };
 
@@ -496,7 +499,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   function lit(id: string): boolean {
     if (hand?.type === 'cable') return hand.id === id;
     if (hand?.type === 'gear') return loosened(id);
-    const what = hand ? null : hover && hover.on !== 'control' && hover.on !== 'gear' ? hover : picked;
+    const what = hand ? null : hover && hover.on !== 'control' && hover.on !== 'grip' && hover.on !== 'gear' ? hover : picked;
     if (!what) return !hand && many.size > 0 && ends(id, many);
     if (what.on === 'cable' || what.on === 'plug') return what.id === id;
     const wire = wires.get(id)!;
@@ -605,6 +608,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       for (const [jack, { socket }] of sockets) if (socket.output === (hand.side === 'from') && jack !== hand.target) ring(jack, 0.8);
       if (hand.target) ring(hand.target, 2.6);
     } else if (!hand && hover?.on === 'socket') ring(hover.jack, 1.6);
+    // The place on a screen that would be taken, or is.
+    const grip = hand?.type === 'grip' ? { piece: hand.piece, id: hand.held.id } : !hand && hover?.on === 'grip' ? { piece: hover.piece.id, id: hover.id } : null;
+    const on = grip && list.find((q) => q.id === grip.piece);
+    const held = on && on.grips?.find((g) => g.id === grip.id);
+    if (held) {
+      const [x, y] = spotOf(held);
+      all.push({ kind: 'ring', x: on.x + x - 6.5, y: on.y + y - 6.5 - up(on, x, y), w: 13, h: 13, r: 6.5, color: WHITE, line: 0.8 });
+    }
     return all;
   }
 
@@ -1137,7 +1148,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     fit();
   }
   function remove(what: Under | null): void {
-    if (!what || what.on === 'socket' || what.on === 'control') return;
+    if (!what || what.on === 'socket' || what.on === 'control' || what.on === 'grip') return;
     if (what.on === 'gear') return removeAll([what.piece]);
     picked = hover = null;
     void mirror.edit([{ edit: 'removeCable', id: what.id }, ...idle(mirror, [what.id])]);
@@ -1304,6 +1315,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const hit = c.type === 'knob' ? Math.hypot(dx, dy) < c.r + 6 : c.type === 'foot' ? Math.hypot(dx, dy) < c.r + 5 : c.type === 'fader' ? x - c.x > -c.r - 4 && x - c.x < c.r + 25 && dy < c.length / 2 + 14 : dx < c.r + 2 && dy < c.length / 2 + 2;
         if (hit) return { on: 'control', piece: q, id: c.id };
       }
+      let grip: Hold | null = null;
+      let far = Math.max(9, 7 / view.scale);
+      for (const g of q.grips ?? []) {
+        const [gx, gy] = spotOf(g);
+        const [dx, dy] = [Math.abs(x - gx), low + up(q, gx, gy) - gy];
+        // Beside a grip its line counts for less, so that two on one line can both be taken.
+        const d = Math.min(Math.hypot(dx, dy), g.grip.line && low + up(q, gx, gy) > g.y && low + up(q, gx, gy) < g.y + g.h ? dx + 4 : Infinity);
+        if (d < far) [grip, far] = [g, d];
+      }
+      if (grip) return { on: 'grip', piece: q, id: grip.id };
       return { on: 'gear', piece: q };
     }
     least = Math.max(9, 7 / view.scale);
@@ -1313,6 +1334,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     return best;
   }
+  /** Where a grip is seen on its piece. */
+  const spotOf = ({ x, y, w, h, grip: { at } }: Hold): [number, number] => [x + Math.max(0, Math.min(1, at[0])) * w, y + (1 - Math.max(0, Math.min(1, at[1]))) * h];
+  const holdOf = (u: { piece: Piece; id: string }) => list.find((q) => q.id === u.piece.id)?.grips?.find((g) => g.id === u.id);
   /** How far a place is from a line. */
   const off = (path: Path, p: Point): number => {
     let least = Infinity;
@@ -1383,7 +1407,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const rest = many.has(piece.id) ? chosen().filter((q) => q.id !== piece.id) : [];
       hand = { type: 'gear', piece, off: { x: at.x - piece.x, y: at.y - piece.y }, rest: rest.map((q) => ({ piece: q, by: { x: q.x - piece.x, y: q.y - piece.y } })) };
     }
-    else if (u.on === 'control') {
+    else if (u.on === 'grip') {
+      const held = holdOf(u);
+      if (held) hand = { type: 'grip', piece: u.piece.id, held, x: held.grip.at[0], y: held.grip.at[1], last: mouse, was: held.now() };
+    } else if (u.on === 'control') {
       const c = control(u);
       const action = u.piece.actions.get(u.id);
       if (action?.does === 'param' && (c?.type === 'knob' || c?.type === 'fader' || c?.type === 'pedal')) {
@@ -1407,7 +1434,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!pressed) {
       const u = under(at);
       const type = u?.on === 'control' ? control(u)?.type : null;
-      canvas.style.cursor = !u ? 'default' : u.on === 'gear' ? 'move' : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
+      canvas.style.cursor = !u ? 'default' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? 'move' : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
       if (!same(u, hover)) {
         hover = u;
         touch('marks');
@@ -1454,6 +1481,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       // A fader stays with the pointer, also past its end. A knob turns back at once.
       if (!hand.long) hand.travel = Math.max(0, Math.min(1, hand.travel));
       mirror.hold(turned(action, hand.travel));
+    } else if (hand.type === 'grip') {
+      const { held, last } = hand;
+      const slow = e.shiftKey ? 0.15 : 1;
+      hand.x += ((mouse.x - last.x) / view.scale / held.w) * slow;
+      hand.y -= ((mouse.y - last.y) / view.scale / held.h) * slow;
+      hand.last = mouse;
+      mirror.hold(held.edits(hand.x, hand.y));
     } else if (hand.type === 'cable') {
       hand.at = at;
       hand.wire = { ...hand.wire, [hand.side]: at };
@@ -1494,12 +1528,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const ids = new Set(chosen().map((p) => p.id));
         if (!ids.delete(u.piece.id)) ids.add(u.piece.id);
         choose(ids);
-      } else if (h?.type !== 'value' && h?.type !== 'pan' && !(e.shiftKey && !u)) many = new Set();
-      if (h?.type !== 'value' && h?.type !== 'pan' && h?.type !== 'press' && !e.shiftKey) picked = !u || same(u, picked) || u.on === 'control' || u.on === 'socket' ? null : u.on === 'plug' ? { on: 'cable', id: u.id } : u;
+      } else if (h?.type !== 'value' && h?.type !== 'grip' && h?.type !== 'pan' && !(e.shiftKey && !u)) many = new Set();
+      if (h?.type !== 'value' && h?.type !== 'grip' && h?.type !== 'pan' && h?.type !== 'press' && !e.shiftKey) picked = !u || same(u, picked) || u.on === 'control' || u.on === 'grip' || u.on === 'socket' ? null : u.on === 'plug' ? { on: 'cable', id: u.id } : u;
     } else if (h?.type === 'gear' && returning) removeAll([h.piece, ...h.rest.map((q) => q.piece)]);
     else if (h?.type === 'gear') void drop(h.piece, h.rest);
     else if (h?.type === 'cable') void plugIn(h);
-    if (h?.type === 'value') void mirror.release();
+    if (h?.type === 'value' || (h?.type === 'grip' && moved)) void mirror.release();
     give(null);
     hover = null;
     touch('gear', 'cables', 'marks');
@@ -1508,7 +1542,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const h = hand;
     pressed = hand = null;
     give(null);
-    if (h?.type === 'value') {
+    if (h?.type === 'value' || h?.type === 'grip') {
       mirror.hold(h.was);
       void mirror.release();
     }
@@ -1587,7 +1621,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     return owner && isUnit(owner.kind) ? { on: 'gear', piece: owner } : u;
   };
   function menu(what: Under | null): void {
-    const u = behindJack(what);
+    const taken = what?.on === 'grip' ? ({ on: 'gear', piece: what.piece } as const) : what;
+    const u = behindJack(taken);
     const items: Item[] = [];
     if (u?.on === 'cable' || u?.on === 'plug') items.push({ text: 'Remove cable', go: () => remove({ on: 'cable', id: u.id }) });
     if (u?.on === 'gear' && many.has(u.piece.id)) {
@@ -1651,7 +1686,11 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     // Twice on a scene is two times that scene. Its menu renames it.
     const word = on && wordAt(on, at)?.replace(/^scene .*/, '');
     if (on && word) rename(on.id, word, at);
-    else if (u?.on === 'control') {
+    else if (u?.on === 'grip') {
+      // Back to the usual, as with a knob.
+      const now = holdOf(u)?.now() ?? [];
+      void mirror.edit(now.map((q) => (q.edit === 'setParam' ? { ...q, value: null } : q)));
+    } else if (u?.on === 'control') {
       const action = u.piece.actions.get(u.id);
       const type = control(u)?.type;
       if (action?.does === 'param' && (type === 'knob' || type === 'fader' || type === 'pedal')) void mirror.edit([action, ...(action.also ?? [])].map((q) => ({ edit: 'setParam', id: q.block, param: q.param, value: null })));
