@@ -33,6 +33,22 @@ ok('a filter goes between two modules',await ways()==='f.out>v.in o.saw>f.in',aw
 await start(B('g','app-in','Guitar',0,0,{config:{channels:2}}),B('u','group','Custom',500,900),{edit:'addBlock',id:'pi',block:{kind:'group-in',name:'In',at:{x:0,y:0},within:'u'}},{edit:'addBlock',id:'po',block:{kind:'group-out',name:'Out',at:{x:400,y:0},within:'u'}},B('o','app-out','Mic',1300,0,{config:{channels:2}}),C('k','g.out','o.in'));await take('u',await half('k'));
 ok('a custom block by its first in and out',await ways()==='g.out>u.pi u.po>o.in',await ways());
 
+// And out again. The sound changes while the block is still in the hand.
+const pull=async(id,key,to,early)=>{const g=await grip(id);await p.keyboard.down(key);await p.mouse.move(...g.at);await p.mouse.down();await p.mouse.move(g.at[0]+20,g.at[1]+20,{steps:3});await wait(400);await early?.();await p.mouse.move(g.at[0]+to[0],g.at[1]+to[1],{steps:4});await wait(300);await p.mouse.up();await p.keyboard.up(key);await wait(900)};
+const chain=[...row,B('e','eq','EQ',600,0),{edit:'removeCable',id:'k'},C('a','g.out','e.in'),C('b','e.out','o.in'),B('l','lfo','LFO',600,600),C('m','l.sine','e.=high',{amount:.2})];const m='l.sine>e.=high';
+await start(...chain);n=await undos();const old=await patch();let mids;await pull('e','Alt',[0,250],async()=>{mids=await ways()});ok('Alt joins the cables at once',mids===`g.out>o.in ${m}`,mids);
+ok('and they stay so',await ways()===`g.out>o.in ${m}`&&await undos()===n+1,await ways());await S(()=>t.mirror.step(true));await wait(500);let back=await patch();ok('one undo puts it back in',JSON.stringify([Object.entries(back.cables).sort(),back.blocks.e.at])===JSON.stringify([Object.entries(old.cables).sort(),old.blocks.e.at]),await ways());
+await start(...chain);await pull('e','Alt',[0,30]);ok('a short pull does not put it back into the same cable',await ways()===`g.out>o.in ${m}`,await ways());
+await start(...chain);await pull('e','Control',[0,250]);ok('Ctrl leaves the gap',await ways()===m,await ways());
+await start(...chain);{const g=await grip('e');await p.keyboard.down('Alt');await p.mouse.move(...g.at);await p.mouse.down();await p.mouse.move(g.at[0]+30,g.at[1]+40,{steps:3});await wait(400);await p.keyboard.press('Escape');await wait(500);await p.mouse.up();await p.keyboard.up('Alt')}ok('Escape puts it back',await ways()===`e.out>o.in g.out>e.in ${m}`,await ways());
+await start(...chain);await pull('l','Control',[80,40]);ok('an LFO comes off the knob it moves',await ways()==='e.out>o.in g.out>e.in',await ways());
+await start(...chain);await pull('l','Alt',[80,40]);ok('and with Alt just moves',await ways()===`e.out>o.in g.out>e.in ${m}`,await ways());
+// From one chain into another, in one go.
+await start(...chain,B('g2','app-in','Bass',0,900,{config:{channels:2}}),B('o2','app-out','Mic 2',1300,900,{config:{channels:2}}),C('z','g2.out','o2.in'));{const g=await grip('e'),z=await half('z');await pull('e','Alt',[z[0]-g.at[0],z[1]-g.down-g.at[1]])}ok('it can go straight into another cable',await ways()===`e.out>o2.in g.out>o.in g2.out>e.in ${m}`,await ways());
+// Two in a row, and two sources in one jack.
+await start(...row,{edit:'removeCable',id:'k'},B('e','eq','EQ',500,0),B('c','compressor','Comp',900,0),B('h','app-in','Keys',0,500,{config:{channels:2}}),C('a','g.out','e.in'),C('d','h.out','e.in'),C('b','e.out','c.in'),C('f','c.out','o.in'));
+{const [x,y]=[await grip('e'),await grip('c')];await p.mouse.click(...x.at);await p.keyboard.down('Shift');await p.mouse.click(...y.at);await p.keyboard.up('Shift')}await pull('e','Alt',[0,250]);ok('two blocks come out together, still connected, and all that came in goes on',await ways()==='e.out>c.in g.out>o.in h.out>o.in',await ways());
+
 // Out of the Library.
 await start(...row);n=await undos();mid=await half('k');const page=await S(([x,y])=>{const r=document.querySelector('canvas').getBoundingClientRect();return {x:x+r.left,y:y+r.top}},mid);
 await S(at=>t.carry('compressor',at),page);await wait(500);ok('one from the Library lights it up as well',await lit()==='k',await lit());

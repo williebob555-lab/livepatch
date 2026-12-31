@@ -3,6 +3,7 @@
 import type { Block, Cable, Edit, Signal } from '@livepatch/protocol';
 import { type Mirror, newId } from './core.ts';
 import type { Piece } from './gear.ts';
+import type { Taps } from './share.ts';
 import { isPortal, portalsOf, signalOf } from './unit.ts';
 
 /** The jacks that a signal goes through a block by, as `block:port`. */
@@ -14,8 +15,8 @@ export interface Through {
 /** What a signal goes in at. A reset or a pitch is no such thing: what is behind it would not get the signal any more. */
 const MAIN = ['in', 'gate'];
 
-/** The way through a block, if it has one and nothing uses it yet. */
-export function throughOf(m: Mirror, id: string, b: Block): Through | null {
+/** The ways through a block, one for each kind of signal. */
+function waysOf(m: Mirror, id: string, b: Block): Through[] {
   const ways: { in?: string | undefined; out?: string | undefined; signal: Signal }[] = [];
   const ports = m.kind(b.kind)?.ports ?? [];
   const main = ports.find((q) => q.direction === 'in' && MAIN.includes(q.id));
@@ -27,13 +28,13 @@ export function throughOf(m: Mirror, id: string, b: Block): Through | null {
     const [into, from] = (['group-in', 'group-out'] as const).map((kind) => portals.find(([, q]) => q.kind === kind && signalOf(q) === signal)?.[0]);
     ways.push({ in: into, out: from, signal });
   }
-  const used = new Set(Object.values(m.patch.cables).flatMap((c) => [c.from, c.to].flatMap((s) => ('port' in s ? [`${s.block}:${s.port}`] : []))));
-  for (const w of ways) {
-    if (!w.in || !w.out || isPortal(b.kind)) continue;
-    const way = { in: `${id}:${w.in}`, out: `${id}:${w.out}`, signal: w.signal };
-    if (!used.has(way.in) && !used.has(way.out)) return way;
-  }
-  return null;
+  return isPortal(b.kind) ? [] : ways.flatMap((w) => (w.in && w.out ? [{ in: `${id}:${w.in}`, out: `${id}:${w.out}`, signal: w.signal }] : []));
+}
+const nameOf = (s: Cable['from'] | Cable['to']) => ('port' in s ? `${s.block}:${s.port}` : null);
+/** The way through a block, if it has one and nothing uses it yet. */
+export function throughOf(m: Mirror, id: string, b: Block): Through | null {
+  const used = new Set(Object.values(m.patch.cables).flatMap((c) => [nameOf(c.from), nameOf(c.to)]));
+  return waysOf(m, id, b).find((w) => !used.has(w.in) && !used.has(w.out)) ?? null;
 }
 /** What goes through a cable that a block could go into. */
 export function carries(m: Mirror, c: Cable | undefined): Signal | null {
@@ -45,16 +46,18 @@ export function carries(m: Mirror, c: Cable | undefined): Signal | null {
   if (b && isPortal(b.kind)) return signalOf(b);
   return m.kind(b?.kind ?? '')?.ports.find((q) => q.id === port)?.signal ?? null;
 }
+type Look = { taps?: Taps } & Record<string, unknown>;
+const lookOf = (c: Cable) => (c.look ?? {}) as Look;
+const looks = (look: Look) => (Object.keys(look).length ? { look } : {});
 /** Puts a block into a cable. How far CV moves a control, and its limits, stay at the end where the control is. */
 export function insert(m: Mirror, id: string, way: Through): Edit[] {
   const c = m.patch.cables[id];
   if (!c) return [];
   const jack = (name: string) => ({ block: name.slice(0, name.indexOf(':')), port: name.slice(name.indexOf(':') + 1) });
-  const { taps, ...look } = (c.look ?? {}) as { taps?: { from?: unknown; to?: unknown } };
   // Each half still hangs on what its own end hung on.
   const half = (side: 'from' | 'to') => {
-    const own = { ...look, ...(taps?.[side] ? { taps: { [side]: taps[side] } } : {}) };
-    return Object.keys(own).length ? { look: own } : {};
+    const { taps, ...look } = lookOf(c);
+    return looks({ ...look, ...(taps?.[side] ? { taps: { [side]: taps[side] } } : {}) });
   };
   const { look: _, ...rest } = c;
   return [
@@ -65,3 +68,45 @@ export function insert(m: Mirror, id: string, way: Through): Edit[] {
 }
 /** How near to its middle a cable has to run, for a block to go into it. */
 export const reachOf = (p: Piece) => Math.min(60, Math.min(p.w, p.h) * 0.35);
+
+/** Takes blocks out of the cables that lead through them. With `join` what came in goes on to where it went. A cable between
+    two of the blocks stays, and so does what moves their knobs. A block that nothing goes through, such as an oscillator,
+    can only be unplugged, from everything. `joined` are the cables that close the gap. */
+export function extract(m: Mirror, ids: string[], join: boolean): { edits: Edit[]; joined: string[] } {
+  const inside = new Set(ids);
+  const cables = Object.entries(m.patch.cables).filter(([, c]) => !c.wireless && !(c.look as { net?: boolean } | undefined)?.net);
+  const out = (s: Cable['from'] | Cable['to']) => 'block' in s && !inside.has(s.block);
+  const ways = ids.flatMap((id) => (m.patch.blocks[id] ? waysOf(m, id, m.patch.blocks[id]) : []));
+  const into = cables.filter(([, c]) => out(c.from) && ways.some((w) => w.in === nameOf(c.to)));
+  const away = cables.filter(([, c]) => out(c.to) && ways.some((w) => w.out === nameOf(c.from)));
+  if (!join) {
+    const loose = ways.length ? [...into, ...away] : cables.filter(([, c]) => out(c.from) !== out(c.to));
+    return { edits: loose.map(([id]) => ({ edit: 'removeCable', id })), joined: [] };
+  }
+  /** The cables from outside whose signal comes out at this jack. */
+  const before = (jack: string | null, seen: ReadonlySet<string>): [string, Cable][] => {
+    const way = ways.find((w) => w.out === jack);
+    if (!way || seen.has(way.out)) return [];
+    return cables.filter(([, c]) => nameOf(c.to) === way.in).flatMap((q) => (out(q[1].from) ? [q] : before(nameOf(q[1].from), new Set([...seen, way.out]))));
+  };
+  const gone = new Set<string>();
+  const there = new Set(cables.map(([, c]) => JSON.stringify([c.from, c.to])));
+  const added: Edit[] = [];
+  const joined: string[] = [];
+  for (const [last, c] of away) {
+    const { look: _, ...rest } = c;
+    for (const [first, b] of new Map(before(nameOf(c.from), new Set()))) {
+      const ends = JSON.stringify([b.from, c.to]);
+      // The first one keeps its name, so what branches off it stays where it is.
+      const id = gone.has(first) ? newId('c') : first;
+      gone.add(first).add(last);
+      if (there.has(ends)) continue;
+      there.add(ends);
+      const { taps, ...look } = lookOf(b);
+      const both = { ...(taps?.from ? { from: taps.from } : {}), ...(lookOf(c).taps?.to ? { to: lookOf(c).taps!.to } : {}) };
+      added.push({ edit: 'addCable', id, cable: { ...rest, from: b.from, ...looks({ ...look, ...(Object.keys(both).length ? { taps: both } : {}) }) } });
+      joined.push(id);
+    }
+  }
+  return { edits: [...[...gone].map((id): Edit => ({ edit: 'removeCable', id })), ...added], joined };
+}

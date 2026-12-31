@@ -17,7 +17,7 @@ import { bind, bindingsOf, learnPanel, type Hear } from './learn.ts';
 import { disarm, mixerMenu } from './mixer.ts';
 import { put, takes } from './modules.ts';
 import { freePlace, onRack, rackPlace } from './rack.ts';
-import { carries, insert, reachOf, throughOf, type Through } from './insert.ts';
+import { carries, extract, insert, reachOf, throughOf, type Through } from './insert.ts';
 import { besides, fan, place as onPath, tapsOf, without, type Tap, type Taps } from './share.ts';
 import { scenesOf } from './scenes.ts';
 import { typed } from './typed.ts';
@@ -59,7 +59,7 @@ interface Split {
 type Hand =
   | { type: 'pan'; last: Point; button: number }
   /** `rest` moves along with the piece that was grabbed. */
-  | { type: 'gear'; piece: Piece; off: Point; rest: { piece: Piece; by: Point }[]; into?: string | null; pulled?: Pulled; /** The cable that it would go into. */ split?: Split | null }
+  | { type: 'gear'; piece: Piece; off: Point; rest: { piece: Piece; by: Point }[]; into?: string | null; pulled?: Pulled; /** The cable that it would go into. */ split?: Split | null; /** It was pulled out of its cables, and these close the gap. */ closed?: string[] }
   /** Draws a box around what is to be picked, besides what was picked `before`. */
   | { type: 'box'; from: Point; to: Point; before: Set<string> }
   | { type: 'value'; piece: string; action: Extract<Action, { does: 'param' }>; control: string; travel: number; reach: number; long: number; last: Point; was: Edit[] }
@@ -1339,7 +1339,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
 
   // -------------------------------------------------------------- changes
-  /** Whether modules of a synth fall in with the rack now. Ctrl turns it around while one is in the hand. */
+  /** Whether modules of a synth fall in with the rack now. Shift turns it around while one is in the hand. */
   let rack = onRack();
   /** The nearest free place on the grid for this gear. Plugs need room too, so nothing stands right before a jack. What
       is `along` keeps its place beside it, and the place is free for all of them. */
@@ -1514,7 +1514,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     survey();
     const p = piece(mirror, id, [[id, block]]);
     block.at = free(p, middle.x - p.w / 2, middle.y - p.h / 2, WIDE);
-    const split = at ? splitAt({ ...p, x: middle.x - p.w / 2, y: middle.y - p.h / 2 }, block) : null;
+    const split = at ? splitAt({ ...p, x: middle.x - p.w / 2, y: middle.y - p.h / 2 }, [], block) : null;
     carriedOver = null;
     const inHand = carried;
     if (inHand) {
@@ -1541,7 +1541,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const p = bench(onCanvas(at));
       Object.assign(carried, { x: p.x - carried.w / 2, y: p.y - carried.h / 2 });
       const b = isPack(carried) || hostAt(kind, p) ? null : fresh(mirror, kind, id);
-      carriedOver = b && splitAt(carried, b);
+      carriedOver = b && splitAt(carried, [], b);
     }
     if (before || carried) touch('gear');
   }
@@ -2043,8 +2043,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (isPack(hand.piece) && hand.piece.pack!.way && !hand.pulled) hand.pulled = pullModule(hand.piece);
       if (isPack(hand.piece)) hand.into = inBay(e) ? null : packJack({ ...hand.piece, ...lying }, hand.piece.id);
       give(inBay(e) ? hand.piece : null);
-      rack = onRack() !== e.ctrlKey;
-      hand.split = hand.rest.length || returning || e.shiftKey ? null : splitAt(hand.piece);
+      if ((e.altKey || e.ctrlKey) && !hand.closed && !isPack(hand.piece)) takeOff(hand, e.altKey);
+      rack = onRack() !== e.shiftKey;
+      hand.split = hand.rest.length || returning || e.shiftKey ? null : splitAt(hand.piece, hand.closed);
       touch('gear', 'cables');
     } else if (hand.type === 'value') {
       const { action, last } = hand;
@@ -2159,8 +2160,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     } else if (h?.type === 'gear' && returning) removeAll([h.piece, ...h.rest.map((q) => q.piece)], h.pulled);
     else if (h?.type === 'gear' && isPack(h.piece)) void plugModule(h.piece.id, h.into ? { jack: h.into } : bare(h.piece), h.pulled);
     else if (h?.type === 'gear') {
-      rack = onRack() !== e.ctrlKey;
-      void drop(h.piece, h.rest, e.shiftKey ? null : h.split);
+      rack = onRack() !== e.shiftKey;
+      void drop(h.piece, h.rest, e.shiftKey ? null : h.split, h.pulled);
       rack = onRack();
     }
     else if (h?.type === 'cable') void plugIn(h);
@@ -2197,7 +2198,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       touch('marks');
     }
   });
-  async function drop(p: Piece, rest: Extract<Hand, { type: 'gear' }>['rest'] = [], split: Split | null = null): Promise<void> {
+  async function drop(p: Piece, rest: Extract<Hand, { type: 'gear' }>['rest'] = [], split: Split | null = null, pulled?: Pulled): Promise<void> {
     const along = rest.map(({ piece, by }) => ({ ...piece, x: p.x + by.x, y: p.y + by.y }));
     const at = free(p, p.x, p.y, ROOM, along);
     const to: [Piece, Point][] = [[p, at], ...rest.map(({ piece, by }): [Piece, Point] => [piece, { x: at.x + by.x, y: at.y + by.y }])];
@@ -2207,20 +2208,27 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const into = split ? insert(mirror, split.id, split.way) : [];
     const told = into.length ? splitText(split!) : '';
     // If the core refuses the cables, the block still goes there.
-    if (!(await mirror.edit([...moves, ...into]))) into.length && (await mirror.edit(moves));
+    if (!(await mirror.finish(pulled?.lifted, [...moves, ...into]))) into.length && (await mirror.edit(moves));
     else if (told) chrome.say(told);
     for (const [q, there] of to) for (const m of [moving, landing]) if (m.get(q.id) === there) m.delete(q.id);
     touch('gear', 'cables');
   }
+  /** Pulls what is in the hand out of its cables. The sound changes at once. */
+  function takeOff(h: Extract<Hand, { type: 'gear' }>, join: boolean): void {
+    const { edits, joined } = extract(mirror, [h.piece, ...h.rest.map((q) => q.piece)].flatMap((p) => p.blocks), join);
+    if (!edits.length) return;
+    h.closed = joined;
+    h.pulled = pulling(edits);
+  }
   /** The cable that runs through the middle of a piece which could go into it. */
-  function splitAt(p: Piece, b = p.blocks.length === 1 ? mirror.patch.blocks[p.blocks[0]!] : undefined): Split | null {
+  function splitAt(p: Piece, but: string[] = [], b = p.blocks.length === 1 ? mirror.patch.blocks[p.blocks[0]!] : undefined): Split | null {
     const way = b && !isPack(p) && throughOf(mirror, p.blocks[0]!, b);
     if (!way) return null;
     const id = cableNear(middleOf(p), reachOf(p), (id) => {
       const wire = wires.get(id)!;
       const c = mirror.patch.cables[id];
       const own = c && [c.from, c.to].some((s) => 'block' in s && s.block === p.blocks[0]);
-      return !own && !isNet(wire) && 'jack' in wire.from && 'jack' in wire.to && carries(mirror, c) === way.signal;
+      return !own && !but.includes(id) && !isNet(wire) && 'jack' in wire.from && 'jack' in wire.to && carries(mirror, c) === way.signal;
     });
     return id ? { id, way } : null;
   }
@@ -2455,6 +2463,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         });
         if (p.meters.length) items.push({ text: around.isPinned(p.id) ? 'Stop keeping its levels in view' : 'Keep its levels in view', go: () => around.pin(p.id) });
       }
+      const [closing, loosening] = [true, false].map((join) => extract(mirror, p.blocks, join).edits) as [Edit[], Edit[]];
+      if (closing.length) items.push({ text: 'Take out, and join its cables', go: () => void mirror.edit(closing) });
+      if (loosening.length) items.push({ text: 'Unplug', go: () => void mirror.edit(loosening) });
       items.push({ text: 'Copy', go: () => copy([p]) }, { text: 'Duplicate', go: () => duplicate([p]) });
       const name = p.names.has('title') ? titleOf(mirror.patch.blocks[p.blocks[0]!]!) : mirror.patch.blocks[p.blocks[0]!]?.name;
       items.push({ text: `Remove ${name}`, go: () => remove({ on: 'gear', piece: p }) });

@@ -68,7 +68,7 @@ export class SettingsPanel {
     const again = el('button', { type: 'button', className: 'pn-button', textContent: 'Reset' });
     again.onclick = reset;
     const rack = onOff('Rack for synth modules', onRack(), setRack);
-    const workspace = section('Workspace', row('Rack for synth modules', 'They line up in rows, as in a real case. Hold Ctrl while you move one to do the opposite.', rack));
+    const workspace = section('Workspace', row('Rack for synth modules', 'They line up in rows, as in a real case. Hold Shift while you move one to do the opposite.', rack));
     const computer = section('Computer', row('Windows', 'Puts the panels back where they were at first.', again));
     this.element.append(section('Sound', this.now, ...this.rows), this.cardsAll, workspace, computer);
     this.updates();
