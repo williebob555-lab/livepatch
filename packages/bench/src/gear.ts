@@ -9,7 +9,7 @@ import { buildMixer, mixerSettings } from './mixer.ts';
 import { POD_GO } from './pod-go.ts';
 import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.ts';
 import { SKINS, skinOf } from './skins.ts';
-import { buildModule } from './synth.ts';
+import { buildModule, keyboardSettings } from './synth.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
 
 SKINS.set(POD_GO.id, POD_GO);
@@ -35,7 +35,7 @@ export const KINDS: Record<string, Kind> = {
   eq: { title: 'EQ', about: 'Low cut, low, mid and high', look: 'orange', group: 'Effects', also: 'equalizer tone filter bass treble' },
   compressor: { title: 'Compressor', about: 'Evens out loud and quiet', look: 'blue', group: 'Effects', also: 'dynamics loudness squash' },
   'noise-gate': { title: 'Noise Gate', about: 'Silence between the words', look: 'red', group: 'Effects', also: 'dynamics noise silence expander' },
-  'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', build: (...all) => buildModule(...all) },
+  'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', build: (...all) => buildModule(...all), settings: (m, id) => keyboardSettings(m, id) },
   oscillator: { title: 'Oscillator', about: 'A tone in four shapes', look: 'yellow', group: 'Synth', also: 'vco osc sine saw pulse square triangle tone sound source', build: (...all) => buildModule(...all) },
   filter: { title: 'Filter', about: 'Takes away the highs, and can sing', look: 'indigo', group: 'Synth', also: 'vcf ladder low pass resonance cutoff moog', build: (...all) => buildModule(...all) },
   envelope: { title: 'Envelope', about: 'How a note begins and ends', look: 'magenta', group: 'Synth', also: 'adsr attack decay sustain release eg gate cv', build: (...all) => buildModule(...all) },

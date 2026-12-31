@@ -8,6 +8,7 @@ mod desktop;
 pub mod document;
 pub mod files;
 pub mod kinds;
+pub mod midi;
 pub mod names;
 pub mod put_back;
 pub mod remote;

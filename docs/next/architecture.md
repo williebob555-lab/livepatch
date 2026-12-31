@@ -294,6 +294,16 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
 - **Jacks in the face:** a socket with `front: true` has no direction (`dx` and `dy` 0).
   Its cable hangs over the gear and its plug stands upright. The plug is taken in the
   middle of the jack, a new cable begins on the ring around it.
+- **Keyboards:** our node has 8 MIDI ports besides those for sound, one for each
+  keyboard that is set on a MIDI In (`keyboard` in its config), and one for all of
+  them where none is set. "All" is hardware only: what an app sends has to be picked.
+  `channels()` in `audio.rs` leaves MIDI ports out, or they would shift the channels.
+  When a keyboard goes, its port gets "all notes off", so that no note stays.
+- PipeWire 1.4 and later send MIDI as UMP packets, earlier ones as bytes. `midi.rs`
+  reads both.
+- A block that makes sound by itself (`KindOf::sounds_alone`) keeps the node running
+  while it reaches hardware, as a microphone does.
+- `crates/lp-core/tests/keys.py` plays a synth from a MIDI file through a real PipeWire.
 - `crates/lp-core/tests/synth.rs` checks pitch, times and aliasing, and writes a melody
   with `TUNE=<file>` (raw 32-bit float, mono, 48 kHz). `packages/bench/tests/synth.js`
   checks patching with the mouse.
@@ -330,8 +340,7 @@ hand once. Later ones come by themselves and need no password, because they go t
 
 Still open:
 
-- MIDI is in the patch and in the graph, but no MIDI port of PipeWire is connected
-  yet, so MIDI In is silent, and nothing listens to `bindings`.
+- Nothing listens to `bindings`, and no block sends MIDI out of the graph.
 - The node stops as soon as the last app stops, which would cut off the tail of
   a delay or reverb. To be solved with the first block that has one.
 - Tested against simulated devices, with PipeWire 1.0.5, 1.4.7 and 1.6.2, and in

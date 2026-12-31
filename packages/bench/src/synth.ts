@@ -3,6 +3,7 @@
    values comes from the core's catalog. The sums of the pictures are those of the core (crates/lp-core/src/blocks). */
 import { rgb, type Mark, type Rgb } from '@livepatch/gear';
 import type { Block } from '@livepatch/protocol';
+import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
 import { fitted, knob, part, valueOf, word, type Piece } from './gear.ts';
 import type { Box, Read } from './screens.ts';
@@ -17,7 +18,23 @@ interface Panel {
   /** A level in place of a picture. */
   level?: string;
   /** Or words. */
-  text?(b: Block): string;
+  text?(b: Block, m: Mirror): string;
+}
+/** The keyboard that is set, or an empty text for any. */
+const keyboardOf = (b: Block) => (b.config?.['keyboard'] as string | undefined) ?? '';
+/** Which keyboard a MIDI In hears. */
+export function keyboardSettings(m: Mirror, id: string): () => HTMLElement[] {
+  return () => {
+    const b = m.patch.blocks[id];
+    if (!b) return [];
+    const now = keyboardOf(b);
+    const option = (value: string, textContent: string) => el('option', { value, textContent });
+    const list = el('select', { ariaLabel: 'Keyboard' }, option('', 'Any keyboard'), ...m.keyboards.map((k) => option(k.id, k.name)));
+    if (now && !m.keyboards.some((k) => k.id === now)) list.append(option(now, 'Unplugged'));
+    list.value = now;
+    list.onchange = () => void m.edit([{ edit: 'setConfig', id, key: 'keyboard', value: list.value }]);
+    return [el('label', {}, 'Keyboard', list), el('small', { textContent: 'It plays one note at a time, the newest key.' })];
+  };
 }
 export const HIGH = 260;
 /** Heights of the screen, two rows of knobs and two of jacks. */
@@ -31,7 +48,11 @@ export const PANELS: Record<string, Panel> = {
     w: 100,
     knobs: [['glide', 50, MID, 17]],
     jacks: [['pitch', 30, UPPER], ['gate', 70, UPPER], ['velocity', 30, LOWER], ['mod', 70, LOWER]],
-    text: (b) => (b.config?.['name'] as string | undefined) ?? 'Any keyboard',
+    text: (b, { keyboards }) => {
+      const id = keyboardOf(b);
+      if (id) return keyboards.find((k) => k.id === id)?.name ?? 'Unplugged';
+      return keyboards.length ? 'Any keyboard' : 'No keyboard';
+    },
   },
   oscillator: {
     w: 160,
@@ -126,7 +147,7 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
   else {
     p.panes = [{ part: 'screen', ...pane }];
     if (panel.draw) p.drawn = panel.draw(read, { x: pane.x + 6, y: pane.y + 5, w: pane.w - 12, h: pane.h - 10 }, lit);
-    if (panel.text) p.words.push(fitted(word(p, panel.text(b), w / 2, pane.y + pane.h / 2, 10, { color: lit }), pane.w - 10, 6));
+    if (panel.text) p.words.push(fitted(word(p, panel.text(b, m), w / 2, pane.y + pane.h / 2, 10, { color: lit }), pane.w - 10, 6));
   }
   for (const [param, x, y, r = R] of panel.knobs) {
     const spec = kind?.params.find((q) => q.id === param);

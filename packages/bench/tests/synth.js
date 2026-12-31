@@ -22,5 +22,7 @@ w=await carry('v',223,248);ok('and the next one beside it, on steps of 1 HP',is(
 w=await carry('l',120,30);ok('where all is taken it goes to the nearest free place',w[1]===260&&w[0]%10===0,w);
 w=await carry('l',437,333,'Control');ok('with Ctrl it stays where it is let go',Math.abs(w[0]-437)<2&&Math.abs(w[1]-333)<2,w);
 w=await carry('l',250,300,'Control');ok('but covers nothing',is(w,300,300)||w[0]===300,w);
+const screen=()=>S(()=>{t.survey();const q=t.list().find(q=>q.id==='m');return q.words.find(w=>w.y>36&&w.y<72).text});
+ok('a keyboard can be chosen',await screen()==='Any keyboard'&&(await S(()=>t.mirror.edit([{edit:'setConfig',id:'m',key:'keyboard',value:'simulated.keystep'}])),await screen()==='KeyStep')&&(await S(()=>t.mirror.edit([{edit:'setConfig',id:'m',key:'keyboard',value:'gone'}])),await screen()==='Unplugged'));
 await S(()=>localStorage.setItem('livepatch.rack','false'));w=await carry('l',417,341);ok('the rack can be turned off',Math.abs(w[0]-417)<2&&Math.abs(w[1]-341)<2,w);
 await q.end()})()

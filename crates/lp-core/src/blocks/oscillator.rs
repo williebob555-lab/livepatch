@@ -48,6 +48,9 @@ impl KindOf for Oscillator {
     fn effect(&self, _: &[Strip], _: &[Mix]) -> Arc<dyn Effect> {
         effect(self.kind(), false, false, |rate, _| Box::new(Swinging { rate, phase: 0.0 }))
     }
+    fn sounds_alone(&self) -> bool {
+        true
+    }
 }
 
 struct Swinging {

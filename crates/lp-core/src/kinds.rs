@@ -41,6 +41,11 @@ pub trait KindOf: Send + Sync {
     fn entry(&self) -> Option<Arc<dyn Effect>> {
         None
     }
+
+    /// Makes sound with nothing plugged into it.
+    fn sounds_alone(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Default)]

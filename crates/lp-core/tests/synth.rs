@@ -4,7 +4,7 @@ use lp_core::compile::{Effects, Endpoint, compile, travel};
 use lp_core::document::{find_param, fit};
 use lp_core::kinds::Kinds;
 use lp_core::names::Names;
-use lp_graph::{Edge, End, Graph, Midi, Node, Renderer, What};
+use lp_graph::{Graph, Midi, Renderer};
 use lp_protocol::*;
 use serde_json::{Value, json};
 
@@ -43,15 +43,11 @@ impl Bench {
         let (patch, lost) = fit(patch, &kinds).unwrap();
         assert!(lost.is_empty(), "{lost:?}");
         let (mut graph, renderer) = Graph::new(RATE);
-        let mut wiring = compile(&patch, &kinds, &Names::default(), &mut Effects::default(), |_, endpoint| match endpoint {
+        let wiring = compile(&patch, &kinds, &Names::default(), &mut Effects::default(), |_, endpoint| match endpoint {
             Endpoint::Hardware { channels, .. } => Some(channels[0]),
             _ => None,
         })
         .wiring;
-        wiring.nodes.insert("keys".into(), Node { what: What::MidiIn { port: 0 }, params: vec![] });
-        if patch.blocks.contains_key("midi") {
-            wiring.edges.insert("keys".into(), Edge { from: ("keys".into(), 0), to: End::Midi("midi midi-in".into(), 0), may_lag: false });
-        }
         for (id, block) in &patch.blocks {
             for (param, value) in &block.params {
                 assert_eq!(travel(block, param, find_param(&kinds, block, param).unwrap()), find_param(&kinds, block, param).unwrap().to_travel(*value) as f32, "{id}");
@@ -259,4 +255,29 @@ fn tune() {
     }
     sound.extend(bench.play(0.8).remove(0));
     std::fs::write(to, sound.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<_>>()).unwrap();
+}
+
+fn compiled(patch: Value) -> lp_core::compile::Compiled {
+    let kinds = Kinds::standard();
+    let (patch, _) = fit(serde_json::from_value(patch).unwrap(), &kinds).unwrap();
+    compile(&patch, &kinds, &Names::default(), &mut Effects::default(), |_, _| Some(0))
+}
+
+#[test]
+fn a_synth_runs_by_itself_only_where_it_is_heard() {
+    let patch = |to: &str| json!({ "format": "livepatch", "version": 2, "blocks": {
+        "o": { "kind": "oscillator", "name": "O" }, "v": { "kind": "vca", "name": "V" }, "out": { "kind": to, "name": "Out" },
+    }, "cables": { "1": { "from": { "block": "o", "port": "saw" }, "to": { "block": "v", "port": "in" } }, "2": { "from": { "block": "v", "port": "out" }, "to": { "block": "out", "port": "in" } } } });
+    assert!(compiled(patch("hardware-out")).awake);
+    // An app that records brings its own reason to run.
+    assert!(!compiled(patch("app-out")).awake);
+}
+
+#[test]
+fn blocks_hear_the_keyboard_they_are_set_to() {
+    let midi = |keyboard: &str| json!({ "kind": "midi-in", "name": "M", "config": { "keyboard": keyboard } });
+    let compiled = compiled(json!({ "format": "livepatch", "version": 2, "blocks": { "a": midi("x"), "b": midi(""), "c": midi("x") }, "cables": {} }));
+    assert_eq!(compiled.keyboards, ["x", ""]);
+    let port = |id: &str| compiled.wiring.edges[&format!("keys of {id}")].from.0.clone();
+    assert_eq!([port("a"), port("b"), port("c")], ["a keyboard 0", "b keyboard 1", "c keyboard 0"]);
 }
