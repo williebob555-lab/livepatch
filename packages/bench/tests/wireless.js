@@ -15,7 +15,7 @@ await plug('g:out');await plug('e:in');await plug('e:out');await plug('m:strip.b
 let a=Object.values(await air());const by=j=>a.find(q=>q.from===j||q.to===j);
 ok('an output sends and an input gets',by('g:out')?.from&&by('e:in')?.to&&by('e:out')?.from&&by('m:strip.b/in')?.to,JSON.stringify(a));
 ok('partners find each other',by('g:out').ch===by('e:in').ch&&by('e:out').ch===by('m:strip.b/in').ch&&by('g:out').ch!==by('e:out').ch,JSON.stringify(a));
-ok('the cable stays, behind the module',await S(()=>{const c=t.mirror.patch.cables['1'];t.survey();const s=t.sockets.get('g:out');return !!c&&t.end('1','from').x===s.piece.x+s.socket.x+88}));
+ok('the cable stays, behind the module',await S(()=>{const c=t.mirror.patch.cables['1'];t.survey();const s=t.sockets.get('g:out');return !!c&&t.end('1','from').x===s.piece.x+s.socket.x+110}));
 ok('the strip is named after who sends',await S(()=>t.list().find(q=>q.id==='m').words.some(w=>w.text==='Offshoot')));
 let peak=[0,0];for(let i=0;i<60&&!(peak[0]>0&&peak[1]>0);i++){await p.waitForTimeout(150);peak=await S(b=>{const id=j=>t.sockets.get(j).pack;return [Math.max(0,...t.mirror.peaks(id('e:in'))),Math.max(0,...t.mirror.peaks(id('m:strip.b/in')))].map((v,i)=>Math.max(v,b[i]))},peak)}
 ok('sound arrives',peak[0]>0&&peak[1]>0,peak.join());

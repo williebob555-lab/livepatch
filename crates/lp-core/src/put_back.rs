@@ -63,7 +63,10 @@ pub fn put_back() {
     }
     if Note::Unplugged.is_there() {
         // It then looks at all cards anew. Sound that plays goes on afterwards.
-        let done = Command::new("systemctl").args(["--user", "try-restart", "wireplumber.service"]).status();
+        // Never wait for it: our unit comes after WirePlumber's, so systemd restarts
+        // that one only when we have ended. Each would wait for the other until
+        // systemd kills us.
+        let done = Command::new("systemctl").args(["--user", "--no-block", "try-restart", "wireplumber.service"]).status();
         if !done.is_ok_and(|status| status.success()) {
             eprintln!("WirePlumber could not be restarted. A sound card may have another name until the next login.");
         }

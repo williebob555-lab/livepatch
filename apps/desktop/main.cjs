@@ -1,6 +1,6 @@
 // The window. It holds no patch and touches no sound: both live in livepatch-core,
 // which goes on when this ends.
-const { app, BrowserWindow, ipcMain, shell, Menu, dialog, net, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, dialog, net, powerMonitor, protocol } = require('electron');
 const { execFile } = require('node:child_process');
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { readlink } = require('node:fs/promises');
@@ -118,18 +118,25 @@ let update = { state: 'none', version: undefined, notes: '', part: 0, problem: '
 
 function tell(change) {
   update = { ...update, ...change };
-  win?.webContents.send('update', update);
+  if (win && !win.isDestroyed()) win.webContents.send('update', update);
   makeMenu();
 }
 
 let looking;
-/** Finds and fetches a new version. What runs goes on as it is. */
-function look() {
+/** Finds and fetches a new version. What runs goes on as it is. When somebody `asked`,
+ *  a version that did not start here gets another try. */
+async function look(asked = false) {
+  if (asked && looking) await looking;
   looking ??= (async () => {
     try {
       const have = (await updates.waiting(versionsFolder, version)) ?? version;
       const release = await updates.look(updates.github, have, net.fetch);
-      if (release && !updates.hasFailed(versionsFolder, release.version)) {
+      let failed = release && updates.hasFailed(versionsFolder, release.version);
+      if (failed && asked) {
+        await updates.forgive(versionsFolder, release.version);
+        failed = false;
+      }
+      if (release && !failed) {
         tell({ state: 'fetching', version: release.version, notes: release.notes, part: 0, problem: '' });
         let shown = 0;
         await updates.fetchRelease(release, versionsFolder, updates.github, net.fetch, (part) => {
@@ -137,7 +144,7 @@ function look() {
         });
       }
       const ready = await updates.waiting(versionsFolder, version);
-      if (!ready) tell({ state: 'none', version: undefined, problem: '' });
+      if (!ready) tell({ state: 'none', version: undefined, problem: failed ? `Version ${release.version} is out, but did not start here. Look now to try it again.` : '' });
       else if (update.state !== 'ready' || update.version !== ready) {
         tell({ state: 'ready', version: ready, part: 1, problem: '' });
         void offer();
@@ -146,7 +153,7 @@ function look() {
       console.error('No update:', error);
       // One that was fetched before is still good.
       const ready = await updates.waiting(versionsFolder, version);
-      tell({ state: ready ? 'ready' : 'none', version: ready, problem: String(error.message ?? error) });
+      tell({ state: ready ? 'ready' : 'none', version: ready, problem: updates.explain(error) });
     } finally {
       looking = undefined;
     }
@@ -166,7 +173,7 @@ async function offer() {
 
 async function restart() {
   const next = await updates.waiting(versionsFolder, version);
-  if (!next) return;
+  if (!next) return tell({ state: 'none', version: undefined, problem: '' });
   tell({ state: 'restarting' });
   await service('restart', 'livepatch-core.service');
   const end = Date.now() + 30_000;
@@ -190,7 +197,7 @@ async function restart() {
 }
 
 async function lookNow() {
-  await look();
+  await look(true);
   if (update.state === 'ready') return;
   await dialog.showMessageBox(win, {
     message: update.problem ? 'No answer about updates' : `LivePatch ${version} is the newest version`,
@@ -199,7 +206,7 @@ async function lookNow() {
 }
 
 ipcMain.handle('update', () => update);
-ipcMain.handle('update-look', () => look());
+ipcMain.handle('update-look', () => look(true));
 ipcMain.handle('update-restart', () => restart());
 ipcMain.handle('version', () => version);
 ipcMain.handle('starts-at-login', async () => (await service('is-enabled', 'livepatch-core.service'))?.trim() === 'enabled');
@@ -220,12 +227,22 @@ const makeMenu = () => Menu.setApplicationMenu(Menu.buildFromTemplate([
   { label: 'View', submenu: [{ role: 'togglefullscreen' }, { role: 'reload' }, { role: 'toggleDevTools' }] },
 ]));
 
-if (!app.requestSingleInstanceLock()) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    if (win?.isMinimized()) win.restore();
-    win?.focus();
+/** Whether this is the only one. One that was just closed needs about a second to be gone, and until
+ *  then it looks like one that is open: somebody who opens the window again would get none. */
+async function alone() {
+  for (let i = 0; i < 25; i++) {
+    if (app.requestSingleInstanceLock({ again: i > 0 })) return true;
+    await new Promise((done) => setTimeout(done, 200));
+  }
+  return false;
+}
+
+void alone().then((only) => {
+  if (!only) return app.quit();
+  app.on('second-instance', (_event, _arguments, _folder, more) => {
+    if (more?.again || !win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
   });
   app.on('window-all-closed', () => app.quit());
   app.whenReady().then(async () => {
@@ -253,7 +270,9 @@ if (!app.requestSingleInstanceLock()) {
     open();
     void updates.tidy(versionsFolder, version);
     // Not in the way of the start.
-    setTimeout(look, 5_000);
-    setInterval(look, 6 * 3600_000);
+    setTimeout(() => look(), 5_000);
+    setInterval(() => look(), 6 * 3600_000);
+    // The network needs a moment after sleep.
+    powerMonitor.on('resume', () => setTimeout(() => look(), 20_000));
   });
-}
+});

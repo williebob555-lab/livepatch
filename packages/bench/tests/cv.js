@@ -7,9 +7,8 @@ B('m','mixer','Mixer',600,0,{strips:[{id:'a',name:'One'},{id:'b',name:'Two'}],mi
 await S(()=>t.fit());await p.waitForTimeout(700);
 const cables=()=>S(()=>Object.entries(t.mirror.patch.cables).map(([id,c])=>({id,...c})));
 const into=async(b,q)=>(await cables()).filter(c=>c.to.block===b&&c.to.param===q);
-// Beside a plug that is there already begins another cable.
-const out=async j=>{const [x,y]=await jack(j,0);return [x+11*await S(()=>t.view.scale),y]};
-const plug=async(j,b,c)=>{await drag(await out(j),await ctl(b,c));};
+// With Shift another cable begins at a jack that has one.
+const plug=async(j,b,c)=>{const a=await jack(j,0),z=await ctl(b,c);await p.keyboard.down('Shift');await drag(a,z);await p.keyboard.up('Shift')};
 const shut=()=>p.keyboard.press('Escape');
 const until=async f=>{for(let i=0;i<40;i++){if(await f())return true;await p.waitForTimeout(100)}return false};
 const spread=(b,q)=>S(async([b,q])=>{let lo=9,hi=-9;for(let i=0;i<25;i++){const v=t.mirror.moved(b,q);if(v===v){lo=Math.min(lo,v);hi=Math.max(hi,v)}await new Promise(r=>setTimeout(r,60))}return hi-lo},[b,q]);
@@ -37,5 +36,10 @@ await drag(await plugAt('m:=strip.a/mix.main/level'),await ctl('m','strip.b/pan'
 ok('its plug goes to another knob',(await into('m','strip.a/mix.main/level')).length===0&&(await into('m','strip.b/pan'))[0]?.id===f[0].id);
 const faderAt=await ctl('m','strip.a/mix.main/level');await plug('l:sine','m','strip.a/mix.main/level');await shut();
 await drag(faderAt,[faderAt[0],faderAt[1]+40]);ok('the fader still moves by hand',await val('m','strip.a/mix.main/level')<0,await val('m','strip.a/mix.main/level'));
-const pan=await plugAt('m:=strip.b/pan');await drag(pan,[pan[0],705]);ok('pulled off, its end lies about',(await cables()).some(c=>c.id===f[0].id&&c.to.loose));
+const pan=await plugAt('m:=strip.b/pan');
+const put=(await cables()).find(c=>c.id===f[0].id);await p.mouse.move(...pan);await p.mouse.down();await p.mouse.move(pan[0]-30,pan[1]+60,{steps:4});await p.waitForTimeout(400);
+ok('pulled, it moves nothing any more, still in the hand',(await into('m','strip.b/pan')).length===0);
+await p.keyboard.press('Escape');await p.waitForTimeout(500);await p.mouse.up();ok('Escape puts it back with its amount',JSON.stringify((await cables()).find(c=>c.id===put.id))===JSON.stringify(put));
+await drag(pan,[pan[0],705]);ok('pulled off, its end lies about',(await cables()).some(c=>c.id===f[0].id&&c.to.loose));
+await p.keyboard.press('Control+z');await p.waitForTimeout(500);ok('one undo plugs it in again',JSON.stringify((await cables()).find(c=>c.id===put.id))===JSON.stringify(put));
 await end()})().catch(e=>{console.log(e);process.exit(1)});

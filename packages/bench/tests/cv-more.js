@@ -7,9 +7,8 @@ B('m','mixer','Mixer',600,0,{strips:[{id:'a',name:'One'},{id:'b',name:'Two'}],mi
 await S(()=>t.fit());await p.waitForTimeout(700);
 const cables=()=>S(()=>Object.entries(t.mirror.patch.cables).map(([id,c])=>({id,...c})));
 const into=async(b,q)=>(await cables()).filter(c=>c.to.block===b&&c.to.param===q);
-// Beside a plug that is there already begins another cable.
-const out=async j=>{const [x,y]=await jack(j,0);return [x+11*await S(()=>t.view.scale),y]};
-const plug=async(j,b,c)=>{await drag(await out(j),await ctl(b,c));};
+// With Shift another cable begins at a jack that has one.
+const plug=async(j,b,c)=>{const a=await jack(j,0),z=await ctl(b,c);await p.keyboard.down('Shift');await drag(a,z);await p.keyboard.up('Shift')};
 const shut=()=>p.keyboard.press('Escape');
 const until=async f=>{for(let i=0;i<40;i++){if(await f())return true;await p.waitForTimeout(100)}return false};
 const spread=(b,q)=>S(async([b,q])=>{let lo=9,hi=-9;for(let i=0;i<25;i++){const v=t.mirror.moved(b,q);if(v===v){lo=Math.min(lo,v);hi=Math.max(hi,v)}await new Promise(r=>setTimeout(r,60))}return hi-lo},[b,q]);

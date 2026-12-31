@@ -1,0 +1,65 @@
+// Plugs under the mouse: what a press takes, when the sound stops, and what one undo takes back.
+(async()=>{const {p,S,reset,jack,drag,ok,end}=await require('./lib.js')({width:1300,height:800},1);
+const B=(id,kind,name,x,y,m={})=>({edit:'addBlock',id,block:{kind,name,at:{x,y},...m}});
+const C=(id,a,b,more={})=>({edit:'addCable',id,cable:{from:a,to:b,...more}});const J=(block,port)=>({block,port});
+const blocks=[B('g1','app-in','Guitar',0,40,{config:{channels:2}}),B('e1','eq','EQ',440,40),B('e2','eq','EQ 2',860,40)];
+const cables=()=>S(()=>structuredClone(t.mirror.patch.cables));const count=async()=>Object.keys(await cables()).length;
+const undos=()=>S(()=>t.mirror.undos.length);const wait=ms=>p.waitForTimeout(ms);
+const spot=(id,side,out)=>S(([id,side,out])=>{t.survey();const e=t.end(id,side);const v=t.view;return [(e.x+e.dx*out-v.x)*v.scale,(e.y+e.dy*out-v.y)*v.scale]},[id,side,out]);
+const by=(a,x,y)=>[a[0]+x,a[1]+y];
+const joined=C('k1',J('g1','out'),J('e1','in'));
+const start=async(...e)=>{await reset([...blocks,...e]);await wait(600)};
+
+await start(joined);
+let a=await jack('g1:out',-25);await drag(a,by(a,40,170));ok('the name beside a jack in use starts no cable',await count()===1);
+await start(joined);a=await jack('g1:out',-2);await p.mouse.click(...a);await wait(200);ok('a click leaves nothing',await count()===1);
+await start();a=await jack('g1:out');await drag(a,by(a,60,220));ok('a new cable that reaches no jack is not kept',await count()===0);
+a=await jack('g1:out');await drag(a,await jack('e1:in'));ok('and one that does is',await count()===1);
+
+// Pulled out, the sound stops before it is put down.
+await start(joined);let n=await undos();a=await spot('k1','to',20);await p.mouse.move(...a);await p.mouse.down();await p.mouse.move(...by(a,-40,120),{steps:4});await wait(300);
+let c=(await cables()).k1;ok('the sound stops while the plug is in the hand',!!c.to.loose,JSON.stringify(c.to));
+ok('nothing to undo yet',await undos()===n);
+await p.keyboard.press('Escape');await wait(400);c=(await cables()).k1;ok('Escape puts it back',c.to.block==='e1'&&await undos()===n,JSON.stringify(c.to));await p.mouse.up();await wait(200);
+a=await spot('k1','to',20);await p.mouse.move(...a);await p.mouse.down();await p.mouse.move(...by(a,-40,160),{steps:4});await wait(150);await p.mouse.move(...a,{steps:4});await p.mouse.up();await wait(400);
+c=(await cables()).k1;ok('back in the same jack is no step',c.to.block==='e1'&&await undos()===n,JSON.stringify(c.to));
+a=await spot('k1','to',20);await drag(a,await jack('e2:in'));c=(await cables()).k1;ok('in another jack',c.to.block==='e2'&&await undos()===n+1);
+await S(()=>t.mirror.step(true));await wait(400);c=(await cables()).k1;ok('one undo takes back the whole move',c.to.block==='e1',JSON.stringify(c.to));
+await S(()=>t.mirror.step(false));await wait(400);c=(await cables()).k1;ok('and redo does it again',c.to.block==='e2');
+// A quick throw: everything before the core has answered.
+a=await spot('k1','to',20);const z=await jack('e1:in');await p.mouse.move(...a);await p.mouse.down();await p.mouse.move(...by(a,-9,9));await p.mouse.move(...z);await p.mouse.up();await wait(500);c=(await cables()).k1;ok('a quick move too',c.to.block==='e1'&&await undos()===n+2,JSON.stringify(c.to));
+
+// A loose plug can be taken by all of it.
+const loose=C('k1',J('g1','out'),{loose:{x:330,y:330}});
+for(const [name,out] of [['the metal tip',-45],['the middle',0],['the grip',70]]){
+ await start(loose);a=await spot('k1','to',out);await p.mouse.click(...a);await wait(200);await p.mouse.move(700,700);await wait(200);if(out<0)await p.screenshot({path:'/tmp/picked.png'});
+ await p.keyboard.press('Delete');await wait(300);ok('a click on '+name+' picks it, and Delete removes it',await count()===0);
+ await start(loose);a=await spot('k1','to',out);await drag(a,by(a,60,40));c=(await cables()).k1;ok(name+' moves it',c&&c.to.loose&&c.to.loose.x!==330,JSON.stringify(c?.to))}
+const item=async text=>{const e=p.getByText(text,{exact:true});const n=await e.count();if(n)await e.first().click();await wait(400);return n===1};
+await start(loose);a=await spot('k1','to',-45);await p.mouse.click(...a,{button:'right'});ok('its menu removes it',await item('Remove cable')&&await count()===0);
+await start(loose,C('k2',J('e1','out'),{loose:{x:760,y:360}}));await p.mouse.click(60,740,{button:'right'});ok('all loose ones at once',await item('Remove 2 loose cables')&&await count()===0);
+await S(()=>t.mirror.step(true));await wait(300);ok('with one undo',await count()===2);
+
+// Another cable at a jack in use.
+await start(joined);a=await jack('g1:out',20);await p.keyboard.down('Shift');await drag(a,await jack('e2:in'));await p.keyboard.up('Shift');ok('Shift pulls another cable',await count()===2);
+await start(joined);a=await spot('k1','from',20);await p.mouse.click(...a,{button:'right'});ok('the menu has it',await item('Another cable from this jack'));await p.mouse.move(700,600);const to=await jack('e2:in');await p.mouse.move(...to,{steps:3});await p.mouse.click(...to);await wait(500);c=await cables();ok('and the next click plugs it in',Object.values(c).some(q=>q.to.block==='e2')&&c.k1.to.block==='e1',JSON.stringify(c));
+
+// The wireless module.
+await start(C('w1',J('g1','out'),{loose:{x:0,y:0}},{wireless:3}));const way=()=>S(()=>{t.survey();const q=t.list().find(q=>q.id==='w1');const v=t.view;return [(q.x+q.w/2-v.x)*v.scale,(q.y+q.h/2-v.y)*v.scale]});
+n=await undos();a=await spot0(18);async function spot0(out){return jack('g1:out',out)}
+await p.mouse.move(...a);await p.mouse.down();await p.mouse.move(...by(a,60,200),{steps:4});await wait(300);c=(await cables()).w1;ok('a module taken by its plug is off the air in the hand',!!c&&!!c.from.loose&&c.wireless===3,JSON.stringify(c));
+await p.mouse.up();await wait(400);c=(await cables()).w1;ok('it lies there, one step, same channel',!!c.from.loose&&c.wireless===3&&await undos()===n+1);
+await S(()=>t.mirror.step(true));await wait(400);c=(await cables()).w1;ok('one undo puts it back',c.from.block==='g1');
+await p.mouse.click(...await way());await wait(300);await p.keyboard.press('Delete');await wait(300);ok('a click and Delete remove it',await count()===0);
+
+// The network cable between an app and a mixer.
+await reset([B('i1','app-in','Band',0,40,{config:{channels:2}}),B('i2','app-in','Drums',0,40,{config:{channels:2},look:{unit:'i1',row:1}}),B('m1','mixer','Mixer',560,40,{strips:[{id:'a',name:''},{id:'b',name:''}],mixes:[{id:'main',name:'Main',channels:2}]}),B('m2','mixer','Mixer 2',560,900,{strips:[],mixes:[{id:'main',name:'Main',channels:2}]})]);await wait(600);
+await drag(await jack('i1:net'),await jack('m1:net'));ok('the network carries both',await count()===2,JSON.stringify(await cables()));
+const net=(side,out)=>spot('net i1 m1',side,out);const was=JSON.stringify(await cables());n=await undos();
+a=await net('to',20);await p.mouse.move(...a);await p.mouse.down();await p.mouse.move(...by(a,-60,-60),{steps:4});await wait(300);ok('nothing goes over it in the hand',await count()===0);
+await p.mouse.move(...a,{steps:3});await p.mouse.up();await wait(500);ok('back again as it was',JSON.stringify(await cables())===was&&await undos()===n);
+a=await net('to',20);await p.mouse.move(...a);await p.mouse.down();await p.mouse.move(...by(a,-60,-60),{steps:4});await wait(200);await p.keyboard.press('Escape');await wait(400);await p.mouse.up();ok('also with Escape',JSON.stringify(await cables())===was&&await undos()===n);
+await drag(await net('to',20),await jack('m2:net'));c=Object.values(await cables());ok('to another mixer',c.length===2&&c.every(q=>q.to.block==='m2')&&await undos()===n+1,JSON.stringify(c));
+await S(()=>t.mirror.step(true));await wait(400);ok('one undo',JSON.stringify(await cables())===was);
+await drag(await net('to',20),[60,760]);ok('put down, it is pulled',await count()===0&&await undos()===n+1);await S(()=>t.mirror.step(true));await wait(400);ok('one undo again',JSON.stringify(await cables())===was);
+await end()})();

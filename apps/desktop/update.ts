@@ -48,12 +48,40 @@ export function newer(a: string, b: string): boolean {
   return at >= 0 && left[at] > right[at];
 }
 
+/** What went wrong, for somebody who wants to know what to do about it. */
+export function explain(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  if (/net::ERR_|fetch failed|stopped answering|aborted/i.test(text)) return "Can't reach GitHub. Check the network, then look again.";
+  if (/GitHub answered (403|429)/.test(text)) return 'GitHub wants a pause. Try again in an hour.';
+  return text;
+}
+
+/** Gives up when nothing has come for so long, as after the computer slept. Without that a look would never end. */
+const PATIENCE = 30_000;
+function patient(ms: number) {
+  const control = new AbortController();
+  let timer: NodeJS.Timeout;
+  const heard = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => control.abort(new Error('GitHub stopped answering')), ms);
+  };
+  heard();
+  return { signal: control.signal, heard, done: () => clearTimeout(timer) };
+}
+
 /** The newest one that is complete, if it is newer than `than`. */
-export async function look(source: Source, than: string, get: typeof fetch): Promise<Release | undefined> {
-  const answer = await get(source.releases, { headers: { accept: 'application/vnd.github+json' } });
-  if (!answer.ok) throw new Error(`GitHub answered ${answer.status}`);
+export async function look(source: Source, than: string, get: typeof fetch, patience = PATIENCE): Promise<Release | undefined> {
+  const wait = patient(patience);
+  let all;
+  try {
+    const answer = await get(source.releases, { headers: { accept: 'application/vnd.github+json' }, signal: wait.signal });
+    if (!answer.ok) throw new Error(`GitHub answered ${answer.status}`);
+    all = await answer.json();
+  } finally {
+    wait.done();
+  }
   let best: Release | undefined;
-  for (const { tag_name, draft, prerelease, body, assets } of await answer.json()) {
+  for (const { tag_name, draft, prerelease, body, assets } of all) {
     const version = TAG.exec(tag_name)?.[1];
     if (!version || draft || prerelease || !newer(version, best?.version ?? than)) continue;
     const named = (name: string) => assets.find((asset: Asset) => asset.name === name);
@@ -99,14 +127,16 @@ export async function fetchRelease(
   get: typeof fetch,
   tell: (part: number) => void,
   checkProof = check,
+  patience = PATIENCE,
 ) {
   const { version, archive, proof } = release;
   const versions = join(folder, 'versions');
   const part = join(versions, `${version}.part`);
   await rm(part, { recursive: true, force: true });
   await mkdir(join(part, 'new'), { recursive: true });
+  const wait = patient(patience);
   try {
-    const answer = await get(archive.browser_download_url);
+    const answer = await get(archive.browser_download_url, { signal: wait.signal });
     if (!answer.ok || !answer.body) throw new Error(`GitHub answered ${answer.status}`);
     const file = join(part, 'archive');
     const out = await open(file, 'w');
@@ -114,6 +144,7 @@ export async function fetchRelease(
     let size = 0;
     try {
       for await (const piece of answer.body as unknown as AsyncIterable<Uint8Array>) {
+        wait.heard();
         size += piece.length;
         if (size > archive.size) throw new Error('It is larger than announced');
         hash.update(piece);
@@ -123,16 +154,19 @@ export async function fetchRelease(
     } finally {
       await out.close();
     }
-    const said = await get(proof.browser_download_url);
+    const said = await get(proof.browser_download_url, { signal: wait.signal });
     if (!said.ok) throw new Error(`GitHub answered ${said.status}`);
+    const words = await said.json();
+    wait.done();
     // Before anything in it is opened.
-    await checkProof(await said.json(), hash.digest('hex'), source.builder, join(folder, 'sigstore'));
+    await checkProof(words, hash.digest('hex'), source.builder, join(folder, 'sigstore'));
     await promisify(execFile)('tar', ['-xzf', file, '-C', join(part, 'new'), '--no-same-owner']);
     const inside = (await readFile(join(part, 'new/version'), 'utf8')).trim();
     if (inside !== version) throw new Error(`It is version ${inside} and not ${version}`);
     await rm(join(versions, version), { recursive: true, force: true });
     await rename(join(part, 'new'), join(versions, version));
   } finally {
+    wait.done();
     await rm(part, { recursive: true, force: true });
   }
 }
@@ -146,6 +180,10 @@ export async function waiting(folder: string, than: string): Promise<string | un
 }
 
 export const hasFailed = (folder: string, version: string) => existsSync(join(folder, 'failed', version));
+/** Somebody wants to try it again. */
+export async function forgive(folder: string, version: string) {
+  for (const what of ['failed', 'tried']) await rm(join(folder, what, version), { recursive: true, force: true });
+}
 export const hasWorked = (folder: string, version: string) => existsSync(join(folder, 'worked', version, 'core'));
 
 /** Removes what is older than `running`, except the one before it. */
