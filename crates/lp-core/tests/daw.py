@@ -75,6 +75,20 @@ def main():
         check('nothing waits in its place', outs(), [])
         app('live.out', '-p', path)
         check('it comes back', until(lambda: outs() == ['live.out:output_AUX2', 'live.out:output_AUX3']) or outs(), True)
+        # PipeWire marks the link that closes a circle, and never looks at it again. One
+        # that kept the mark without its circle has stopped all sound (`drop_stale`).
+        off_and_on = lambda value: core.edit(*[{'edit': 'setConfig', 'id': i, 'key': 'direct', 'value': value} for i in ('from', 'to')])
+        marked = lambda: [x for x in json.loads(sh('pw-dump')) if x['type'].endswith('Link') and x['info']['props'].get('link.feedback')]
+        off_and_on(None)
+        until(lambda: {a.split(':')[0] for a in outs() + into()} == {'LivePatch'})
+        core.edit({'edit': 'removeCable', 'id': '2'})
+        until(lambda: not into())
+        link('test_828_out:monitor_AUX5', 'test_828_in:input_AUX7')
+        core.edit(cable('2', 'in', 'to'), block('in2', 'hardware-in', 'In 2', device='test_828_in', channels=[8]))
+        check('a circle is marked', until(lambda: len(marked()) > 0), True)
+        off_and_on(True)
+        check('and the mark goes with the circle', until(lambda: not marked(), 6) or [x['info']['props'] for x in marked()], True)
+
         core.edit(*[{'edit': 'setConfig', 'id': i, 'key': 'direct', 'value': None} for i in ('from', 'to')])
         check('and back through us', until(lambda: {a.split(':')[0] for a in outs() + into()} == {'LivePatch'}) or outs() + into(), True)
         time.sleep(0.3)

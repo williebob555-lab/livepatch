@@ -224,8 +224,16 @@ the app's ports, counted from 1. `Welcome.apps` and `Event::Apps` list what runs
   that may click, since the sound moves to other links.
 - **The delay.** Out of the app, through us and back into it takes one cycle (256
   samples at 96 kHz, 2.7 ms), as with a plain link, because PipeWire breaks every
-  circle there. With a card on the way out and in it was three cycles through us and
-  two with `direct` on either side or both, besides what the card itself adds.
+  circle there. Out of simulated hardware and back in, it was two or three cycles
+  through us, and one or two with `direct`. Which one depends on the order in which
+  the links were made. A real card adds its own delay.
+- **A link can keep PipeWire's mark for a circle that is gone** (`link.feedback`).
+  PipeWire computes the ends of the link that closes a circle in reverse order, and
+  decides that only once, when the link is made. If the circle is opened and a longer
+  way between the same two is linked later, each node waits for another and all sound
+  stops for good, although every link says "active". Seen in 13 of 39 starts of an app
+  with `direct` and the outputs looped to the inputs. `Audio::drop_stale` makes such
+  a link anew, which interrupts it for a moment.
 - PipeASIO has 2 inputs and 2 outputs unless its settings say more, and the app takes
   a new number only when the driver is picked again.
 

@@ -78,6 +78,8 @@ pub enum Event {
     Lost(u32, Option<String>),
     /// A link that we made can carry sound now.
     Ready(u32),
+    /// PipeWire took a link that we made for the one that closes a circle.
+    Circle(u32),
     Running(bool),
     Failed(String),
     Disconnected(String),
@@ -273,6 +275,10 @@ struct Link {
     made: Made<pw::link::Link>,
     since: Instant,
     ready: bool,
+    /// It closed a circle when it was made.
+    circle: bool,
+    /// How often it was made anew because that circle was gone.
+    renewed: u8,
     _listener: pw::link::LinkListener,
 }
 
@@ -439,8 +445,9 @@ impl Audio {
                     hidden.remove(&id);
                 }
                 self.clock.take_if(|(of, ..)| *of == id);
-                self.wires.remove(&id);
-                return self.nodes.remove(&id).is_some() || self.ports.remove(&id).is_some();
+                // It may have been part of a circle that one of our links closed.
+                let circle = self.wires.remove(&id).is_some() && self.links.values().any(|link| link.circle);
+                return circle || self.nodes.remove(&id).is_some() || self.ports.remove(&id).is_some();
             }
             Event::Default { direction, chosen: true, name } => self.chosen[direction as usize] = name,
             Event::Default { direction, chosen: false, name } => self.now[direction as usize] = name,
@@ -470,6 +477,9 @@ impl Audio {
             }
             Event::Ready(number) => {
                 self.links.values_mut().filter(|l| l.made.number == number).for_each(|l| l.ready = true);
+            }
+            Event::Circle(number) => {
+                self.links.values_mut().filter(|l| l.made.number == number).for_each(|l| l.circle = true);
             }
             Event::Running(_) => {}
             Event::Failed(_) | Event::Disconnected(_) => return false,
@@ -1098,6 +1108,7 @@ impl Audio {
                 }
             }
         }
+        let renewed = if self.ready() { self.drop_stale() } else { BTreeMap::new() };
         for &link in &wanted {
             if !self.links.contains_key(&link) {
                 let of = vec![
@@ -1111,12 +1122,15 @@ impl Audio {
                         .object
                         .add_listener_local()
                         .info(move |info| {
+                            if info.props().and_then(|props| props.get("link.feedback")) == Some("true") {
+                                tell(Event::Circle(number));
+                            }
                             if matches!(info.state(), LinkState::Paused | LinkState::Active) {
                                 tell(Event::Ready(number));
                             }
                         })
                         .register();
-                    self.links.insert(link, Link { made, since: Instant::now(), ready: false, _listener: listener });
+                    self.links.insert(link, Link { made, since: Instant::now(), ready: false, circle: false, renewed: renewed.get(&link).copied().unwrap_or(0), _listener: listener });
                 }
             }
         }
@@ -1125,6 +1139,35 @@ impl Audio {
             let old: Vec<u32> = if self.retired().is_none() { self.retiring_ports() } else { Vec::new() };
             self.links.retain(|link, _| wanted.contains(link) || old.contains(&link.0) || old.contains(&link.1));
         }
+    }
+
+    /// Where links go round, PipeWire lets the last one of them wait a cycle, and
+    /// computes its two ends the other way round. It never looks at that again. So
+    /// once the circle is open, that order can contradict links made later: every
+    /// node waits for another, and all sound stops for good. Such a link goes here,
+    /// and is made anew. Says how often that was done to each.
+    fn drop_stale(&mut self) -> BTreeMap<(u32, u32), u8> {
+        if !self.links.values().any(|link| link.circle) {
+            return BTreeMap::new();
+        }
+        let node = |port: u32| self.ports.get(&port).map(|port| port.node);
+        let mut next: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for &(from, to) in self.wires.values() {
+            let (Some(from), Some(to)) = (node(from), node(to)) else { return BTreeMap::new() };
+            next.entry(from).or_default().insert(to);
+        }
+        let mut stale = BTreeMap::new();
+        for (&ports, link) in self.links.iter_mut().filter(|(_, link)| link.circle) {
+            let (Some(from), Some(to)) = (self.ports.get(&ports.0), self.ports.get(&ports.1)) else { continue };
+            if leads(&next, to.node, from.node) {
+                link.renewed = 0;
+            } else if link.renewed < 3 {
+                // PipeWire can know of a circle a moment before we do, but not for ever.
+                stale.insert(ports, link.renewed + 1);
+            }
+        }
+        self.links.retain(|ports, _| !stale.contains_key(ports));
+        stale
     }
 
     /// An app with sockets of its own also connects itself to the system's default
@@ -1179,6 +1222,20 @@ impl Audio {
             .register();
         Some(Made { number, of, _listener: listener, object })
     }
+}
+
+/// Whether one can get from here to there along these links.
+fn leads(next: &BTreeMap<u32, BTreeSet<u32>>, from: u32, to: u32) -> bool {
+    let (mut seen, mut open) = (BTreeSet::new(), vec![from]);
+    while let Some(at) = open.pop() {
+        if at == to {
+            return true;
+        }
+        if seen.insert(at) {
+            open.extend(next.get(&at).into_iter().flatten());
+        }
+    }
+    false
 }
 
 /// Connects for a moment, to undo what a core left behind. `each` gets everything
