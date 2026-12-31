@@ -2,24 +2,17 @@
 //! (`org.kde.kglobalaccel` on the session bus, in Plasma 6 a part of KWin), so they
 //! are also in its settings, and what somebody chose there stays. Without KDE there
 //! are none, and nothing else changes.
-//!
-//! On a thread of its own, since a bus can take its time.
 
+use crate::desktop::{Bus, Failed, Helper, Inbox, PATIENCE, came_or_went};
 use dbus::blocking::{Connection, Proxy};
-use dbus::channel::{BusType, Channel, MatchingReceiver};
-use dbus::message::MatchRule;
 use std::collections::BTreeMap;
-use std::io::{self, PipeReader, PipeWriter, Read, Write, pipe};
-use std::os::fd::{AsRawFd, RawFd};
-use std::sync::mpsc::{self, TryRecvError};
-use std::thread::{JoinHandle, spawn};
+use std::io;
 use std::time::{Duration, Instant};
 
 const SERVICE: &str = "org.kde.kglobalaccel";
 const INTERFACE: &str = "org.kde.KGlobalAccel";
 /// How KDE keeps us apart from others. Another one would lose the keys that somebody chose.
 const COMPONENT: &str = "livepatch";
-const PATIENCE: Duration = Duration::from_secs(2);
 /// A held key repeats on some systems. It counts once.
 const REPEAT: Duration = Duration::from_millis(700);
 
@@ -51,95 +44,46 @@ enum Order {
 }
 
 /// The keys work as long as this exists.
-pub struct Shortcuts {
-    orders: mpsc::Sender<Order>,
-    /// `None` ends it.
-    wake: Option<PipeWriter>,
-    thread: Option<JoinHandle<()>>,
-}
+pub struct Shortcuts(Helper<Order>);
 
 impl Shortcuts {
     pub fn start(tell: impl Fn(Told) + Send + 'static) -> io::Result<Self> {
-        let (mut woken, wake) = pipe()?;
-        let (orders, inbox) = mpsc::channel();
-        let thread = spawn(move || {
-            // Without a session bus there is no desktop either.
-            if let Err(why) = listen(&mut woken, &inbox, &tell) {
-                eprintln!("No keyboard shortcuts: {why}");
-            }
-        });
-        Ok(Self { orders, wake: Some(wake), thread: Some(thread) })
+        // Without a session bus there is no desktop either.
+        Helper::start("keyboard shortcuts", move |inbox| listen(inbox, &tell)).map(Self)
     }
 
     /// These have keys from now on, and no others.
     pub fn offer(&mut self, actions: Vec<Action>) {
-        self.order(Order::Offer(actions));
+        self.0.order(Order::Offer(actions));
     }
 
     /// Another key for one of them, or none when `keys` is empty.
     pub fn set(&mut self, action: String, keys: String) {
-        self.order(Order::Set(action, keys));
-    }
-
-    fn order(&mut self, order: Order) {
-        // It is only gone if the thread is.
-        let _ = self.orders.send(order);
-        let _ = self.wake.as_mut().map(|wake| wake.write_all(&[1]));
+        self.0.order(Order::Set(action, keys));
     }
 }
 
-impl Drop for Shortcuts {
-    fn drop(&mut self) {
-        self.wake = None;
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-fn listen(
-    woken: &mut PipeReader,
-    inbox: &mpsc::Receiver<Order>,
-    tell: &impl Fn(Told),
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut channel = Channel::get_private(BusType::Session)?;
-    channel.set_watch_enabled(true);
-    let bus = Connection::from(channel);
-    let (said, heard) = mpsc::channel();
+fn listen(inbox: &mut Inbox<Order>, tell: &impl Fn(Told)) -> Result<(), Failed> {
     // KWin comes after us at login, and may start again at any time.
-    let owner = MatchRule::new_signal("org.freedesktop.DBus", "NameOwnerChanged");
-    let owner = format!("{},arg0='{SERVICE}'", owner.match_str());
-    for rule in [owner, format!("type='signal',sender='{SERVICE}'")] {
-        bus.add_match_no_cb(&rule)?;
-    }
-    bus.start_receive(MatchRule::new().with_type(dbus::MessageType::Signal), Box::new(move |message, _| {
-        let _ = said.send(message);
-        true
-    }));
-    let bus_fd = bus.channel().watch().fd;
-    let kde = bus.with_proxy(SERVICE, "/kglobalaccel", PATIENCE);
+    let bus = Bus::open(SERVICE)?;
+    let kde = bus.bus.with_proxy(SERVICE, "/kglobalaccel", PATIENCE);
     let mut keys = Keys { kde, actions: Vec::new(), active: BTreeMap::new() };
-    let mut there = has_owner(&bus);
+    let mut there = bus.has_owner(SERVICE);
     let mut held: Option<(String, Instant)> = None;
     loop {
         let before = keys.active.clone();
-        loop {
-            match inbox.try_recv() {
-                Ok(Order::Offer(actions)) => keys.offer(actions, there),
-                Ok(Order::Set(action, wanted)) if there => keys.set(&action, &wanted),
-                Ok(Order::Set(..)) => {}
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+        for order in inbox.orders() {
+            match order {
+                Order::Offer(actions) => keys.offer(actions, there),
+                Order::Set(action, wanted) if there => keys.set(&action, &wanted),
+                Order::Set(..) => {}
             }
         }
-        while bus.process(Duration::ZERO)? {}
-        while let Ok(message) = heard.try_recv() {
+        while let Some(message) = bus.next()? {
             match message.member().as_deref() {
                 Some("NameOwnerChanged") => {
-                    let Ok((name, _, owner)) = message.read3::<String, String, String>() else { continue };
-                    if name != SERVICE {
-                        continue;
-                    }
-                    there = !owner.is_empty();
+                    let Some(now) = came_or_went(&message, SERVICE) else { continue };
+                    there = now;
                     keys.active.clear();
                     let actions = std::mem::take(&mut keys.actions);
                     keys.offer(actions, there);
@@ -174,23 +118,12 @@ fn listen(
         if keys.active != before {
             tell(Told::Keys(keys.active.clone()));
         }
-        if !bus.channel().is_connected() {
-            return Err("the session bus is gone".into());
-        }
-        // What came in while something was asked is in the queue already.
-        let said = wait([woken.as_raw_fd(), bus_fd]);
-        if said[0] && woken.read(&mut [0; 64])? == 0 {
+        if !inbox.wait(Some(&bus))? {
             // Other apps get the keys while we are away. KDE remembers which they were.
             keys.offer(Vec::new(), there);
             return Ok(());
         }
     }
-}
-
-fn has_owner(bus: &Connection) -> bool {
-    let dbus = bus.with_proxy("org.freedesktop.DBus", "/org/freedesktop/DBus", PATIENCE);
-    let has: Result<(bool,), _> = dbus.method_call("org.freedesktop.DBus", "NameHasOwner", (SERVICE,));
-    has.is_ok_and(|(has,)| has)
 }
 
 struct Keys<'a> {
@@ -303,14 +236,6 @@ fn text(keys: &[(Vec<i32>,)]) -> String {
         None => u32::try_from(key).ok().and_then(char::from_u32).map_or("?".into(), String::from),
     };
     modifiers.chain([name]).collect::<Vec<_>>().join("+")
-}
-
-/// Waits until one of them has something to say, and says which.
-fn wait<const N: usize>(fds: [RawFd; N]) -> [bool; N] {
-    let mut polls = fds.map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
-    // SAFETY: as many as the array has.
-    unsafe { libc::poll(polls.as_mut_ptr(), N as libc::nfds_t, -1) };
-    polls.map(|poll| poll.revents != 0)
 }
 
 #[cfg(test)]
