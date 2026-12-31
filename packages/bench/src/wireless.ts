@@ -6,7 +6,7 @@ import type { Block, Cable, Edit, Jack, Loose } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
 import { piece, word, type End, type Piece } from './gear.ts';
-import { isUnit } from './unit.ts';
+import { isUnit, targetName } from './unit.ts';
 
 export const WIRELESS = 'wireless';
 export const isPack = (p: { kind: string }) => p.kind === WIRELESS;
@@ -18,11 +18,12 @@ export const colorOf = (channel: number): Rgb => COLORS[(channel - 1) % COLORS.l
 const css = (c: Rgb) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')})`;
 
 const isSet = (c: Cable) => (c.look as { set?: boolean } | null | undefined)?.set === true;
-/** The jack that a module is in, and what it does there. */
-function plugOf(c: Cable): { jack: Jack; way: 'sends' | 'gets' } | null {
+/** The jack or the parameter that a module is in, and what it does there. */
+function plugOf(c: Cable): { jack: Jack | Moved; way: 'sends' | 'gets' } | null {
   if ('port' in c.from) return { jack: c.from, way: 'sends' };
-  return 'port' in c.to ? { jack: c.to, way: 'gets' } : null;
+  return 'block' in c.to ? { jack: c.to, way: 'gets' } : null;
 }
+type Moved = Extract<Cable['to'], { param: string }>;
 export interface Module {
   id: string;
   channel: number;
@@ -46,7 +47,7 @@ export function nextChannel(m: Mirror, way: 'sends' | 'gets' | null, self = ''):
 /** Plugs a module in, pulls it out, or makes a new one. It keeps its channel once somebody chose it, or shares it, or when it was only just `pulled`. */
 export function put(m: Mirror, id: string, to: Jack | Loose, output: boolean, pulled = false): Edit[] {
   const old = m.patch.cables[id];
-  const way = 'port' in to ? (output ? 'sends' : 'gets') : null;
+  const way = 'block' in to ? (output ? 'sends' : 'gets') : null;
   // The end that is not in the jack has no place of its own.
   const free: Loose = { loose: { x: 0, y: 0 } };
   const ends = way === 'sends' ? { from: to, to: free } : { from: way ? free : (to as Loose), to };
@@ -90,15 +91,19 @@ export function buildPack(p: Piece, channel: number, way: 'sends' | 'gets' | nul
   p.meters.push(dx ? { id: 'air', x: mx - 3, y: my - 12, w: 6, h: 24, upright: true, step: 6 } : { id: 'air', x: mx - 12, y: my - 3, w: 24, h: 6, upright: false, step: 6 });
 }
 /** The module as a piece of gear. Without an `end` to stand on it lies there by itself. */
-export function packPiece(m: Mirror, id: string, channel: number, on: { end: End; output: boolean; wide?: number } | null, lies = { x: 0, y: 0 }): Piece {
+export function packPiece(m: Mirror, id: string, channel: number, on: { end: End; output: boolean; base?: number; wide?: number } | null, lies = { x: 0, y: 0 }): Piece {
   const block: Block = { kind: WIRELESS, name: 'Wireless', at: on ? onJack(on.end) : lies, config: { channel, ...(on ? { way: on.output ? 'sends' : 'gets', dx: on.end.dx, dy: on.end.dy, wide: m.wide.get(id) ?? on.wide ?? 1 } : {}) } };
-  return { ...piece(m, id, [[id, block]]), blocks: [], names: new Map() };
+  const p = { ...piece(m, id, [[id, block]]), blocks: [], names: new Map() };
+  if (on?.base !== undefined && p.pack) p.pack.base = on.base;
+  return p;
 }
 
 /** What a person calls the jack that a module is in. */
-export function jackText(m: Mirror, { block, port }: Jack): string {
-  const b = m.patch.blocks[block];
+export function jackText(m: Mirror, jack: Jack | Moved): string {
+  const b = m.patch.blocks[jack.block];
   if (!b) return '';
+  if ('param' in jack) return `${b.name}, ${targetName(m, jack)}`;
+  const { port } = jack;
   if (isUnit(b.kind)) return `${b.name}, ${m.patch.blocks[port]?.name ?? port}`;
   const [, part, id] = port.match(/^(strip|mix)\.([^/]+)\//) ?? [];
   const i = b.strips?.findIndex((s) => s.id === id) ?? -1;

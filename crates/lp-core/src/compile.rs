@@ -187,8 +187,8 @@ pub fn compile(
     }
     for (id, cable) in &patch.cables {
         let heard = cable.wireless.filter(|channel| air.contains(channel)).map(air_node);
-        if let (Some(air), Target::Jack(jack)) = (&heard, &cable.to) {
-            if let Some(to) = input(patch, kinds, &nodes_of, jack) {
+        if let (Some(air), Target::Jack(_) | Target::Param { .. }) = (&heard, &cable.to) {
+            if let Some(to) = end(patch, kinds, &nodes_of, cable) {
                 wiring.edges.insert(cable_edge(id), Edge { from: (air.clone(), 0), to, may_lag: true });
             }
             continue;
@@ -209,13 +209,9 @@ pub fn compile(
                     continue;
                 }
             },
-            Target::Jack(jack) => {
-                let Some(to) = input(patch, kinds, &nodes_of, jack) else { continue };
+            _ => {
+                let Some(to) = end(patch, kinds, &nodes_of, cable) else { continue };
                 to
-            }
-            Target::Param { block, param } => {
-                let Some((node, index)) = param_place(patch, kinds, block, param) else { continue };
-                End::Param { node, param: index, sway: sway(patch, kinds, cable) }
             }
         };
         wiring.edges.insert(cable_edge(id), Edge { from, to, may_lag: true });
@@ -249,6 +245,18 @@ fn direct(patch: &Patch, wiring: &Wiring, endpoints: &BTreeMap<String, (BlockId,
     all
 }
 
+/// Where a cable ends in the wiring, unless its end is loose.
+fn end(patch: &Patch, kinds: &Kinds, nodes_of: &HashMap<&str, String>, cable: &Cable) -> Option<End> {
+    match &cable.to {
+        Target::Jack(jack) => input(patch, kinds, nodes_of, jack),
+        Target::Param { block, param } => {
+            let (node, index) = param_place(patch, kinds, block, param)?;
+            Some(End::Param { node, param: index, sway: sway(patch, kinds, cable) })
+        }
+        Target::Loose(_) => None,
+    }
+}
+
 /// Where a cable into this jack ends in the wiring.
 fn input(patch: &Patch, kinds: &Kinds, nodes_of: &HashMap<&str, String>, jack: &Jack) -> Option<End> {
     let (block, text) = inner(patch, jack);
@@ -277,9 +285,12 @@ fn inner<'a>(patch: &Patch, jack: &'a Jack) -> (&'a str, &'a str) {
     }
 }
 
+/// How far CV of 1 (10 V) would move a switch: a little over half of its travel for each volt.
+const SWITCHED: f32 = 5.05;
+
 /// How the CV of a cable moves the parameter at its end.
 pub fn sway(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Sway {
-    let amount = cable.amount.unwrap_or(1.0) as f32;
+    let mut amount = cable.amount.unwrap_or(1.0) as f32;
     let spec = match &cable.to {
         Target::Param { block, param } => patch.blocks.get(block).and_then(|b| find_param(kinds, b, param)),
         _ => None,
@@ -288,6 +299,10 @@ pub fn sway(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Sway {
         (Some(spec), Some(value)) => spec.to_travel(value) as f32,
         _ => none,
     };
+    // A switch turns at half of its travel. Any amount gets it there with 1 V, as for a gate.
+    if spec.is_some_and(|spec| spec.unit == Unit::Switch) && amount != 0.0 {
+        amount = SWITCHED.copysign(amount);
+    }
     let free = Sway::by(amount);
     Sway { amount, lowest: limit(cable.lowest, free.lowest), highest: limit(cable.highest, free.highest) }
 }

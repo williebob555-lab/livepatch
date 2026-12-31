@@ -510,7 +510,8 @@ impl Service {
                 let channels = wire.channels as u32;
                 layout.cables.push(CableChannels { cable: id.clone(), channels, closes_loop: wire.lags });
             }
-            if let (Source::Jack(_), Target::Param { block, param }) = (&cable.from, &cable.to) {
+            // Also with a wireless module, which has no jack at its other end.
+            if let (true, Target::Param { block, param }) = (cable.from.jack().is_some() || cable.wireless.is_some(), &cable.to) {
                 let place = ParamPlace { block: block.clone(), param: param.clone() };
                 if !layout.params.contains(&place) {
                     layout.params.push(place);

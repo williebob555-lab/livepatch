@@ -638,7 +638,6 @@ fn check_wireless(cable: &Cable) -> Result<(), Problem> {
         Some(channel) if !(1..=Cable::WIRELESS).contains(&channel) => {
             Err(invalid(format!("The wireless channels go from 1 to {}.", Cable::WIRELESS)))
         }
-        Some(_) if matches!(cable.to, Target::Param { .. }) => Err(invalid("A wireless module goes into a jack.")),
         Some(_) if cable.from.jack().is_some() && cable.to.block().is_some() => {
             Err(invalid("A wireless module is plugged into one jack."))
         }

@@ -144,6 +144,7 @@ pub struct Cable {
     pub to: Target,
     /// Only for a cable that ends at a parameter: how far full CV moves it, as
     /// a share of its travel. Negative turns the movement around.
+    /// A switch only takes the sign of it: it turns at 1 V.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub amount: Option<f64>,
@@ -157,7 +158,7 @@ pub struct Cable {
     pub highest: Option<f64>,
     /// It is no cable but a wireless module, and this is its channel, from 1 to
     /// [`Cable::WIRELESS`]. It is plugged in with one end at most, and that says
-    /// what it does: in an output it sends, in an input it receives. Everything
+    /// what it does: in an output it sends, in an input or at a parameter it receives. Everything
     /// that is sent on a channel arrives at all who receive it, whatever group
     /// they are in. The other end is where it lies while it is not plugged in.
     #[serde(default, skip_serializing_if = "Option::is_none")]

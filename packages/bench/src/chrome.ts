@@ -1,6 +1,7 @@
 /* Everything on the bench that is text and buttons: the bar, lists, menus and names being typed. */
 import { LOOKS } from '@livepatch/gear';
 import { KINDS } from './gear.ts';
+import { CV_STYLE } from './cv.ts';
 import { MIXER_STYLE } from './mixer.ts';
 import { isPortal } from './unit.ts';
 import { STYLE } from './style.ts';
@@ -36,7 +37,7 @@ export class Chrome {
     const more = el('button', { className: 'lp-main', textContent: '+ Add block', title: 'A' });
     more.onclick = () => this.blocks();
     this.empty = el('div', { className: 'lp-empty', hidden: true }, el('p', { textContent: 'The bench is empty. While LivePatch is on, apps are only heard through a cable to an output.' }), this.start);
-    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.way, this.status)] : [this.way]), this.empty, this.said);
+    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE + CV_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.way, this.status)] : [this.way]), this.empty, this.said);
     host.append(this.root);
   }
   tell(text: string, bad: boolean): void {

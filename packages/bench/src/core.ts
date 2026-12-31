@@ -261,11 +261,15 @@ export class Mirror {
   reading(block: string): number {
     return this.levels[this.index.readings.get(block) ?? -1] ?? NaN;
   }
+  /** Where a parameter stands with its CV, as travel. NaN when none moves it, or while nothing sounds. */
+  moved(block: string, param: string): number {
+    return this.levels[this.index.params.get(`${block} ${param}`) ?? -1] ?? NaN;
+  }
   kind(id: string) {
     return this.catalog.kinds.find((k) => k.id === id);
   }
 }
-const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit === 'setLook' ? `${e.id} look` : e.edit);
+const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit === 'setLook' ? `${e.id} look` : e.edit === 'setAmount' ? `${e.id} amount` : e.edit);
 
 /** How the sound is doing, in a line. */
 export function condition(m: Mirror): { text: string; bad: boolean } {

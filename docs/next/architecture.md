@@ -114,8 +114,18 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   pulling the cable and plugging it in again puts every sound back in its place.
 - **Any parameter takes CV.** A cable may end at a jack or at a parameter
   (`{ block, param }`), and `amount` is how far it moves it. No parameter needs a
-  jack to be controllable. How a cable reaches a knob on the screen is a question
-  for the interface.
+  jack to be controllable. A switch turns at 1 V, whatever the amount, and only its
+  sign counts: above 0 the CV switches it on, below 0 off. An LFO swings 5 V to both
+  sides, so at half its travel, as for a knob, it would never have turned one.
+- **CV on the bench** (`bench/src/cv.ts`). A cable let go over a knob, fader or
+  switch goes into its parameter. The control then has a small jack beside it, on the
+  side that the cable comes from. In the code that is a jack called
+  `<block>:=<param>`, which exists only as long as something is plugged in. The
+  control keeps the value set by hand. The line around it is how far the CV can take
+  it, and the dot is where it is now (`Mirror.moved`, from the levels). A new cable
+  gets an amount of 0.5, and -0.5 on a switch that is on. A parameter without a
+  control in sight (a folded row, a level in a mix that the faders don't show, the
+  inside of a custom block) has a grey cable to the nearest thing that stands for it.
 - **Strips and modules.** A kind with `strip` has channel strips that can be
   added and removed. A module dropped into it appears in every strip with its own
   values: `strip.a/mod.eq1/low`. The order of `modules` is the order of the sound.
@@ -153,7 +163,7 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   one on every press, and the metal of a loose plug could not be taken.
   `packages/bench/tests/plugs.js` tests this.
 - **A wireless module is a cable with a channel** (`wireless`, 1 to 32) and at
-  most one end in a jack: `from` a jack it sends, `to` a jack it gets. Its other
+  most one end in a jack: `from` a jack it sends, `to` a jack or a parameter it gets. Its other
   end is loose, and says where the module lies while it is in no jack. For each
   channel with somebody on both sides the compiler adds one node that passes
   everything on (`wireless N`), so any number may send and get, on any level of
@@ -161,8 +171,9 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   channels the core knows (`wireless`), and an interface that finds 0 there, from
   an older core, offers no modules. The interface's part is `bench/src/wireless.ts`
   and draws each module as a piece of its own without blocks. On a jack in a
-  face it is a round cap (`CAP`), so that it covers no neighbour. Its plug has the
-  bands and rings of its jack's width, as the plugs of cables have.
+  face, and on a knob, fader or switch, it is a round cap (`CAP`), so that it covers
+  no neighbour. Its plug has the bands and rings of its jack's width, as the plugs of
+  cables have.
 - **CV limits.** `lowest` and `highest` on a cable are the values, in the
   parameter's own unit, that it may not move the parameter beyond.
 - **Wide mixes.** A mix has 1 to 64 channels. `routes` in a strip says to which of
