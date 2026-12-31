@@ -36,6 +36,7 @@ k=await ctl('u','s1');await p.mouse.click(...k);await p.waitForTimeout(1000);ok(
 k=await ctl('u','pedal');await drag(k,[k[0],k[1]+80]);let v=(await pt()).blocks[comp].params.threshold;ok('pedal moves it',v<-1,v);await key('Control+z');ok('one undo',(await pt()).blocks[comp].params?.threshold===undefined);
 k=await ctl('u','k1');await p.mouse.click(...k);await p.waitForTimeout(200);await p.click('.lp-list button:has-text("Ratio")');await p.waitForTimeout(250);await p.click('.lp-list button:has-text("Attack")');await p.waitForTimeout(250);await key('Escape');
 await drag(await ctl('u','k1'),[k[0],k[1]-50]);q=(await pt()).blocks[comp].params;ok('one knob, two settings',q.ratio>4&&q.attack!==undefined,JSON.stringify(q));
+await p.mouse.click(...await ctl('u','k1'),{button:'right'});await p.click('text=Ratio: type a value');await p.keyboard.press('Control+a');await p.keyboard.type('20');await key('Enter');q=(await pt()).blocks[comp].params;ok('a typed value turns both',q.ratio===20&&q.attack===0.1,JSON.stringify(q));
 await p.mouse.dblclick(...await ctl('u','k1'));await p.waitForTimeout(300);ok('double click resets both',(await pt()).blocks[comp].params.ratio===undefined&&(await pt()).blocks[comp].params.attack===undefined);
 await p.mouse.click(...await ctl('u','next'));await p.waitForTimeout(1500);console.log(JSON.stringify((await pt()).blocks.u.look),await S(()=>[...t.list().find(q=>q.id==='u').actions.keys()].join()));ok('page 2 has free knobs',await S(()=>t.list().find(q=>q.id==='u').actions.get('k6').does)==='tie');
 // rename at the jack
