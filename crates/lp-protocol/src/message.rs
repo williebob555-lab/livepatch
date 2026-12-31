@@ -41,6 +41,11 @@ pub enum Command {
         #[ts(optional)]
         seconds: Option<f32>,
     },
+    /// Gives one of the shortcuts in [`Answer::Welcome`] another key, such as
+    /// `Meta+Ctrl+1` or `F13`, or none when `keys` is empty. Answered with
+    /// [`Answer::Done`]. When it has the key, [`Event::Shortcuts`] says so. When
+    /// another app has that key already, nothing changes and nothing is said.
+    SetShortcut { action: String, keys: String },
     /// Another patch in place of this one, also one from an older version.
     /// Answered with [`Answer::Loaded`].
     Load { patch: Patch },
@@ -73,6 +78,8 @@ pub enum Answer {
         settings: Settings,
         devices: Vec<Device>,
         cards: Vec<Card>,
+        #[serde(default)]
+        shortcuts: Vec<Shortcut>,
         status: Status,
         layout: LevelsLayout,
     },
@@ -137,6 +144,8 @@ pub enum Event {
     Devices { devices: Vec<Device> },
     /// The sound cards that are there, sorted by name.
     Cards { cards: Vec<Card> },
+    /// Which keys recall a scene in every app.
+    Shortcuts { shortcuts: Vec<Shortcut> },
     Status { status: Status },
     /// What the numbers in the next frames of levels mean.
     Layout { layout: LevelsLayout },
@@ -164,6 +173,18 @@ pub struct Card {
     pub taken: bool,
     /// Samples per second that it can do. Empty for one that LivePatch never had.
     pub rates: Vec<u32>,
+}
+
+/// A key that works in every app. There are none without KDE, and without a scene.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Shortcut {
+    /// `scene-1` for the first key of the mixer, `next` or `previous`.
+    pub action: String,
+    /// The mixer whose scenes it recalls: the one with `keys` in its config, or
+    /// else the first with a scene.
+    pub mixer: BlockId,
+    /// Such as `Meta+Ctrl+1`. Empty: it has no key.
+    pub keys: String,
 }
 
 /// Hardware that PipeWire knows, with all its channels. Never our own devices.

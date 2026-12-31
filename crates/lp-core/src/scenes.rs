@@ -4,6 +4,7 @@
 
 use crate::document::{find_param, path, problem};
 use crate::kinds::Kinds;
+use crate::shortcuts::Action;
 use lp_protocol::*;
 use serde_json::{Map, Value};
 
@@ -16,6 +17,28 @@ fn stored(block: &Block) -> Vec<(usize, &Map<String, Value>)> {
 
 pub fn has_scenes(block: &Block) -> bool {
     !stored(block).is_empty()
+}
+
+/// The mixer that the keyboard shortcuts are for: the one with `keys` in its config,
+/// or else the first with a scene.
+pub fn for_keys(patch: &Patch) -> Option<(&BlockId, &Block)> {
+    let mut mixers = patch.blocks.iter().filter(|(_, block)| has_scenes(block));
+    let chosen = mixers.clone().find(|(_, block)| block.config.get("keys").and_then(Value::as_bool) == Some(true));
+    chosen.or_else(|| mixers.next())
+}
+
+/// What can have a shortcut: every scene of that mixer, and from one to another.
+pub fn actions(patch: &Patch) -> Vec<Action> {
+    let Some((_, block)) = for_keys(patch) else { return Vec::new() };
+    let scenes = stored(block).into_iter().map(|(key, scene)| {
+        let name = scene.get("name").and_then(Value::as_str).unwrap_or_default();
+        let usual = format!("Scene {}", key + 1);
+        let title = if name.is_empty() || name == usual { usual } else { format!("{usual}: {name}") };
+        Action { id: format!("scene-{}", key + 1), title, usual: format!("Meta+Ctrl+{}", key + 1) }
+    });
+    let steps = [("next", "Next scene", "Meta+Ctrl+PgDown"), ("previous", "Previous scene", "Meta+Ctrl+PgUp")];
+    let steps = steps.map(|(id, title, usual)| Action { id: id.into(), title: title.into(), usual: usual.into() });
+    scenes.chain(steps).collect()
 }
 
 /// What a scene changes. It leaves alone what it does not mention, solo, and the

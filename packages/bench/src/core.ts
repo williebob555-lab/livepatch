@@ -1,4 +1,4 @@
-import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Status } from '@livepatch/protocol';
+import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Shortcut, type Status } from '@livepatch/protocol';
 import { TRAVEL_SECONDS } from './motors.ts';
 
 export const newId = (letter: string) => letter + Math.random().toString(36).slice(2, 9);
@@ -10,6 +10,8 @@ export class Mirror {
   devices: Device[] = [];
   /** The sound cards. Empty with a core that can't share them out yet. */
   cards: Card[] = [];
+  /** Keys that work in every app. None without KDE, or with an older core. */
+  shortcuts: Shortcut[] = [];
   status: Status | null = null;
   settings: Settings = { rate: null, quantum: null, leave: [] };
   up = false;
@@ -44,7 +46,7 @@ export class Mirror {
       try {
         const w = await this.core.request({ command: 'hello', protocol: PROTOCOL });
         if (w.answer !== 'welcome') return;
-        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, cards: w.cards ?? [], status: w.status, settings: w.settings, revision: w.revision });
+        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, cards: w.cards ?? [], shortcuts: w.shortcuts ?? [], status: w.status, settings: w.settings, revision: w.revision });
         this.undos = [];
         this.redos = [];
         this.arrange(w.layout);
@@ -83,6 +85,9 @@ export class Mirror {
     } else if (e.event === 'cards') {
       this.cards = e.cards;
       this.changed('settings');
+    } else if (e.event === 'shortcuts') {
+      this.shortcuts = e.shortcuts;
+      this.changed('patch');
     } else if (e.event === 'status') {
       this.status = e.status;
       this.changed('status');
@@ -168,6 +173,20 @@ export class Mirror {
       this.undos.push(held.undo);
       this.redos = [];
     }
+  }
+  /** Another key for a shortcut, or none. */
+  async setShortcut(action: string, keys: string): Promise<void> {
+    try {
+      await this.core.request({ command: 'setShortcut', action, keys });
+    } catch (e) {
+      return this.fail(e);
+    }
+    // The core says nothing when KDE does not give it.
+    for (let i = 0; i < 20; i++) {
+      if (this.shortcuts.find((s) => s.action === action)?.keys === keys) return;
+      await new Promise((go) => setTimeout(go, 50));
+    }
+    this.failed(`${keys} is already used by something else.`);
   }
   async set(settings: Partial<Settings>): Promise<void> {
     const before = this.settings;

@@ -3,7 +3,7 @@
 
 export const PROTOCOL = 3;
 
-export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, cards: Array<Card>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "done" };
+export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, cards: Array<Card>, shortcuts: Array<Shortcut>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "done" };
 
 /**
  * A knob, key or pad of a MIDI controller that turns a parameter. Nothing
@@ -157,7 +157,7 @@ export type Event = { "event": "edited", revision: number, edits: Array<Edit>, p
 /**
  * How long the parameters are on their way, see [`Command::Edit`].
  */
-seconds?: number, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "cards", cards: Array<Card>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
+seconds?: number, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "devices", devices: Array<Device>, } | { "event": "cards", cards: Array<Card>, } | { "event": "shortcuts", shortcuts: Array<Shortcut>, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
 
 export type Jack = { block: string, 
 /**
@@ -284,7 +284,7 @@ export type Reply = { id: number, ok: Answer, } | { id: number, error: Problem, 
 /**
  * From the interface. The core answers every request with one [`Reply`].
  */
-export type Request = { id: number, } & ({ "command": "hello", protocol: number, } | { "command": "edit", edits: Array<Edit>, seconds?: number, } | { "command": "recallScene", block: string, scene: string, seconds?: number, } | { "command": "load", patch: Patch, } | { "command": "setSettings", settings: Settings, } | { "command": "levels" } | { "command": "quit" });
+export type Request = { id: number, } & ({ "command": "hello", protocol: number, } | { "command": "edit", edits: Array<Edit>, seconds?: number, } | { "command": "recallScene", block: string, scene: string, seconds?: number, } | { "command": "setShortcut", action: string, keys: string, } | { "command": "load", patch: Patch, } | { "command": "setSettings", settings: Settings, } | { "command": "levels" } | { "command": "quit" });
 
 export type Settings = { 
 /**
@@ -300,6 +300,24 @@ quantum: number | null,
  * other apps. It takes all others for itself.
  */
 leave: Array<string>, };
+
+/**
+ * A key that works in every app. There are none without KDE, and without a scene.
+ */
+export type Shortcut = { 
+/**
+ * `scene-1` for the first key of the mixer, `next` or `previous`.
+ */
+action: string, 
+/**
+ * The mixer whose scenes it recalls: the one with `keys` in its config, or
+ * else the first with a scene.
+ */
+mixer: string, 
+/**
+ * Such as `Meta+Ctrl+1`. Empty: it has no key.
+ */
+keys: string, };
 
 /**
  * Audio and CV are the same samples to the core, and go into each other's
