@@ -132,8 +132,8 @@ export class Chrome {
     this.closed = closed;
   }
   /** Lets a name be typed where it stands. Without a name it goes back to the `usual` one, if there is one. */
-  rename(name: string, box: { x: number; y: number; w: number; h: number }, usual: string | null, done: (name: string) => void): void {
-    const field = el('input', { className: 'lp-name', value: name, maxLength: 60, ariaLabel: 'Name', placeholder: usual ?? '', spellcheck: false });
+  rename(name: string, box: { x: number; y: number; w: number; h: number }, usual: string | null, done: (name: string) => void, label = 'Name'): void {
+    const field = el('input', { className: 'lp-name', value: name, maxLength: 60, ariaLabel: label, placeholder: usual ?? '', spellcheck: false });
     Object.assign(field.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
     this.show(field);
     let over = false;

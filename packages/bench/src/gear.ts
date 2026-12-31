@@ -3,6 +3,7 @@ import { dress, edge, formOf, FADER, GRID, holds, LOOKS, rgb, trace, type Area, 
 import { toTravel, type Block, type Device, type Edit, type Param, type Source, type Target } from '@livepatch/protocol';
 import type { Room } from './block-settings.ts';
 import type { Mirror } from './core.ts';
+import { nameOfScene } from './scenes.ts';
 import { buildMixer, mixerSettings } from './mixer.ts';
 
 /** The eight blocks, in the order of the list to add from. */
@@ -61,14 +62,17 @@ export interface Name {
   strip?: string;
   mix?: string;
   title?: true;
+  /** Which scene of a mixer, from 0. */
+  scene?: number;
   label?: { id: string; usual: string };
 }
 /** What a name is now, how to change it, and what stands there without one. That is null where there has to be one. */
-export function nameOf(m: Mirror, p: Piece, { block, strip, mix, title, label }: Name): { now: string; usual: string | null; edits(name: string): Edit[] } {
+export function nameOf(m: Mirror, p: Piece, { block, strip, mix, title, label, scene }: Name): { now: string; usual: string | null; edits(name: string): Edit[] } {
   const b = m.patch.blocks[block]!;
   const looks = (change: (look: Look) => Look): Edit[] => p.blocks.map((id) => ({ edit: 'setLook', id, look: change(lookOf(m.patch.blocks[id]!)) }));
   if (strip) return { now: b.strips?.find((s) => s.id === strip)?.name ?? '', usual: p.words.find((w) => w.names === strip)?.text ?? '', edits: (name) => [{ edit: 'renameStrip', id: block, strip, name }] };
   if (mix) return { now: b.mixes?.find((q) => q.id === mix)?.name ?? '', usual: null, edits: (name) => [{ edit: 'renameMix', id: block, mix, name }] };
+  if (scene !== undefined) return nameOfScene(block, b, scene);
   if (title) {
     const usual = KINDS[b.kind]!.title;
     return { now: titleOf(b), usual, edits: (name) => looks(({ title: _, ...look }) => (name && name !== usual ? { ...look, title: name } : look)) };
@@ -95,8 +99,8 @@ export type Action =
   | { does: 'param'; block: string; param: string; spec: Param }
   /** Opens the settings of the piece, for the 828 at this jack. */
   | { does: 'settings'; block?: string }
-  /** Changes what the piece shows, and nothing in the patch. */
-  | { does: 'view'; go(): void };
+  /** Something else that a key does. `room` makes room for a piece that gets bigger. */
+  | { does: 'view'; go(room: Room): void };
 export interface Piece extends Gear {
   kind: string;
   blocks: string[];
@@ -183,7 +187,9 @@ export function wideOf(m: Mirror, jack: string): number | undefined {
   const strip = b.kind === 'mixer' ? port : null;
   const at = (q: Source | Target) => 'port' in q && q.block === id && (strip === null || q.port === strip);
   const cables = Object.entries(m.patch.cables);
-  const into = cables.filter(([, c]) => at(c.to));
+  // A direct out has what goes into its channel.
+  const inlet = strip?.endsWith('/out') ? strip.replace(/out$/, 'in') : strip;
+  const into = cables.filter(([, { to }]) => 'port' in to && to.block === id && (strip === null || to.port === inlet));
   const wide = Math.max(0, ...(into.length ? into : cables.filter(([, c]) => at(c.from))).map(([k]) => m.wide.get(k) ?? 0));
   return wide || undefined;
 }
