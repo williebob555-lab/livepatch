@@ -122,6 +122,9 @@ generates its controls from it. Values travel in the parameter's own unit, and
 - An edit with `seconds` lets its parameters travel, for the presets of a mixer.
   The audio thread moves them (`Way` in `lp-graph/src/params.rs`), so it goes on
   without a window, and a knob that is grabbed meanwhile leaves the others alone.
+- **What the Mixer keeps in its `config`:** `scenes` (one for each key, null for an
+  empty one), `safe` (ids of strips that no scene changes) and `direct` (ids of
+  strips whose direct output has a jack on the face).
 - `strip.<id>/out` is a direct output: behind the gain and the modules, in front of
   pan, mute, solo and all levels. It is the strip's last node, so without a cable
   it does not exist for the audio thread.
@@ -221,6 +224,12 @@ While the core runs, nobody else has the sound cards (`cards.rs`, `put_back.rs`)
   `Event::Cards` and `Welcome.cards` list all cards and whether they are taken.
   Clients send the whole `Settings`: one without `leave` takes every card.
 
+## Pressing faster than the core answers
+
+A switch turns to the opposite of what it shows, so the window has to show a press
+at once (`Mirror.press`). When it waited for the answer, two quick presses on Mute
+could both ask for the same and leave the channel muted.
+
 ## Versions and updates
 
 The `.rpm` puts one version into `/usr/lib/livepatch-core` and is installed by
@@ -256,6 +265,9 @@ Still open:
   short runs on a real MOTU 828 at 96 kHz with 1.6.9.
 
 ## Testing
+
+The tone of the simulated card swells and fades on every channel and pauses for up
+to 4 seconds. A test that listens for less can take that for a fault.
 
 `cargo test --workspace` needs no audio system. `crates/lp-core/tests/system.py`
 runs the core against a real PipeWire with a simulated 828, and `stress.py` next

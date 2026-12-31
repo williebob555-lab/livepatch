@@ -1,0 +1,19 @@
+/* Values that somebody types, such as "-6", "1.2k", "off" or "30 L". */
+import type { Param } from '@livepatch/protocol';
+
+/** What `text` means for this parameter, or null when it means nothing. `shown` is how its value reads now: a number
+    without a unit is in the unit that stands there. */
+export function typed(p: Param, text: string, shown: string): number | null {
+  const plain = text.trim().toLowerCase().replaceAll('−', '-').replace(',', '.');
+  if (!plain) return null;
+  if (p.lowest !== null && (/^(off|-?∞|-?inf\w*)$/.test(plain) || plain === p.lowest.toLowerCase().replaceAll('−', '-'))) return p.min;
+  if (p.id === 'pan' && /^c(enter|entre)?$/.test(plain)) return 0;
+  const [, number, rest] = plain.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(.*)$/) ?? [];
+  if (number === undefined) return null;
+  const unit = (rest || shown.toLowerCase().replace(/^[^a-z]*/, '')).trim();
+  let value = Number(number);
+  if (p.unit === 'hertz' && unit.startsWith('k')) value *= 1000;
+  if (p.unit === 'seconds' && unit.startsWith('ms')) value /= 1000;
+  if (p.id === 'pan' && rest?.startsWith('l')) value = -Math.abs(value);
+  return Math.max(p.min, Math.min(p.max, value));
+}

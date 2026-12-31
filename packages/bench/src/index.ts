@@ -5,8 +5,12 @@ import { Calm } from './calm.ts';
 import { Chrome, type Item } from './chrome.ts';
 import { fresh, nextJack, unused } from './blocks.ts';
 import { condition, Mirror, newId } from './core.ts';
-import { blockSettings, hasSettings, type Settings } from './block-settings.ts';
-import { isHardware, KINDS, lookOf, nameOf, piece, pieces, titleOf, unitOf, valueOf, width, type Action, type End, type Piece } from './gear.ts';
+import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
+import { isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Piece } from './gear.ts';
+import { disarm, mixerMenu } from './mixer.ts';
+import { put, takes } from './modules.ts';
+import { scenesOf } from './scenes.ts';
+import { typed } from './typed.ts';
 import { Motors } from './motors.ts';
 import { Lay, limb, type Box, type Strand, type Turn } from './lie.ts';
 import { load } from './fonts.ts';
@@ -434,6 +438,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const { x, y, w, h } = frameOf(hand);
       all.push({ kind: 'ring', x, y, w, h, r: 2, color: WHITE, line: 1.6 });
     }
+    const host = carried && hostAt(carried.kind, { x: carried.x + carried.w / 2, y: carried.y + carried.h / 2 });
+    if (host) around(host);
     if (hand?.type === 'cable') {
       // Where it could go.
       for (const [jack, { socket }] of sockets) if (socket.output === (hand.side === 'from') && jack !== hand.target) ring(jack, 0.8);
@@ -472,7 +478,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     return from + ((to - from) * (decibels - low)) / (high - low);
   }
   function rows(p: Piece, m: Meter): number[] {
-    if (m.reduction) return [Math.min(1, (mirror.reading(p.blocks[0]!) || 0) / 24)];
+    if (m.reduction) return [Math.min(1, (mirror.reading(p.kind === 'mixer' ? `${p.blocks[0]} ${m.id}` : p.blocks[0]!) || 0) / 24)];
     if (m.id === 'gate') return [mirror.reading(p.blocks[0]!) > 0.5 ? 1 : 0];
     let peaks: number[] = [];
     if (p.kind === 'mixer') peaks = mirror.peaks(`${p.blocks[0]} ${m.id}`);
@@ -704,6 +710,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   async function add(kind: string, at?: Point): Promise<void> {
     if (!mirror.up) return chrome.say("LivePatch's sound is off, so nothing can be added.");
+    const host = at && hostAt(kind, bench(at));
+    const mixer = host && mirror.patch.blocks[host.blocks[0]!];
+    if (host && mixer) {
+      if (carried) touch('gear');
+      carried = null;
+      if (mixer.modules?.some((q) => q.kind === kind)) return chrome.say(`This mixer already has ${kind === 'eq' ? 'an EQ' : `a ${KINDS[kind]!.title}`} in every channel.`);
+      const { edits, then } = put(host.blocks[0]!, mixer, kind);
+      await mirror.edit([...edits, ...makeWay(host.id, [[host.blocks[0]!, then]])]);
+      return;
+    }
     const id = newId('b');
     const block = fresh(mirror, kind, id);
     if (level) block.within = level;
@@ -787,18 +803,25 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const block = p.blocks[0]!;
     if (!action || !mirror.patch.blocks[block]) return;
     if (action.does === 'param') {
-      const target = mirror.patch.blocks[action.block]!;
-      void mirror.edit([{ edit: 'setParam', id: action.block, param: action.param, value: valueOf(target, action.param, action.spec) >= 0.5 ? 0 : 1 }]);
+      void mirror.press(action.block, action.param, action.spec.default);
     } else if (action.does === 'view') {
-      action.go();
+      action.go(makeWay);
       touch('gear', 'words');
     } else setUp(p, action.block);
   }
-  const settings = (id: string, jack?: string) => blockSettings(mirror, id, (piece, blocks) => {
+  const makeWay: Room = (piece, blocks) => {
     survey();
     const p = list.find((q) => q.id === piece);
     return p ? grown(p, blocks) : [];
-  }, jack);
+  };
+  const settings = (id: string, jack?: string) => blockSettings(mirror, id, makeWay, jack);
+  /** The mixer at this place that has room for such an effect in its channels. */
+  function hostAt(kind: string, at: Point): Piece | undefined {
+    return list.findLast((q) => {
+      const b = mirror.patch.blocks[q.blocks[0]!];
+      return q !== carried && !!b && at.x > q.x && at.x < q.x + q.w && at.y > q.y - up(q, at.x - q.x, at.y - q.y) && at.y < q.y + q.h && takes(mirror, b, kind);
+    });
+  }
   /** Shows the settings of a piece where the pointer is. */
   function setUp(p: Piece, jack?: string): void {
     const s = settings(p.blocks[0]!, jack);
@@ -839,7 +862,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (x < 0 || x > q.w || Math.max(y, low) < 0 || Math.min(y, low) > q.h || (q.outline && !inside(q.outline, x, y) && !inside(q.outline, x, low))) continue;
       for (const c of q.controls) {
         const [dx, dy] = [Math.abs(x - c.x), Math.abs(low + up(q, c.x, c.y) - c.y)];
-        const hit = c.type === 'knob' ? Math.hypot(dx, dy) < c.r + 6 : c.type === 'foot' ? Math.hypot(dx, dy) < c.r + 5 : c.type === 'fader' ? dx < c.r + 2 && dy < c.length / 2 + 14 : dx < c.r + 2 && dy < c.length / 2 + 2;
+        const hit = c.type === 'knob' ? Math.hypot(dx, dy) < c.r + 6 : c.type === 'foot' ? Math.hypot(dx, dy) < c.r + 5 : c.type === 'fader' ? x - c.x > -c.r - 4 && x - c.x < c.r + 25 && dy < c.length / 2 + 14 : dx < c.r + 2 && dy < c.length / 2 + 2;
         if (hit) return { on: 'control', piece: q, id: c.id };
       }
       return { on: 'gear', piece: q };
@@ -1082,6 +1105,25 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (rewired.get(h.id) === wire) rewired.delete(h.id);
     touch('cables', 'gear');
   }
+  /** Exact values, and the way back to the usual one. */
+  function adjust(p: Piece, id: string): Item[] {
+    const action = p.actions.get(id);
+    const b = mirror.patch.blocks[p.blocks[0]!];
+    if (action?.does !== 'param') return b && p.kind === 'mixer' ? mixerMenu(mirror, p.blocks[0]!, b, id) : [];
+    const c = p.controls.find((q) => q.id === id);
+    const target = mirror.patch.blocks[action.block];
+    if (!c || !target || (c.type !== 'knob' && c.type !== 'fader')) return [];
+    const { spec, block, param } = action;
+    const set = (value: number | null) => void mirror.edit([{ edit: 'setParam', id: block, param, value }]);
+    const now = say(spec, valueOf(target, param, spec));
+    const at = { x: mouse.x - 55, y: mouse.y - 15, w: 110, h: 30 };
+    const type = () => chrome.rename(now, at, null, (text) => {
+      const value = typed(spec, text, now);
+      if (value === null) chrome.say(`${text} is no value for ${spec.title}.`);
+      else set(value === spec.default ? null : value);
+    }, spec.title);
+    return [{ text: `${spec.title}: type a value`, go: type }, ...(valueOf(target, param, spec) === spec.default ? [] : [{ text: `Back to ${say(spec, spec.default)}`, go: () => set(null) }])];
+  }
   function menu(u: Under | null): void {
     const items: Item[] = [];
     if (u?.on === 'cable' || u?.on === 'plug') items.push({ text: 'Remove cable', go: () => remove({ on: 'cable', id: u.id }) });
@@ -1091,7 +1133,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     } else if (u?.on === 'gear' || u?.on === 'control') {
       const p = u.piece;
       const here = bench(mouse);
-      const key = named(p, here);
+      const about = u.on === 'control' && p.names.get(u.id) ? u.id : named(p, here);
+      const key = about?.startsWith('scene ') && !scenesOf(mirror.patch.blocks[p.blocks[0]!]!)[+about.slice(6) - 1] ? null : about;
+      if (u.on === 'control') items.push(...adjust(p, u.id));
       if (key) items.push({ text: 'Rename', go: () => rename(p.id, key, here) });
       if (hasSettings(mirror.patch.blocks[p.blocks[0]!])) items.push({ text: p.kind === 'mixer' ? 'Channels and mixes…' : isHardware(p.kind) ? 'Jacks…' : 'Settings…', go: () => setUp(p) });
       if (key && key !== 'title' && isHardware(p.kind) && p.blocks.length > 1) {
@@ -1124,7 +1168,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const u = under(at);
     // A name right beside a jack is still a name, though the plug can be pulled there too.
     const on = u?.on === 'gear' || u?.on === 'control' ? u.piece : list.findLast((q) => at.x > q.x && at.x < q.x + q.w && at.y > q.y && at.y < q.y + q.h);
-    const word = on && wordAt(on, at);
+    // Twice on a scene is two times that scene. Its menu renames it.
+    const word = on && wordAt(on, at)?.replace(/^scene .*/, '');
     if (on && word) rename(on.id, word, at);
     else if (u?.on === 'control') {
       const action = u.piece.actions.get(u.id);
@@ -1158,7 +1203,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         else if (chrome.open) {
           chrome.hide();
           canvas.focus();
-        } else {
+        } else if (disarm()) touch('gear', 'words');
+        else {
           picked = null;
           many = new Set();
           touch('marks', 'cables');

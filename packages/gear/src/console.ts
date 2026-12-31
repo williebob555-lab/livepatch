@@ -14,34 +14,39 @@ export const STRIP = 80;
 export const MAIN = 280;
 /** Travel of its faders. */
 export const THROW = 150;
-/** From the back to the front. Rows of modules go in between `KNOBS` and `NAMES` and push the rest to the front. */
+/** From the back to the front. Rows of modules go in at `MODULES`, between the knobs and the names, and push the rest to the front. */
 export const DEPTH = 500;
 /** Usual colour of the channels. */
 export const PANEL = '#2b3038';
+export const MODULES = 234;
 const LIP = 16;
 const BRIDGE = 124;
 const SURFACE = 274;
 const REST = 470;
 const STEP = 3;
 
-/** The face seen from the side: how far from the back in units, and how high in millimetres. */
-const FACE: [number, number][] = [
+/** The face seen from the side: how far from the back in units, and how high in millimetres. Modules make the surface
+    longer by `more`. */
+const faceOf = (more: number): [number, number][] => [
   [0, 80],
   [LIP, 80],
   [BRIDGE - STEP, 56],
   [BRIDGE, 45],
-  [SURFACE - STEP, 36],
-  [SURFACE, 28],
-  [REST - STEP, 25],
-  [REST, 33],
-  [DEPTH, 28],
+  [SURFACE + more - STEP, 36],
+  [SURFACE + more, 28],
+  [REST + more - STEP, 25],
+  [REST + more, 33],
+  [DEPTH + more, 28],
 ];
+/** How much longer a console is than one without modules. */
+const moreOf = (g: { h: number }) => g.h - DEPTH;
 /** Height of the face at a depth, and how far it leans to the front there. */
-export function consoleAt(y: number): { high: number; tilt: number } {
+export function consoleAt(y: number, more = 0): { high: number; tilt: number } {
+  const face = faceOf(more);
   let i = 1;
-  while (i < FACE.length - 1 && y > FACE[i]![0]) i++;
-  const [y0, h0] = FACE[i - 1]!;
-  const [y1, h1] = FACE[i]!;
+  while (i < face.length - 1 && y > face[i]![0]) i++;
+  const [y0, h0] = face[i - 1]!;
+  const [y1, h1] = face[i]!;
   const t = Math.max(0, Math.min(1, (y - y0) / (y1 - y0)));
   return { high: h0 + (h1 - h0) * t, tilt: Math.atan2(h0 - h1, (y1 - y0) * MM) };
 }
@@ -61,8 +66,8 @@ function slice(line: [number, number][], wide: number, edge: number): THREE.Buff
   return toCreasedNormals(g, 0.45);
 }
 /** Lies on the face at this depth. */
-function seated<T extends THREE.Object3D>(one: T, x: number, y: number, up = 0): T {
-  const { high, tilt } = consoleAt(y);
+function seated<T extends THREE.Object3D>(one: T, more: number, x: number, y: number, up = 0): T {
+  const { high, tilt } = consoleAt(y, more);
   one.position.set(x * MM, high + Math.cos(tilt) * up, y * MM + Math.sin(tilt) * up);
   one.rotation.x = tilt;
   return one;
@@ -98,7 +103,7 @@ const CHANNEL = new THREE.MeshStandardMaterial();
 const MIXES = new THREE.MeshStandardMaterial();
 const solids = new Map<string, THREE.Mesh[]>();
 function solid(g: Gear): THREE.Mesh[] {
-  const key = JSON.stringify([g.w, g.panes, g.controls.map((c) => c.type === 'fader' && [c.x, c.y, c.length])]);
+  const key = JSON.stringify([g.w, g.h, g.panes, g.controls.map((c) => c.type === 'fader' && [c.x, c.y, c.length])]);
   let made = solids.get(key);
   if (!made) {
     made = build(g);
@@ -115,54 +120,59 @@ export function consoleBody(g: Gear, skin: THREE.Material): THREE.Object3D {
   // Each has its own copy, because a stage frees the geometry of a body that it drops, and there can be two stages.
   for (const { geometry, material } of solid(g)) all.add(mesh(geometry.clone(), wear.get(material as THREE.Material) ?? (material as THREE.Material)));
   all.add(...scales(g));
-  const ground = shapes.dim(g.w * MM + 90, DEPTH * MM + 90, (pen: CanvasRenderingContext2D) => shapes.halo(pen, g.w * MM - 4, DEPTH * MM - 4, 16, 0.85));
-  ground.position.set((g.w * MM) / 2, 0.05, (DEPTH * MM) / 2);
+  const ground = shapes.dim(g.w * MM + 90, g.h * MM + 90, (pen: CanvasRenderingContext2D) => shapes.halo(pen, g.w * MM - 4, g.h * MM - 4, 16, 0.85));
+  ground.position.set((g.w * MM) / 2, 0.05, (g.h * MM) / 2);
   all.add(ground);
   return all;
 }
 function build(g: Gear): THREE.Mesh[] {
   const m = shapes.materials();
   const still = new THREE.Group();
+  const more = moreOf(g);
+  const face = faceOf(more);
+  const [surface, rest, depth] = [SURFACE + more, REST + more, DEPTH + more];
   const end = g.w - CHEEK - MAIN;
   const count = Math.round((end - CHEEK) / STRIP);
 
   // What is seen in the grooves and below everything.
-  const base = FACE.map(([y, high]): [number, number] => [Math.max(3, Math.min(DEPTH - 3, y)), high - 4]);
-  still.add(mesh(slice([[3, 3], ...base, [DEPTH - 3, 3]], (g.w - 2 * CHEEK) * MM + 2, 0.2), rubber, CHEEK * MM - 1));
-  for (const [x, z] of [[40, 40], [g.w - 40, 40], [40, DEPTH - 40], [g.w - 40, DEPTH - 40]] as const) still.add(mesh(new THREE.CylinderGeometry(9, 9, 3.4, 24), rubber, x * MM, 1.7, z * MM));
+  const base = face.map(([y, high]): [number, number] => [Math.max(3, Math.min(depth - 3, y)), high - 4]);
+  still.add(mesh(slice([[3, 3], ...base, [depth - 3, 3]], (g.w - 2 * CHEEK) * MM + 2, 0.2), rubber, CHEEK * MM - 1));
+  for (const [x, z] of [[40, 40], [g.w - 40, 40], [40, depth - 40], [g.w - 40, depth - 40]] as const) still.add(mesh(new THREE.CylinderGeometry(9, 9, 3.4, 24), rubber, x * MM, 1.7, z * MM));
 
-  const upper = FACE.filter(([y]) => y <= REST - STEP);
+  const upper = face.filter(([y]) => y <= rest - STEP);
   const strip = (x: number, wide: number, main: boolean) => {
     const gap = 1.7;
-    still.add(mesh(slice([[1, 5], [1, FACE[0]![1]], ...upper.slice(1), [REST - STEP, 5]], wide * MM - gap, 0.7), main ? MIXES : CHANNEL, x * MM + gap / 2));
+    still.add(mesh(slice([[1, 5], [1, face[0]![1]], ...upper.slice(1), [rest - STEP, 5]], wide * MM - gap, 0.7), main ? MIXES : CHANNEL, x * MM + gap / 2));
   };
   for (let i = 0; i < count; i++) strip(CHEEK + STRIP * i, STRIP, false);
   strip(end, MAIN, true);
 
   // The rest for the hands: round, and over the whole width.
-  const rest: [number, number][] = [[REST, 5], [REST, 30]];
-  for (let i = 0; i <= 8; i++) rest.push([REST + 6 - 6 * Math.cos((i / 8) * (Math.PI / 2)), 30 + 3 * Math.sin((i / 8) * (Math.PI / 2))]);
-  for (let i = 0; i <= 10; i++) rest.push([DEPTH - 16 + 16 * Math.sin((i / 10) * (Math.PI / 2)), 10 + 23 * Math.cos((i / 10) * (Math.PI / 2))]);
-  rest.push([DEPTH, 5]);
-  still.add(mesh(slice(rest, (g.w - 2 * CHEEK) * MM + 1, 0.2), FRAME, CHEEK * MM - 0.5));
+  const hands: [number, number][] = [[rest, 5], [rest, 30]];
+  for (let i = 0; i <= 8; i++) hands.push([rest + 6 - 6 * Math.cos((i / 8) * (Math.PI / 2)), 30 + 3 * Math.sin((i / 8) * (Math.PI / 2))]);
+  for (let i = 0; i <= 10; i++) hands.push([depth - 16 + 16 * Math.sin((i / 10) * (Math.PI / 2)), 10 + 23 * Math.cos((i / 10) * (Math.PI / 2))]);
+  hands.push([depth, 5]);
+  still.add(mesh(slice(hands, (g.w - 2 * CHEEK) * MM + 1, 0.2), FRAME, CHEEK * MM - 0.5));
 
   // The cheeks stand above the face all along, and follow it in one line.
-  const top = new THREE.SplineCurve([[-3, 78], [2, 86], [LIP + 8, 87], [BRIDGE - 20, 73], [BRIDGE + 40, 57], [SURFACE - 10, 47], [SURFACE + 80, 41], [REST - 20, 37.5], [DEPTH - 14, 34.5], [DEPTH, 27], [DEPTH + 4, 14]].map(([y, high]) => new THREE.Vector2(y, high)));
-  const cheek: [number, number][] = [[-1, 3], [-3, 6], ...top.getPoints(90).map((q): [number, number] => [q.x, q.y]), [DEPTH + 3, 3]];
+  // Even steps, or a long one would bulge.
+  const long = Array.from({ length: Math.floor(more / 100) }, (_, i, all = Math.floor(more / 100) + 1): [number, number] => [BRIDGE + 40 + ((surface - BRIDGE - 50) * (i + 1)) / all, 57 - (10 * (i + 1)) / all]);
+  const top = new THREE.SplineCurve([[-3, 78], [2, 86], [LIP + 8, 87], [BRIDGE - 20, 73], [BRIDGE + 40, 57], ...long, [surface - 10, 47], [surface + 80, 41], [rest - 20, 37.5], [depth - 14, 34.5], [depth, 27], [depth + 4, 14]].map(([y, high]) => new THREE.Vector2(y, high)));
+  const cheek: [number, number][] = [[-1, 3], [-3, 6], ...top.getPoints(90 + 10 * long.length).map((q): [number, number] => [q.x, q.y]), [depth + 3, 3]];
   for (const x of [0, g.w - CHEEK]) still.add(mesh(slice(cheek, CHEEK * MM, 1.6), FRAME, x * MM));
 
   // Glass on the bridge in a frame, a plate for each name, and a slot below each fader.
   for (const q of g.panes ?? []) {
     const [w, h] = [q.w * MM, q.h * MM];
     const [x, y] = [q.x + q.w / 2, q.y + q.h / 2];
-    still.add(seated(mesh(shapes.slab(w, h, 1.7, 2, 0.7, [shapes.hole(0, 0, w - 4, h - 4, 1)] as never[]), m.gloss), x, y), seated(mesh(shapes.slab(w - 3.4, h - 3.4, 0.4, 1, 0.1), glass), x, y));
+    still.add(seated(mesh(shapes.slab(w, h, 1.7, 2, 0.7, [shapes.hole(0, 0, w - 4, h - 4, 1)] as never[]), m.gloss), more, x, y), seated(mesh(shapes.slab(w - 3.4, h - 3.4, 0.4, 1, 0.1), glass), more, x, y));
   }
   for (const c of g.controls) {
     if (c.type !== 'fader') continue;
     const long = (c.length + 22) * MM;
     still.add(
-      seated(mesh(shapes.slab(7, long + 3, 0.9, 3, 0.4, [shapes.hole(0, 0, 3, long, 1.5)] as never[]), m.gloss), c.x, c.y),
-      seated(mesh(new THREE.PlaneGeometry(3.4, long).rotateX(-Math.PI / 2), dark), c.x, c.y, 0.12),
+      seated(mesh(shapes.slab(7, long + 3, 0.9, 3, 0.4, [shapes.hole(0, 0, 3, long, 1.5)] as never[]), m.gloss), more, c.x, c.y),
+      seated(mesh(new THREE.PlaneGeometry(3.4, long).rotateX(-Math.PI / 2), dark), more, c.x, c.y, 0.12),
     );
   }
   return shapes.merged(still).children.slice() as THREE.Mesh[];
@@ -174,11 +184,12 @@ function scales(g: Gear): THREE.Object3D[] {
   const css = (c: Rgb) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')})`;
   const [strong, soft] = [css(inkOn(panel)), css(softOn(panel))];
   const made: THREE.Object3D[] = [];
-  for (const [from, to] of [[BRIDGE, SURFACE - STEP], [SURFACE, REST - STEP]] as const) {
+  const more = moreOf(g);
+  for (const [from, to] of [[BRIDGE, SURFACE + more - STEP], [SURFACE + more, REST + more - STEP]] as const) {
     const middle = (from + to) / 2;
-    const { tilt } = consoleAt(middle);
+    const { tilt } = consoleAt(middle, more);
     const [w, h] = [g.w * MM, (to - from) * MM];
-    const sharp = Math.min(9, 4000 / w);
+    const sharp = Math.min(9, 4000 / w, Math.sqrt(9e6 / (w * h)));
     const own = g.controls.filter((c) => c.y > from && c.y < to);
     const begin = (pen: CanvasRenderingContext2D) => {
       pen.scale(MM, MM);
@@ -208,14 +219,16 @@ function scales(g: Gear): THREE.Object3D[] {
           pen.lineTo(x1, y1);
           pen.stroke();
         };
+        // A groove of ink between two rows of modules.
+        for (const [x0, y0, x1, y1] of g.rules) if (y0 > from && y0 < to) line(x0, y0, x1, y1, 1, soft);
         for (const c of own) {
           if (c.type === 'knob') {
             // A knob with values around it has a long mark at each of them.
             const [steps, long] = c.marks ? [8, 2] : [10, 5];
             for (let i = 0; i <= steps; i++) {
               const a = ((2 * i) / steps - 1) * shapes.TURN;
-              const r = c.r + 4;
-              const out = r + (i % long ? 2.5 : 5);
+              const r = c.r + (c.model === 'mini' ? 2 : 4);
+              const out = r + (i % long ? 2.5 : 5) * (c.model === 'mini' ? 0.6 : 1);
               line(c.x + Math.sin(a) * r, c.y - Math.cos(a) * r, c.x + Math.sin(a) * out, c.y - Math.cos(a) * out, i % long ? 1.1 : 1.8, strong);
             }
           } else if (c.type === 'fader') {
@@ -231,7 +244,7 @@ function scales(g: Gear): THREE.Object3D[] {
     );
     for (const [one, up] of [[under, 0.05], [print, 0.1]] as const) {
       one.scale.z = 1 / Math.cos(tilt);
-      made.push(seated(one, g.w / 2, middle, up));
+      made.push(seated(one, more, g.w / 2, middle, up));
     }
   }
   return made;
@@ -342,16 +355,34 @@ const wideKey = (w: number, h: number) => (): Moving => {
 /** Width and height of the keys for the mixes and for the scenes. */
 export const MIX_KEY = [60, 22] as const;
 export const SCENE_KEY = [100, 17] as const;
+/** The same for a module in one channel, and for its whole row. */
+export const MODULE_KEY = [62, 13] as const;
+export const FOLD_KEY = [100, 13] as const;
+/** A small plain knob for modules, of which there can be hundreds. Radius 10. */
+function mini(): Moving {
+  const all: Moving = new THREE.Group();
+  const cap = new THREE.Group();
+  cap.add(
+    mesh(lathe([[9.6, 0], [10, 0.6], [8.6, 2.2], [8, 11], [7.2, 12], [0, 12]], 28), coatOf({ roughness: 0.4, metalness: 0.1 })),
+    mesh(new THREE.BoxGeometry(1.9, 0.5, 6.6), lineOf(), 0, 11.95, -4.2),
+  );
+  all.add(cap);
+  all.moving = cap;
+  return all;
+}
 
 /** The whole form, for the stage. `most` is how many of a part there can be on the bench. */
 export const CONSOLE: Form = {
   high: 45,
-  tall: FACE[0]![1],
+  tall: faceOf(0)[0]![1],
   body: consoleBody,
-  at: (_, __, y) => consoleAt(y),
+  at: (g, _, y) => consoleAt(y, moreOf(g)),
   parts: {
     dial: { make: dial, most: 200, tinted: true },
     cap: { make: cap, most: 200, tinted: true },
+    mini: { make: mini, most: 1600, tinted: true },
+    moduleKey: { make: wideKey(...MODULE_KEY), most: 330, tinted: true },
+    foldKey: { make: wideKey(...FOLD_KEY), most: 60, tinted: true },
     plate: { make: plate, most: 200, tinted: true },
     mixKey: { make: wideKey(...MIX_KEY), most: 100, tinted: true },
     sceneKey: { make: wideKey(...SCENE_KEY), most: 120, tinted: true },

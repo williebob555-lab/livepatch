@@ -68,8 +68,8 @@ export class Mirror {
   private event(e: Event): void {
     if (e.event === 'edited') {
       this.revision = e.revision;
-      const { held } = this;
-      this.patch = follow(this.patch, { ...e, edits: held ? e.edits.filter((edit) => !held.keys.has(keyOf(edit))) : e.edits });
+      const ours = (edit: Edit) => !!this.held?.keys.has(keyOf(edit)) || (this.pressed.get(keyOf(edit)) ?? 0) > 1;
+      this.patch = follow(this.patch, { ...e, edits: e.edits.filter((edit) => !ours(edit)) });
       this.changed(e.patch ? 'patch' : 'values');
     } else if (e.event === 'loaded') {
       this.revision = e.revision;
@@ -96,14 +96,31 @@ export class Mirror {
     this.waiting = this.waiting.filter((w) => w.revision > this.revision || (w.go(), false));
   }
 
-  /** Changes the patch, and is done when the change has arrived here too. */
-  /** With `seconds` its values glide to where they go, and `undo` lets them glide back. */
+  /** Changes the patch, and is done when the change has arrived here too. With `seconds` its values glide to where they go, and `undo` lets them glide back. */
   async edit(edits: Edit[], seconds = 0): Promise<boolean> {
     const undo = await this.send(edits, seconds);
     if (!undo) return false;
     this.undos.push(undo);
     this.redos = [];
     return true;
+  }
+  /** Switches that were pressed and are not in the core yet. Somebody can press faster than it answers. */
+  private readonly pressed = new Map<string, number>();
+  async press(id: string, param: string, usual: number): Promise<void> {
+    const key = `${id} ${param}`;
+    const was = this.patch.blocks[id]?.params?.[param] ?? null;
+    const value = (was ?? usual) >= 0.5 ? 0 : 1;
+    const edits: Edit[] = [{ edit: 'setParam', id, param, value }];
+    this.pressed.set(key, (this.pressed.get(key) ?? 0) + 1);
+    this.patch = follow(this.patch, { edits });
+    this.changed('values');
+    const done = await this.edit(edits);
+    const left = this.pressed.get(key)! - 1;
+    if (left) this.pressed.set(key, left);
+    else this.pressed.delete(key);
+    if (done || left || !this.patch.blocks[id]) return;
+    this.patch = follow(this.patch, { edits: [{ edit: 'setParam', id, param, value: was }] });
+    this.changed('values');
   }
   private async send(edits: Edit[], seconds = 0): Promise<Edit[] | null> {
     if (!edits.length) return null;

@@ -1,11 +1,12 @@
 /* The Mixer: what is where on its face. How the console is shaped is in the gear package. */
-import { CHEEK, DEPTH, dress, inkOn, LOOKS, MAIN, MIX_KEY, PANEL, SCENE_KEY, readable, rgb, softOn, STRIP, THROW, type Rgb } from '@livepatch/gear';
+import { CHEEK, DEPTH, dress, inkOn, LOOKS, MAIN, FOLD_KEY, MIX_KEY, MODULE_KEY, MODULES, PANEL, SCENE_KEY, readable, rgb, softOn, STRIP, THROW, type Rgb } from '@livepatch/gear';
 import { toTravel, type Block, type Edit, type Mix, type Param } from '@livepatch/protocol';
 import type { Room } from './block-settings.ts';
 import { el } from './chrome.ts';
 import { newId, type Mirror } from './core.ts';
+import { changed, fold, foldedIn, offered, put, shortOf } from './modules.ts';
 import { TRAVEL_SECONDS } from './motors.ts';
-import { MOST_SCENES, recall, scenesOf, stands, store } from './scenes.ts';
+import { MOST_SCENES, recall, safeIn, scenesOf, stands, store, swap } from './scenes.ts';
 import { fitted, KINDS, lookOf, say, socket, valueOf, word, type Piece } from './gear.ts';
 
 /** The faders show one mix at a time, and take its colour. */
@@ -31,8 +32,26 @@ const MARK = rgb('#b9c2cc');
 /** Which mix the faders of each mixer show. It is only a way of looking at it, so it is no change to the patch. */
 const shown = new Map<string, string>();
 const showMix = (block: string, mix: string) => void shown.set(block, mix);
+/** Channels that have a jack of their own, with their sound before pan and faders. */
+const directIn = (b: Block) => (b.config?.['direct'] as string[] | undefined) ?? [];
 /** Mixers whose next scene key stores, instead of recalling. */
 const storing = new Set<string>();
+/** Stops waiting for a scene key. True when it was. */
+export function disarm(): boolean {
+  const was = storing.size > 0;
+  storing.clear();
+  return was;
+}
+/** The channel whose modules were touched last. */
+const last = new Map<string, { params: Block['params']; strip: string | null }>();
+function looking(id: string, b: Block): string | null {
+  const before = last.get(id);
+  if (before?.params === b.params) return before?.strip ?? null;
+  const touched = before && Object.keys({ ...before.params, ...b.params }).find((k) => /\/mod\./.test(k) && before.params?.[k] !== b.params?.[k]);
+  const strip = touched ? touched.slice(6, touched.indexOf('/')) : (before?.strip ?? null);
+  last.set(id, { params: b.params, strip });
+  return strip;
+}
 export const shownMix = (block: string, b: Block): Mix | undefined => b.mixes?.find((q) => q.id === shown.get(block)) ?? b.mixes?.[0];
 
 /** What is plugged into a channel: it names the channel when nobody did, and gives it its colour. */
@@ -53,22 +72,36 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
   const mix = shownMix(id, b);
   const color = mixColor(Math.max(0, mixes.findIndex((q) => q.id === mix?.id)));
   const main = CHEEK + STRIP * strips.length;
+  // Modules stand in rows between the knobs and the names, and push what follows to the front.
+  const folded = foldedIn(b);
+  let more = 0;
+  const lanes = (b.modules ?? []).map((module) => {
+    const specs = m.kind(module.kind)?.params ?? [];
+    const knobs = specs.filter((q) => q.id !== 'on');
+    const open = !folded.includes(module.id);
+    const lane = { ...module, specs, knobs, open, y: MODULES + more, h: open ? 20 + 40 * Math.ceil(knobs.length / 2) : 20 };
+    more += lane.h;
+    return lane;
+  });
+  if (more) more += 20;
   const { colors } = p.style;
   const panel = colors?.['panel'] ?? PANEL;
   const face = rgb(panel);
   const [STRONG, SOFT] = [inkOn(face), softOn(face)];
   const coat = rgb(colors?.['controls'] ?? BLACK);
   p.coats = [{ id: 'body', title: 'Frame', usual: LOOKS[KINDS['mixer']!.look].body }, { id: 'panel', title: 'Panel', usual: PANEL }, { id: 'controls', title: 'Caps and knobs', usual: BLACK }];
-  Object.assign(p, { panel, coat, form: 'console', w: main + MAIN + CHEEK, h: DEPTH, panes: [], plates: [] });
+  Object.assign(p, { panel, coat, form: 'console', w: main + MAIN + CHEEK, h: DEPTH + more, panes: [], plates: [] });
   const find = (list: Param[] | undefined, name: string) => list?.find((q) => q.id === name);
+
+  const kindOf = (name: string) => m.kind(name);
 
   const fader = (path: string, s: Param | undefined, x: number) => {
     if (!s) return;
     const marks = SCALE.map((v) => toTravel(s, v));
-    p.controls.push({ id: path, type: 'fader', model: 'cap', motor: `fader ${x}`, x, y: 370, r: 13, length: THROW, value: toTravel(s, valueOf(b, path, s)), lit: readable(color, coat, 2), marks: [...marks, 0] });
+    p.controls.push({ id: path, type: 'fader', model: 'cap', motor: `fader ${x}`, x, y: 370 + more, r: 13, length: THROW, value: toTravel(s, valueOf(b, path, s)), lit: readable(color, coat, 2), marks: [...marks, 0] });
     p.actions.set(path, { does: 'param', block: id, param: path, spec: s });
     [...SCALE, -Infinity].forEach((v, i) => {
-      p.words.push(word(p, v === -Infinity ? '∞' : String(Math.abs(v)), x + 20, 370 + (0.5 - (marks[i] ?? 0)) * THROW, 8.5, { align: 'left', color: v === 0 ? STRONG : SOFT }));
+      p.words.push(word(p, v === -Infinity ? '∞' : String(Math.abs(v)), x + 20, 370 + more + (0.5 - (marks[i] ?? 0)) * THROW, 8.5, { align: 'left', color: v === 0 ? STRONG : SOFT }));
     });
   };
   const knob = (path: string, s: Param | undefined, x: number, y: number, r: number, model?: string, around?: number[]) => {
@@ -94,11 +127,18 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     p.words.push(word(p, letter, x, y, 11, { color: on ? INK : WHITE }));
   };
 
+  const directs = kind?.strip?.ports.some((q) => q.id === 'out') ? directIn(b) : [];
+  const safe = safeIn(b);
   strips.forEach((s, i) => {
     const x = CHEEK + STRIP * (i + 0.5);
     const path = `strip.${s.id}/`;
-    p.sockets.push(socket(`${id}:${path}in`, x, 0, 0, -1, false));
-    p.words.push(word(p, String(i + 1), x, 9, 9, { color: SOFT }));
+    const direct = directs.includes(s.id);
+    p.sockets.push(socket(`${id}:${path}in`, direct ? x - 20 : x, 0, 0, -1, false));
+    p.words.push(word(p, String(i + 1), direct ? x - 20 : x, 9, 9, { color: SOFT }));
+    if (direct) {
+      p.sockets.push(socket(`${id}:${path}out`, x + 20, 0, 0, -1, true));
+      p.words.push(word(p, `${i + 1} OUT`, x + 20, 9, 8.5, { color: SOFT }));
+    }
     p.panes!.push({ x: x - 34, y: 22, w: 68, h: 94 });
     p.meters.push({ id: `strip.${s.id}`, x: x - 7, y: 38, w: 34, h: 74, upright: true, step: 3.7, scale: METER, clip: { x: x - 7, y: 28, w: 34, h: 5.5 } });
     for (const [mark, share] of METER.slice(0, -1)) p.words.push(word(p, String(-mark), x - 14, 38 + 74 * (1 - share), 8.5, { align: 'right', color: mark ? MARK : WHITE }));
@@ -107,26 +147,55 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     knob(`${path}gain`, find(params, 'gain'), x, 156, 15, 'dial', GAIN);
     knob(`${path}pan`, find(params, 'pan'), x, 209, 11);
 
+    for (const lane of lanes) {
+      const at = `${path}mod.${lane.id}/`;
+      const glow = dress(LOOKS[KINDS[lane.kind]!.look].body, true).cable;
+      const on = find(lane.specs, 'on');
+      const runs = !on || valueOf(b, `${at}on`, on) >= 0.5;
+      const works = runs && changed(b, at, lane.kind, lane.specs);
+      // Lit while it changes the sound. Its name is grey when it is switched off.
+      p.controls.push({ id: `${at}on`, type: 'key', model: 'moduleKey', x, y: lane.y + 10, r: MODULE_KEY[0] / 2, length: MODULE_KEY[1], value: works ? 1 : 0, lit: glow });
+      if (on) p.actions.set(`${at}on`, { does: 'param', block: id, param: `${at}on`, spec: on });
+      p.words.push(word(p, runs ? shortOf(lane.kind) : `${shortOf(lane.kind)} off`, x, lane.y + 10, 8.5, { color: works ? INK : runs ? WHITE : GREY }));
+      if (!lane.open) continue;
+      lane.knobs.forEach((q, k) => {
+        const [kx, ky] = [x + (k % 2 ? 19 : -19), lane.y + 34 + 40 * Math.floor(k / 2)];
+        const value = valueOf(b, at + q.id, q);
+        p.controls.push({ id: at + q.id, type: 'knob', model: 'mini', motor: at + q.id, x: kx, y: ky, r: 8.5, length: 0, value: toTravel(q, value) });
+        p.actions.set(at + q.id, { does: 'param', block: id, param: at + q.id, spec: q });
+        const set = value !== q.default;
+        p.words.push(fitted(word(p, set ? say(q, value).replace('-', '−') : q.title, kx, ky + 18, 8, { color: set ? STRONG : SOFT }), 37, 6.5));
+      });
+      if (lane.kind === 'compressor') p.meters.push({ id: `strip.${s.id}/mod.${lane.id}`, x: x + 6, y: lane.y + 28 + 80, w: 26, h: 7, upright: false, reduction: true, step: 3.7 });
+    }
+
     const from = source(m, id, s.id);
     const own = from && lookOf(from).style?.color;
-    p.plates!.push({ model: 'plate', x, y: 251, color: from ? (own ? dress(own, true).cable : LOOKS[KINDS[from.kind]?.look ?? 'light'].cable) : GREY });
+    p.plates!.push({ model: 'plate', x, y: 251 + more, color: from ? (own ? dress(own, true).cable : LOOKS[KINDS[from.kind]?.look ?? 'light'].cable) : GREY });
     p.names.set(s.id, { block: id, strip: s.id });
-    p.words.push(fitted(word(p, stripName(m, id, b, i), x, 245, 11.5, { names: s.id, color: INK }), STRIP - 18, 8));
+    p.words.push(fitted(word(p, stripName(m, id, b, i), x, 245 + more, 11.5, { names: s.id, color: INK }), STRIP - 18, 8));
     const send = find(kind?.mix?.sends, 'level');
     if (mix && send) {
       const level = `${path}mix.${mix.id}/level`;
       fader(level, send, x + 7);
-      p.words.push(word(p, `${decibels(send, valueOf(b, level, send))} dB`, x, 259, 8.5, { color: INK }));
+      p.words.push(word(p, `${decibels(send, valueOf(b, level, send))} dB`, x, 259 + more, 8.5, { color: INK }));
     }
-    key(`${path}solo`, find(params, 'solo'), 'S', x - 22, 300, SOLO);
-    key(`${path}mute`, find(params, 'mute'), 'M', x - 22, 330, MUTE);
+    key(`${path}solo`, find(params, 'solo'), 'S', x - 22, 300 + more, SOLO);
+    key(`${path}mute`, find(params, 'mute'), 'M', x - 22, 330 + more, MUTE);
+    // Mute in the mix that the faders show, in its colour.
+    const here = find(kind?.mix?.sends, 'mute');
+    if (mix && here && mixes.length > 1) {
+      key(`${path}mix.${mix.id}/mute`, here, 'M', x - 22, 374 + more, color);
+      p.words.push(word(p, 'all mixes', x - 23, 347 + more, 7, { color: SOFT }), word(p, 'this mix', x - 23, 391 + more, 7.5, { color: readable(color, face) }));
+    }
+    if (safe.includes(s.id)) p.words.push(word(p, 'SAFE', x - 22, 410 + more, 8, { color: STRONG }));
   });
 
   p.panes!.push({ x: main + 12, y: 22, w: MAIN - 24, h: 94 });
-  // One scale for all mixes, below them.
   const row = 74 / Math.max(3, mixes.length);
   const [from, long] = [main + 84, 148];
-  for (const [mark, share] of METER.slice(0, -1)) p.words.push(word(p, String(-mark), from + long * share, 109, 8.5, { color: mark ? MARK : WHITE }));
+  // One scale for all mixes, below the last.
+  for (const [mark, share] of METER.slice(0, -1)) p.words.push(word(p, String(-mark), from + long * share, 35 + row * mixes.length, 8.5, { color: mark ? MARK : WHITE }));
   mixes.forEach((q, i) => {
     p.names.set(`mix ${q.id}`, { block: id, mix: q.id });
     const y = 27 + row * (i + 0.5);
@@ -141,7 +210,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     p.words.push(fitted(word(p, q.name, kx, ky, 11, { names: `mix ${q.id}`, color: on ? INK : WHITE }), MIX_KEY[0] - 6, 8));
     // Four jacks are in the side, with their names on the face beside them, and the others at the back.
     if (i < 4) {
-      const at = 300 + 40 * i;
+      const at = 300 + more + 40 * i;
       p.sockets.push(socket(`${id}:mix.${q.id}/out`, p.w, at, 1, 0, true));
       p.words.push(fitted(word(p, q.name, p.w - CHEEK - 8, at, 10, { names: `mix ${q.id}`, align: 'right', color: readable(mixColor(i), face) }), 62, 7));
     } else {
@@ -152,22 +221,49 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
   });
   p.words.push(word(p, 'Faders show', main + 41 - MIX_KEY[0] / 2, 139, 9, { align: 'left', color: SOFT }));
 
+  const seen = strips.find((s) => s.id === looking(id, b)) ?? strips[0];
+  lanes.forEach((lane, i) => {
+    if (i || lane.y > MODULES) p.rules.push([CHEEK + 6, lane.y, main + MAIN - 6, lane.y]);
+    // The name of the row folds it.
+    const name = `fold ${lane.id}`;
+    p.controls.push({ id: name, type: 'key', model: 'foldKey', x: main + 62, y: lane.y + 10, r: FOLD_KEY[0] / 2, length: FOLD_KEY[1], value: 0 });
+    p.actions.set(name, {
+      does: 'view',
+      go: (room) => {
+        const { edits, then } = fold(id, b, lane.id);
+        void m.edit([...edits, ...(lane.open ? [] : room(p.id, [[id, then]]))]);
+      },
+    });
+    p.words.push(word(p, `${lane.open ? '▾' : '▸'}  ${KINDS[lane.kind]!.title}`, main + 62, lane.y + 10, 9, { color: WHITE }));
+    if (!lane.open || !seen) return;
+    // What is set in the channel that was touched last, large enough to read.
+    const high = lane.h - 30;
+    p.panes!.push({ x: main + 12, y: lane.y + 24, w: MAIN - 24, h: high });
+    p.words.push(fitted(word(p, stripName(m, id, b, strips.indexOf(seen)), main + 22, lane.y + 24 + high / 2, 13, { align: 'left', color: WHITE }), 80, 9));
+    lane.knobs.forEach((q, k) => {
+      const value = valueOf(b, `strip.${seen.id}/mod.${lane.id}/${q.id}`, q);
+      const y = lane.y + 24 + (high * (k + 0.5)) / lane.knobs.length * 0.9 + high * 0.05;
+      p.words.push(word(p, q.title, main + 122, y, 10, { align: 'left', color: MARK }), word(p, say(q, value).replace('-', '−'), main + MAIN - 24, y, 10, { align: 'right', color: value === q.default ? MARK : WHITE }));
+    });
+  });
+
   // Scenes: one key each, and one that makes the next key store.
   const scenes = scenesOf(b);
   const armed = storing.has(id);
   const at = main + 142;
   const sceneKey = (name: string, text: string, y: number, on: boolean, lit: Rgb, color: Rgb, go: () => void) => {
+    if (name !== 'store') p.names.set(name, { block: id, scene: +name.slice(6) - 1 });
     p.controls.push({ id: name, type: 'key', model: 'sceneKey', x: at, y, r: SCENE_KEY[0] / 2, length: SCENE_KEY[1], value: on ? 1 : 0, lit });
     p.actions.set(name, { does: 'view', go });
-    p.words.push(fitted(word(p, text, at, y, 10, { color: on ? INK : color }), SCENE_KEY[0] - 8, 8));
+    p.words.push(fitted(word(p, text, at, y, 10, { ...(name === 'store' ? {} : { names: name }), color: on ? INK : color }), SCENE_KEY[0] - 8, 8));
   };
-  p.words.push(word(p, 'Scenes', at, 231, 9, { color: SOFT }));
-  sceneKey('store', armed ? 'Store where?' : 'Store', 251, armed, MUTE, WHITE, () => void (armed ? storing.delete(id) : storing.add(id)));
+  p.words.push(word(p, 'Scenes', at, 231 + more, 9, { color: SOFT }));
+  sceneKey('store', armed ? 'Store where?' : 'Store', 251 + more, armed, MUTE, WHITE, () => void (armed ? storing.delete(id) : storing.add(id)));
   for (let i = 0; i < MOST_SCENES; i++) {
     const s = scenes[i];
-    sceneKey(`scene ${i + 1}`, s ? s.name : `${i + 1}`, 292 + 22.5 * i, !!s && stands(b, s, kind), LIT, s ? WHITE : GREY, () => {
-      if (s && !storing.has(id)) void m.edit(recall(id, b, s, kind), TRAVEL_SECONDS);
-      else void m.edit([store(id, b, i, kind)]);
+    sceneKey(`scene ${i + 1}`, s ? s.name : `${i + 1}`, 292 + more + 22.5 * i, !!s && stands(b, s, kindOf), LIT, s ? WHITE : GREY, () => {
+      if (s && !storing.has(id)) void m.edit(recall(id, b, s, kindOf), TRAVEL_SECONDS);
+      else void m.edit([store(id, b, i, kindOf)]);
       storing.delete(id);
     });
   }
@@ -175,12 +271,22 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     const s = find(kind?.mix?.params, 'level');
     const path = `mix.${mix.id}/level`;
     fader(path, s, main + 46);
-    p.plates!.push({ model: 'plate', x: main + 49, y: 251, color });
-    p.words.push(fitted(word(p, mix.name, main + 49, 245, 11.5, { names: `mix ${mix.id}`, color: INK }), 62, 8));
-    if (s) p.words.push(word(p, `${decibels(s, valueOf(b, path, s))} dB`, main + 49, 259, 8.5, { color: INK }));
+    p.plates!.push({ model: 'plate', x: main + 49, y: 251 + more, color });
+    p.words.push(fitted(word(p, mix.name, main + 49, 245 + more, 11.5, { names: `mix ${mix.id}`, color: INK }), 62, 8));
+    if (s) p.words.push(word(p, `${decibels(s, valueOf(b, path, s))} dB`, main + 49, 259 + more, 8.5, { color: INK }));
   }
   p.names.set('name', { block: id });
-  p.words.push(fitted(word(p, b.name, CHEEK + 12, 482, 17, { color: p.look.ink, font: 'heavy', align: 'left', names: 'name' }), p.w - 80, 12));
+  p.words.push(fitted(word(p, b.name, CHEEK + 12, 482 + more, 17, { color: p.look.ink, font: 'heavy', align: 'left', names: 'name' }), p.w - 80, 12));
+}
+/** What the menu offers on a control of a mixer, besides what every control has. */
+export function mixerMenu(m: Mirror, id: string, b: Block, control: string): { text: string; go(): void }[] {
+  const at = +(control.match(/^scene (\d+)$/)?.[1] ?? 0) - 1;
+  if (at < 0) return [];
+  const s = scenesOf(b)[at];
+  return [
+    { text: s ? `Store over ${s.name}` : 'Store here', go: () => void m.edit([store(id, b, at, (name) => m.kind(name))]) },
+    ...(s ? [{ text: `Remove ${s.name}`, go: () => void m.edit([swap(id, b, at, null)]) }] : []),
+  ];
 }
 /** Channels and mixes of a mixer: how many there are, and their names. */
 export function mixerSettings(m: Mirror, id: string, room: Room): () => HTMLElement[] {
@@ -206,12 +312,30 @@ export function mixerSettings(m: Mirror, id: string, room: Room): () => HTMLElem
       return field;
     };
     const scenes = scenesOf(b);
-    const keep = (list: typeof scenes) => act({ edit: 'setConfig', id, key: 'scenes', value: list.some(Boolean) ? list : null });
     const kept = scenes.flatMap((s, i) =>
       s
-        ? [el('div', { className: 'lp-row' }, name(s.name, `Scene ${i + 1}`, `Name of scene ${i + 1}`, (to) => keep(scenes.map((q) => (q === s ? { ...s, name: to || `Scene ${i + 1}` } : q)))), button('×', `Remove ${s.name}`, false, () => keep(scenes.map((q) => (q === s ? null : q)))))]
+        ? [el('div', { className: 'lp-row' }, name(s.name, `Scene ${i + 1}`, `Name of scene ${i + 1}`, (to) => act(swap(id, b, i, { ...s, name: to || `Scene ${i + 1}` }))), button('×', `Remove ${s.name}`, false, () => act(swap(id, b, i, null))))]
         : [],
     );
+    const modules = b.modules ?? [];
+    const effects = [
+      ...modules.map((q, i) =>
+        el(
+          'div',
+          { className: 'lp-row' },
+          el('span', { textContent: KINDS[q.kind]?.title ?? q.kind }),
+          button('↑', `${KINDS[q.kind]?.title} earlier in the sound`, i === 0, () => act({ edit: 'moveModule', id, module: q.id, index: i - 1 })),
+          button('↓', `${KINDS[q.kind]?.title} later in the sound`, i === modules.length - 1, () => act({ edit: 'moveModule', id, module: q.id, index: i + 1 })),
+          button('×', `Remove the ${KINDS[q.kind]?.title}`, false, () => act({ edit: 'removeModule', id, module: q.id })),
+        ),
+      ),
+      ...offered(m, b).map((kind) =>
+        button(`Add ${KINDS[kind]!.title}`, `Every channel gets one. It does nothing until you turn something.`, false, () => {
+          const { edits, then } = put(id, b, kind);
+          act(...edits, ...room(id, [[id, then]]));
+        }),
+      ),
+    ];
     const last = strips.length - 1;
     const count = el(
       'div',
@@ -224,8 +348,22 @@ export function mixerSettings(m: Mirror, id: string, room: Room): () => HTMLElem
         act({ edit: 'addStrip', id, strip, index: strips.length }, ...room(id, [[id, { ...b, strips: [...strips, strip] }]]));
       }),
     );
+    const outs = !!m.kind(b.kind)?.strip?.ports.some((q) => q.id === 'out');
+    const ticks = (strip: string, called: string) =>
+      ([['direct', 'Out', `${called} has a jack of its own, before pan and faders`, directIn(b)], ['safe', 'Safe', `Scenes leave ${called} alone`, safeIn(b)]] as const)
+        .filter(([key]) => key !== 'direct' || outs)
+        .map(([key, text, title, list]) => {
+          const box = el('input', { type: 'checkbox', checked: list.includes(strip), ariaLabel: title });
+          box.onchange = () => {
+            const next = strips.map((q) => q.id).filter((q) => (q === strip ? box.checked : list.includes(q)));
+            // The cables of a jack go with it.
+            const loose = key === 'direct' && !box.checked ? Object.entries(m.patch.cables).filter(([, c]) => 'port' in c.from && c.from.block === id && c.from.port === `strip.${strip}/out`) : [];
+            act(...loose.map(([cable]): Edit => ({ edit: 'removeCable', id: cable })), { edit: 'setConfig', id, key, value: next.length ? next : null });
+          };
+          return el('label', { className: 'lp-solo', title }, box, text);
+        });
     const channels = strips.map((s, i) =>
-      el('div', { className: 'lp-row' }, name(s.name, stripName(m, id, b, i), `Name of channel ${i + 1}`, (to) => act({ edit: 'renameStrip', id, strip: s.id, name: to })), button('×', `Remove ${stripName(m, id, b, i)}`, last < 1, () => act({ edit: 'removeStrip', id, strip: s.id }))),
+      el('div', { className: 'lp-row' }, name(s.name, stripName(m, id, b, i), `Name of channel ${i + 1}`, (to) => act({ edit: 'renameStrip', id, strip: s.id, name: to })), ...ticks(s.id, stripName(m, id, b, i)), button('↑', `${stripName(m, id, b, i)} further left`, i === 0, () => act({ edit: 'moveStrip', id, strip: s.id, index: i - 1 })), button('↓', `${stripName(m, id, b, i)} further right`, i === last, () => act({ edit: 'moveStrip', id, strip: s.id, index: i + 1 })), button('×', `Remove ${stripName(m, id, b, i)}`, last < 1, () => act({ edit: 'removeStrip', id, strip: s.id }))),
     );
     const mixed = mixes.map((q) => {
       const path = `mix.${q.id}/solo`;
@@ -243,7 +381,7 @@ export function mixerSettings(m: Mirror, id: string, room: Room): () => HTMLElem
     let n = mixes.length + 1;
     while (taken.has(`Mix ${n}`)) n++;
     const more = button('Add a mix', `A mixer has up to ${MOST_MIXES} mixes`, mixes.length >= MOST_MIXES, () => act({ edit: 'addMix', id, mix: { id: newId('m'), name: `Mix ${n}`, channels: 2 }, index: mixes.length }));
-    return [el('div', { className: 'lp-mixer' }, count, el('div', { className: 'lp-rows' }, ...channels), el('strong', { textContent: 'Mixes' }), ...mixed, more, ...(kept.length ? [el('strong', { textContent: 'Scenes' }), ...kept] : []))];
+    return [el('div', { className: 'lp-mixer' }, count, el('div', { className: 'lp-rows' }, ...channels), ...(effects.length ? [el('strong', { textContent: 'In every channel' }), ...effects] : []), el('strong', { textContent: 'Mixes' }), ...mixed, more, ...(kept.length ? [el('strong', { textContent: 'Scenes' }), ...kept] : []))];
   };
 }
 export const MIXER_STYLE = `
@@ -251,6 +389,7 @@ export const MIXER_STYLE = `
 .lp-mixer .lp-row { align-items: center; }
 .lp-mixer .lp-row > button { flex: none; width: 34px; padding: 5px 0; }
 .lp-mixer .lp-count strong { flex: 1; }
+.lp-mixer .lp-row > span { flex: 1; }
 .lp-mixer output { width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
 .lp-mixer .lp-rows { display: grid; gap: 5px; max-height: 260px; overflow: auto; padding: 2px; margin: -2px; }
 .lp-mixer .lp-solo { display: flex; align-items: center; gap: 5px; flex: none; margin: 0; }
