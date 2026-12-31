@@ -10,6 +10,20 @@ export interface Box {
   w: number;
   h: number;
 }
+/** A place on a picture that a hand can take, to set what it stands for. */
+export interface Grip {
+  id: string;
+  /** Where it is, from the lower left. It can be past the edge, for a value that the picture has no room for. */
+  at: [number, number];
+  /** Which way it goes. */
+  way: 'across' | 'up' | 'both';
+  /** It can be taken anywhere along the upright line through it. */
+  line?: boolean;
+  /** The picture has a knot there already. */
+  drawn?: boolean;
+  /** What to set, so that it comes to this place. Always the same parameters, also those that stay. */
+  set(x: number, y: number): Record<string, number>;
+}
 /** The value of a parameter as it is set. */
 export type Read = (param: string) => number;
 export interface Screen {
@@ -19,6 +33,9 @@ export interface Screen {
   /** Where the dot is for a level going in, in decibels, and what the core reads from the effect. It is NaN while the
       effect rests. Both are from 0 to 1, from the lower left. */
   dot?(decibels: number, reading: number): [number, number];
+  grips: Grip[];
+  /** Rings that show where the grips are. Only for a screen that can be touched. */
+  rings: Mark[];
   /** The level at the left edge. */
   floor?: number;
 }
@@ -27,7 +44,28 @@ export type Draw = (read: Read, box: Box, color: Rgb, rate: number) => Screen;
 const GRID = rgb('#1d242b');
 const BASE = rgb('#56616c');
 const OFF = rgb('#87919b');
+const GLASS = rgb('#0b0d10');
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
+/** Where a function that only rises, or only falls, comes to this value, between `low` and `high`. */
+function solve(f: (v: number) => number, wanted: number, low: number, high: number): number {
+  const rises = f(high) >= f(low);
+  let [a, b] = [low, high];
+  for (let i = 0; i < 40; i++) {
+    const mid = (a + b) / 2;
+    if (f(mid) < wanted === rises) a = mid;
+    else b = mid;
+  }
+  // At an end it is that end, and close to nothing it is nothing.
+  const v = (a + b) / 2;
+  return Math.abs(v - low) < 1e-6 ? low : Math.abs(v - high) < 1e-6 ? high : v;
+}
+/** A ring where a hand can take the line. The dot that goes with the sound is filled, so the two can be told apart. */
+function rings(box: Box, color: Rgb, grips: Grip[]): Mark[] {
+  return grips.filter((g) => !g.drawn).flatMap(({ at }) => {
+    const [x, y] = [box.x + clamp(at[0]) * box.w, box.y + (1 - clamp(at[1])) * box.h];
+    return [{ kind: 'bar', x: x - 3.4, y: y - 3.4, w: 6.8, h: 6.8, r: 3.4, color: GLASS }, { kind: 'ring', x: x - 2.8, y: y - 2.8, w: 5.6, h: 5.6, r: 2.8, line: 0.8, color }] satisfies Mark[];
+  });
+}
 
 /** Places in a picture are from 0 to 1, from its lower left. */
 interface Picture {
@@ -115,7 +153,23 @@ const eq: Draw = (read, box, color, rate) => {
     const t = along(hertz);
     marks.push({ kind: 'bar', x: box.x + t * box.w - r, y: box.y + (1 - clamp(after(t))) * box.h - r, w: 2 * r, h: 2 * r, r, color: works ? [1, 1, 1] : color });
   }
-  return { marks, scale: [{ text: '100', at: along(100) }, { text: '1k', at: along(1000) }, { text: '10k', at: along(10_000) }] };
+  const hertz = (t: number) => LOWEST * (HIGHEST / LOWEST) ** clamp(t);
+  // The line goes through the hand: the band gets what it needs for that, whatever the others do there.
+  const gain = (param: string, at: number, y: number, more: Record<string, number> = {}) => {
+    const v = solve((v) => gainAt(bandsOf((q) => (q === param ? v : (more[q] ?? read(q)))), at, rate), (y - 0.5) * 2 * MOST, -15, 15);
+    return Math.abs(v) < 0.15 ? 0 : v;
+  };
+  const grips: Grip[] = [
+    { id: 'mid', at: [along(read('midFreq')), after(along(read('midFreq')))], way: 'both', drawn: true, set: (x, y) => {
+      const midFreq = Math.max(100, Math.min(8000, hertz(x)));
+      return { midFreq, mid: gain('mid', midFreq, y, { midFreq }) };
+    } },
+    { id: 'low', at: [along(80), after(along(80))], way: 'up', drawn: true, set: (_, y) => ({ low: gain('low', 80, y) }) },
+    { id: 'high', at: [along(12_000), after(along(12_000))], way: 'up', drawn: true, set: (_, y) => ({ high: gain('high', 12_000, y) }) },
+    // While it is off it waits at the left edge.
+    { id: 'lowCut', at: cut > LOWEST ? [along(cut), after(along(cut))] : [0, clamp(after(0))], way: 'across', drawn: cut > LOWEST, set: (x) => ({ lowCut: Math.min(400, hertz(x)) }) },
+  ];
+  return { marks, grips, rings: rings(box, color, grips), scale: [{ text: '100', at: along(100) }, { text: '1k', at: along(1000) }, { text: '10k', at: along(10_000) }] };
 };
 
 // ----------------------------------------------------------------- dynamics
@@ -138,10 +192,20 @@ const marksAt = (floor: number) => [-60, -40, -20, 0].filter((d) => d > floor).m
 const compressor: Draw = (read, box, color) => {
   const floor = -60;
   const [threshold, ratio, makeUp] = [read('threshold'), read('ratio'), read('makeUp')];
+  const out = (d: number, r = ratio) => d - turnedDown(d - threshold, r) + makeUp;
+  const at = (d: number) => 1 - d / floor;
+  const grips: Grip[] = [
+    { id: 'threshold', at: [at(threshold), at(out(threshold))], way: 'across', line: true, set: (x) => ({ threshold: floor * (1 - x) }) },
+    // The right end of the line, once there is enough of it to turn down.
+    ...(threshold < -6 ? [{ id: 'ratio', at: [1, at(out(0))] as [number, number], way: 'up' as const, set: (_: number, y: number) => ({ ratio: solve((r) => out(0, r), floor * (1 - y), 1, 20) }) }] : []),
+    { id: 'makeUp', at: [0, at(floor + makeUp)], way: 'up', set: (_, y) => ({ makeUp: -floor * y }) },
+  ];
   return {
     floor,
+    grips,
     scale: marksAt(floor),
-    marks: levels(box, color, floor, threshold, (d) => d - turnedDown(d - threshold, ratio) + makeUp),
+    rings: rings(box, color, grips),
+    marks: levels(box, color, floor, threshold, out),
     dot: (d, down) => [clamp(1 - d / floor), clamp(1 - (Number.isNaN(down) ? d : d - down + makeUp) / floor)],
   };
 };
@@ -149,9 +213,17 @@ const gate: Draw = (read, box, color) => {
   const floor = -80;
   const [threshold, depth] = [read('threshold'), read('depth')];
   const shut = threshold > floor;
+  const at = (d: number) => 1 - d / floor;
+  const grips: Grip[] = [
+    { id: 'threshold', at: [at(threshold), at(threshold)], way: 'across', line: true, set: (x) => ({ threshold: floor * (1 - x) }) },
+    // The lower end of the step. It can be pulled on below the picture.
+    ...(shut ? [{ id: 'depth', at: [at(threshold), at(threshold - depth)] as [number, number], way: 'up' as const, set: (_: number, y: number) => ({ depth: threshold - floor * (1 - y) }) }] : []),
+  ];
   return {
     floor,
+    grips,
     scale: marksAt(floor),
+    rings: rings(box, color, grips),
     marks: levels(box, color, floor, threshold, (d) => (shut && d < threshold ? d - depth : d), shut ? [threshold - 0.01, threshold] : []),
     // Shut, it is quieter than the threshold, also while the dot is still on its way down.
     dot: (d, open) => (open < 0.5 ? [clamp(1 - Math.min(d, threshold) / floor), clamp(1 - (Math.min(d, threshold) - depth) / floor)] : [clamp(1 - d / floor), clamp(1 - d / floor)]),
