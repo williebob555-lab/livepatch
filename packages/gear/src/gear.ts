@@ -46,6 +46,8 @@ export interface Socket {
   neck?: number;
   /** Channels, where they are known: 1 is mono, 2 is stereo. */
   wide?: number;
+  /** For a network cable, which carries many channels at once. */
+  net?: boolean;
 }
 export interface Word {
   text: string;
@@ -118,6 +120,8 @@ export interface Plug {
   turn: -1 | 0 | 1;
   /** Channels. One coloured band for mono, two for stereo, three for more. */
   wide: number;
+  /** The plug of a network cable. */
+  net?: boolean;
   /** Above the bench, in millimetres. */
   high: number;
 }

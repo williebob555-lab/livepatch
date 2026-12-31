@@ -91,6 +91,16 @@ generates its controls from it. Values travel in the parameter's own unit, and
 - **A cable carries any number of channels**, as many as its source has. Several
   cables into one jack are mixed. One channel into many goes to all of them, many
   into one are averaged, and otherwise channel goes to channel.
+- **Several channels in one Audio In, and the network cable.** Both exist only in the
+  interface (`packages/bench/src/inputs.ts`). To the core every channel is an `app-in`
+  block, so each is a device with a name of its own, and `look.unit` and `look.row`
+  hold them together, as with the jacks of the 828. The network cable is one cable of
+  the core for each channel, each into a strip of the mixer and marked with
+  `look.net`. They are drawn as one where both ends have a network jack
+  (`<block>:net`, which the core does not know), and one by one otherwise. So
+  combining blocks changes neither the sound nor the devices, and apps keep playing
+  where they did. `look.was` is the strip that a channel had in each mixer, so that
+  pulling the cable and plugging it in again puts every sound back on its fader.
 - **Any parameter takes CV.** A cable may end at a jack or at a parameter
   (`{ block, param }`), and `amount` is how far it moves it. No parameter needs a
   jack to be controllable. How a cable reaches a knob on the screen is a question

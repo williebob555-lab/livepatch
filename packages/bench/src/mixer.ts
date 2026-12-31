@@ -192,6 +192,10 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     if (safe.includes(s.id)) p.words.push(word(p, 'SAFE', x - 22, 410 + more, 8, { color: STRONG }));
   });
 
+  // The network brings every channel of an Audio In at once, each into a strip of its own.
+  p.sockets.push({ ...socket(`${id}:net`, 0, 360 + more, -1, 0, false), net: true });
+  p.words.push(word(p, 'NET', CHEEK / 2, 334 + more, 8, { color: p.look.ink }));
+
   p.panes!.push({ x: main + 12, y: 22, w: MAIN - 24, h: 94 });
   const row = 74 / Math.max(3, mixes.length);
   const [from, long] = [main + 84, 148];
