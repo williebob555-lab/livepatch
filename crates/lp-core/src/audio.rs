@@ -7,6 +7,7 @@
 
 use crate::cards::{self, Found, Line};
 use crate::compile::Endpoint;
+use crate::controls::{Moved, Ringer, ring};
 use crate::midi::{self, KEYBOARD_PORTS, LET_GO};
 use crate::put_back::Note;
 use lp_graph::{Midi, Renderer};
@@ -125,6 +126,9 @@ struct Engine {
     ports_in: Vec<*mut c_void>,
     ports_out: Vec<*mut c_void>,
     ports_midi: Vec<*mut c_void>,
+    /// For the controllers that turn parameters.
+    ports_control: Vec<*mut c_void>,
+    ringer: Ringer,
     /// A bit for each MIDI port that a keyboard has gone from, maybe with keys down.
     let_go: Arc<AtomicU32>,
     inputs: Vec<*const f32>,
@@ -139,20 +143,23 @@ struct Engine {
 pub struct Sound(Rc<UnsafeCell<Engine>>);
 
 impl Sound {
-    pub fn new(renderer: Renderer) -> (Self, Arc<Meter>) {
+    pub fn new(renderer: Renderer) -> (Self, Arc<Meter>, Moved) {
+        let (ringer, moved) = ring();
         let meter = Arc::<Meter>::default();
         let engine = Engine {
             renderer,
             ports_in: Vec::new(),
             ports_out: Vec::new(),
             ports_midi: Vec::new(),
+            ports_control: Vec::new(),
+            ringer,
             let_go: Arc::default(),
             inputs: Vec::new(),
             outputs: Vec::new(),
             meter: meter.clone(),
             clock: (0, 0),
         };
-        (Self(Rc::new(UnsafeCell::new(engine))), meter)
+        (Self(Rc::new(UnsafeCell::new(engine))), meter, moved)
     }
 }
 
@@ -176,7 +183,7 @@ impl Simulation {
 
     /// A tone on every input that swells and fades, on each at another time.
     /// What comes out goes nowhere.
-    pub fn cycle(&mut self, sound: &Sound) {
+    pub fn cycle(&mut self, sound: &Sound, controls: &[String]) {
         for (channel, input) in self.inputs.iter_mut().enumerate() {
             let swell = (self.at * 0.8 + channel as f32 * 1.3).sin().max(0.0) * 0.6;
             for (i, sample) in input.iter_mut().enumerate() {
@@ -193,12 +200,24 @@ impl Simulation {
         let meter = unsafe {
             let engine = &mut *sound.0.get();
             engine.renderer.process(Self::FRAMES, 48_000, &inputs, &outputs);
+            Self::play(controls, &mut engine.ringer);
             &engine.meter
         };
         let load = started.elapsed().as_secs_f32() / Self::EVERY.as_secs_f32();
         meter.load.store(load.to_bits(), Relaxed);
         meter.rate.store(48_000, Relaxed);
         meter.quantum.store(Self::FRAMES as u32, Relaxed);
+    }
+
+    /// For tests: what the made-up controller sends is in the file that
+    /// `LIVEPATCH_SIMULATE_MIDI` names, three bytes for each message. It is taken away then.
+    fn play(controls: &[String], ringer: &mut Ringer) {
+        let Some(file) = std::env::var_os("LIVEPATCH_SIMULATE_MIDI") else { return };
+        let Some(place) = controls.iter().position(|id| *id == Self::keyboards()[0].id) else { return };
+        let Ok(bytes) = std::fs::read(&file) else { return };
+        let _ = std::fs::remove_file(&file);
+        bytes.as_chunks().0.iter().for_each(|&message| ringer.arrives(place, message));
+        ringer.ring();
     }
 
     pub fn cards(leave: &[String]) -> Found {
@@ -320,6 +339,8 @@ pub struct Audio {
     wants: Vec<Want>,
     /// For each of our MIDI ports, empty for any.
     keyboards: Vec<String>,
+    /// The same for the ports of controllers.
+    controls: Vec<String>,
     /// The links from keyboards that there were.
     fed: BTreeSet<(u32, u32)>,
     /// Runs also when no app plays or records.
@@ -402,6 +423,7 @@ impl Audio {
             refusals: 0,
             wants: Vec::new(),
             keyboards: Vec::new(),
+            controls: Vec::new(),
             fed: BTreeSet::new(),
             awake: false,
             settings,
@@ -844,7 +866,7 @@ impl Audio {
 
     /// Of two wants for the same device of our own, the first decides its form.
     /// `awake`: also when no app plays or records.
-    pub fn want(&mut self, wants: Vec<Want>, keyboards: Vec<String>, awake: bool) -> Result<(), pw::Error> {
+    pub fn want(&mut self, wants: Vec<Want>, keyboards: Vec<String>, controls: Vec<String>, awake: bool) -> Result<(), pw::Error> {
         let mut needed = [0, 0];
         for want in &wants {
             let place = &mut needed[want.endpoint.direction() as usize];
@@ -852,6 +874,7 @@ impl Audio {
         }
         self.wants = wants;
         self.keyboards = keyboards;
+        self.controls = controls;
         if awake != self.awake {
             self.awake = awake;
             self.update_node();
@@ -1167,7 +1190,8 @@ impl Audio {
             }
         }
         let sockets = self.midi_ports();
-        for (wish, &to) in self.keyboards.iter().zip(&sockets) {
+        let controls = self.controls.iter().zip(sockets.iter().skip(KEYBOARD_PORTS));
+        for (wish, &to) in self.keyboards.iter().zip(&sockets).chain(controls) {
             // Any one that somebody can play on. What an app sends has to be picked.
             let fits = |p: &Port| self.keyboard(p).is_some_and(|k| if wish.is_empty() { p.physical || self.is_bridge(p) } else { k.id == *wish });
             wanted.extend(self.ports.iter().filter(|(_, p)| fits(p)).map(|(&from, _)| (from, to)));
@@ -1206,7 +1230,8 @@ impl Audio {
         self.let_go();
     }
 
-    /// Those of our node that keyboards are connected to, in order.
+    /// Those of our node that keyboards are connected to, in order, and then those
+    /// for controllers.
     fn midi_ports(&self) -> Vec<u32> {
         let Some(ours) = self.filter.as_ref().and_then(Filter::node) else { return Vec::new() };
         let mut ports: Vec<_> = self.ports.iter().filter(|(_, p)| p.node == ours && p.midi && p.inwards).collect();
@@ -1589,6 +1614,7 @@ impl Filter {
         let engine = unsafe { &mut *sound.0.get() };
         engine.ports_in = filter.ports(libspa_sys::SPA_DIRECTION_INPUT, "in", AUDIO, inputs)?;
         engine.ports_midi = filter.ports(libspa_sys::SPA_DIRECTION_INPUT, "keyboard", MIDI, KEYBOARD_PORTS)?;
+        engine.ports_control = filter.ports(libspa_sys::SPA_DIRECTION_INPUT, "control", MIDI, KEYBOARD_PORTS)?;
         engine.ports_out = filter.ports(libspa_sys::SPA_DIRECTION_OUTPUT, "out", AUDIO, outputs)?;
         engine.inputs = vec![ptr::null(); inputs];
         engine.outputs = vec![ptr::null_mut(); outputs];
@@ -1662,36 +1688,52 @@ unsafe extern "C" fn state_changed(data: *mut c_void, _: pw::sys::pw_filter_stat
     }
 }
 
-/// Hands on what was played on the keyboards in this cycle.
+/// Hands on what was played on the keyboards and moved on the controllers in this cycle.
 ///
 /// # Safety
 /// The ports are those of the filter that is in its `process`.
 unsafe fn listen(engine: &mut Engine, frames: u32) {
     let gone = engine.let_go.swap(0, Relaxed);
-    for (place, &port) in engine.ports_midi.iter().enumerate() {
+    let Engine { renderer, ports_midi, ports_control, ringer, .. } = engine;
+    for (place, &port) in ports_midi.iter().enumerate() {
         if gone & 1 << place != 0 {
-            LET_GO.into_iter().for_each(|bytes| engine.renderer.midi_arrives(place, Midi { at: 0, bytes }));
+            LET_GO.into_iter().for_each(|bytes| renderer.midi_arrives(place, Midi { at: 0, bytes }));
         }
-        // SAFETY: null, or a buffer that is ours until it is given back, with
-        // one block of data that is mapped.
+        // SAFETY: it is one of the filter's.
         unsafe {
-            let buffer = pw::sys::pw_filter_dequeue_buffer(port);
-            let Some(held) = buffer.as_ref().and_then(|b| b.buffer.as_ref()) else { continue };
-            if held.n_datas > 0
-                && let Some(data) = held.datas.as_ref()
-                && let Some(chunk) = data.chunk.as_ref()
-                && !data.data.is_null()
-            {
-                let start = chunk.offset.min(data.maxsize);
-                let size = chunk.size.min(data.maxsize - start);
-                let bytes = std::slice::from_raw_parts(data.data.cast::<u8>().add(start as usize), size as usize);
-                midi::read(bytes, |message| {
-                    let at = message.at.min(frames - 1);
-                    engine.renderer.midi_arrives(place, Midi { at, ..message });
-                });
-            }
-            pw::sys::pw_filter_queue_buffer(port, buffer);
+            messages(port, |message| {
+                let at = message.at.min(frames - 1);
+                renderer.midi_arrives(place, Midi { at, ..message });
+            });
         }
+    }
+    for (place, &port) in ports_control.iter().enumerate() {
+        // SAFETY: it is one of the filter's.
+        unsafe { messages(port, |message| ringer.arrives(place, message.bytes)) };
+    }
+    ringer.ring();
+}
+
+/// Everything that has arrived at a MIDI port in this cycle.
+///
+/// # Safety
+/// The port is one of the filter that is in its `process`.
+unsafe fn messages(port: *mut c_void, each: impl FnMut(Midi)) {
+    // SAFETY: null, or a buffer that is ours until it is given back, with
+    // one block of data that is mapped.
+    unsafe {
+        let buffer = pw::sys::pw_filter_dequeue_buffer(port);
+        let Some(held) = buffer.as_ref().and_then(|b| b.buffer.as_ref()) else { return };
+        if held.n_datas > 0
+            && let Some(data) = held.datas.as_ref()
+            && let Some(chunk) = data.chunk.as_ref()
+            && !data.data.is_null()
+        {
+            let start = chunk.offset.min(data.maxsize);
+            let size = chunk.size.min(data.maxsize - start);
+            midi::read(std::slice::from_raw_parts(data.data.cast::<u8>().add(start as usize), size as usize), each);
+        }
+        pw::sys::pw_filter_queue_buffer(port, buffer);
     }
 }
 

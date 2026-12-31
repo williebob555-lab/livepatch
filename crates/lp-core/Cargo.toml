@@ -22,6 +22,7 @@ thiserror = "2"
 dbus = "0.9"
 alsa = "0.12.2"
 libc = "0.2.192"
+rtrb = "0.4"
 
 [lints]
 workspace = true

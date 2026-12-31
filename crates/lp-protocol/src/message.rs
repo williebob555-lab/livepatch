@@ -1,4 +1,4 @@
-use crate::{BlockId, CableId, Catalog, Edit, ParamPath, Patch};
+use crate::{BlockId, CableId, Catalog, Control, Edit, ParamPath, Patch};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -46,6 +46,9 @@ pub enum Command {
     /// [`Answer::Done`]. When it has the key, [`Event::Shortcuts`] says so. When
     /// another app has that key already, nothing changes and nothing is said.
     SetShortcut { action: String, keys: String },
+    /// While `on`, everything that is moved on a MIDI controller is told to this
+    /// window as [`Event::Moved`] and turns nothing. Ends with the window, too.
+    Learn { on: bool },
     /// Another patch in place of this one, also one from an older version.
     /// Answered with [`Answer::Loaded`].
     Load { patch: Patch },
@@ -156,6 +159,9 @@ pub enum Event {
     Shortcuts { shortcuts: Vec<Shortcut> },
     /// Everything that sends MIDI, sorted by name.
     Keyboards { keyboards: Vec<Keyboard> },
+    /// Only for a window that has asked with [`Command::Learn`]. `value` is where
+    /// the control stands, from 0 to 1.
+    Moved { control: Control, value: f64 },
     Status { status: Status },
     /// What the numbers in the next frames of levels mean.
     Layout { layout: LevelsLayout },
