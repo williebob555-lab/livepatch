@@ -70,6 +70,12 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
    get those keys. A core with `LIVEPATCH_SIMULATE` asks for none unless
    `LIVEPATCH_SHORTCUTS` is set. `crates/lp-core/tests/shortcuts.py` tests it
    against KDE's own service.
+   While a mixer has scenes, the core also has an icon in the tray (`tray.rs`, a
+   status notifier item with its menu, plain D-Bus too). The menu lists the scenes
+   of every mixer and marks the one that it stands exactly in. "Open LivePatch"
+   goes through `systemd-run --user`, because a child of the core would end
+   together with it. A simulated core shows it only with `LIVEPATCH_TRAY`, and
+   `crates/lp-core/tests/tray.py` tests it.
    In launchers up to 0.2.3 every call of `livepatch-core` counts as a start, and
    the second one makes them give up a version on trial. The launcher is not
    part of an update. A command that has to work with those ends in
