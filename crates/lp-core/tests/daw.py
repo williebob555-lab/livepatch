@@ -5,7 +5,7 @@ two pw-cat, one that plays and one that records, with the properties PipeASIO ha
 """
 import json, subprocess, time
 
-from system import RATE, RAW, TMP, Core, aux, array, block, cable, check, destroy, device, levels, play, sh, until, wave
+from system import RATE, RAW, TMP, Core, aux, array, block, cable, check, destroy, device, levels, link, play, sh, until, wave
 import system
 
 apps = []

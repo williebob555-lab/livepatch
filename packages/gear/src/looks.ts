@@ -26,6 +26,7 @@ export const LOOKS = {
   green: { body: '#138a58', metal: true, ink: WHITE, soft: rgb('#c9f5df'), knob: 'black', cable: rgb('#35d184') },
   purple: { body: '#7a35b0', metal: true, ink: WHITE, soft: rgb('#e6d0fa'), knob: 'black', cable: rgb('#b27cf0') },
   rack: { body: '#1d2229', metal: false, ink: WHITE, soft: rgb('#aab1b9'), knob: 'black', cable: rgb('#f5c02c') },
+  black: { body: '#1b1c1e', metal: false, ink: WHITE, soft: rgb('#c3c7cb'), knob: 'black', cable: rgb('#f5c02c') },
   light: { body: '#d9dcdc', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#eef0f2') },
   crimson: { body: '#a3101f', metal: true, ink: WHITE, soft: rgb('#ffd2cd'), knob: 'black', cable: rgb('#eef0f2') },
   orange: { body: '#e8701a', metal: true, ink: WHITE, soft: rgb('#ffe3cd'), knob: 'black', cable: rgb('#ff8f3a') },

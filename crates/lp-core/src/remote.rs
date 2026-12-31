@@ -7,7 +7,8 @@ use std::error::Error;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-const SECONDS: f32 = 0.26;
+/// How long a whole travel takes.
+pub const SECONDS: f32 = 0.26;
 
 pub fn scene(arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let (mixer, scene) = match arguments {

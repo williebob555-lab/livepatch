@@ -7,6 +7,7 @@ import { formOf, FORMS, JACK, seatOf } from './gear.ts';
 import { coated } from './console.ts';
 import { inkOn, MM, rgb, type Look, type Rgb } from './looks.ts';
 import * as shapes from './shapes.ts';
+import { ROCK } from './unit.ts';
 
 export interface View {
   x: number;
@@ -124,6 +125,7 @@ function keyCap(): Built {
 const bands = (wide: number) => Math.max(1, Math.min(3, wide));
 /** Travel of a fader in units. */
 export const FADER = 118;
+const dimmed = (c: Rgb): Rgb => c.map((v) => 0.07 + v * 0.1) as Rgb;
 const RUBBER = new THREE.Color('#2c3034');
 
 export class Stage {
@@ -143,12 +145,16 @@ export class Stage {
   private drawn = '';
   private kept = '';
   private plugs_ = '';
-  private size = '';
+  /** The size of the canvas, shared by all stages on it. */
+  private readonly shared: { size: string };
   private cover?: { x: number; z: number; r: number };
   private copy?: { page: WebGLTexture; frame: WebGLFramebuffer; w: number; h: number; show: WebGLProgram; none: WebGLVertexArrayObject };
 
-  constructor(canvas: HTMLCanvasElement) {
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' }));
+  /** A second stage on the same canvas shares its renderer, and stands on the dark mat that lies inside of units. */
+  constructor(on: HTMLCanvasElement | Stage) {
+    const inside = on instanceof Stage;
+    this.shared = inside ? on.shared : { size: '' };
+    const r = (this.renderer = inside ? on.renderer : new THREE.WebGLRenderer({ canvas: on, antialias: true, powerPreference: 'low-power' }));
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.shadowMap.autoUpdate = false;
@@ -156,7 +162,7 @@ export class Stage {
     r.toneMappingExposure = 1.02;
     this.gl = r.getContext() as WebGL2RenderingContext;
     this.lamp = shapes.light(r, this.scene);
-    this.scene.add(mat());
+    this.scene.add(mat(inside));
     this.controls = {
       black: new Lot(coated(shapes.pointerKnob(10)), 300, true),
       white: new Lot(shapes.pointerKnob(10), 1),
@@ -203,6 +209,12 @@ export class Stage {
           else this.controls.fader.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.75 - c.value) * FADER * MM) });
         } else if (c.type === 'key') {
           (own ?? this.controls.key).add({ ...at(c.x, c.y), size: own ? 1 : (c.r * 2 * MM) / 9.8, color: c.value && c.lit ? tint(c.lit) : RUBBER });
+        } else if (c.type === 'pedal') {
+          this.own.get('unit treadle')?.add({ ...at(c.x, c.y), color: tint(rgb(g.look.body)), move: motion.makeRotationX((0.5 - c.value) * 2 * ROCK) });
+        } else if (c.lit) {
+          this.own.get('unit stomp')?.add(at(c.x, c.y));
+          this.own.get('unit collar')?.add({ ...at(c.x, c.y), color: tint(c.value ? c.lit : dimmed(c.lit)) });
+          if (c.value) this.own.get('unit shine')?.add({ ...at(c.x, c.y), color: tint(c.lit) });
         } else {
           this.controls.foot.add(at(c.x, c.y));
           if (c.value) this.controls.lamp.add(at(c.x, c.y - 42));
@@ -265,6 +277,15 @@ export class Stage {
     return skin;
   }
 
+  /** Draws only this part of the canvas, in pixels from its upper left. Nothing of it is kept. */
+  part(view: View, w: number, h: number, ratio: number, { x, y, w: pw, h: ph }: { x: number; y: number; w: number; h: number }): void {
+    const { renderer: r } = this;
+    this.kept = this.drawn = '';
+    this.render(view, w, h, ratio, () => {
+      r.setScissorTest(true);
+      r.setScissor(x / ratio, h - (y + ph) / ratio, pw / ratio, ph / ratio);
+    });
+  }
   draw(view: View, w: number, h: number, ratio: number): void {
     const now = [view.x, view.y, view.scale, view.lean ?? 0, w, h, ratio].join();
     if (this.changed || now !== this.drawn) {
@@ -279,12 +300,12 @@ export class Stage {
       this.kept = now;
     }
   }
-  private render(view: View, w: number, h: number, ratio: number): void {
+  private render(view: View, w: number, h: number, ratio: number, limit?: () => void): void {
     const { renderer: r, camera, lamp } = this;
     r.resetState();
     const size = [w, h, ratio].join();
-    if (size !== this.size) {
-      this.size = size;
+    if (size !== this.shared.size) {
+      this.shared.size = size;
       r.setPixelRatio(ratio);
       r.setSize(w, h, false);
     }
@@ -316,7 +337,9 @@ export class Stage {
     }
     if (this.changed) r.shadowMap.needsUpdate = true;
     this.changed = false;
+    if (limit) limit();
     r.render(this.scene, camera);
+    if (limit) r.setScissorTest(false);
     r.resetState();
   }
   private keep(): void {
@@ -377,8 +400,8 @@ const copier = (gl: WebGL2RenderingContext) =>
     'uniform sampler2D page; out vec4 o; void main(){ o = texelFetch(page, ivec2(gl_FragCoord.xy), 0); }',
   );
 
-/** The blue cutting mat that everything lies on. */
-function mat(): THREE.Mesh {
+/** The blue cutting mat that everything lies on. Inside of a unit it is dark, like a screen. */
+function mat(inside: boolean): THREE.Mesh {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.82, color: '#ffffff' });
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader
@@ -395,9 +418,10 @@ function mat(): THREE.Mesh {
         '#include <color_fragment>',
         `#include <color_fragment>
         { float line = max(rule(vSpot.x, 101.6, .25), rule(vSpot.y, 101.6, .25)); vec2 d = (fract(vSpot / 12.7 + .5) - .5) * 12.7; float e = fwidth(vSpot.x);
-          float dots = smoothstep(.6 + e, .6 - e, length(d)) * min(1., .6 / e); diffuseColor.rgb = mix(vec3(.012, .058, .165), vec3(.05, .15, .34), max(line, dots * .8)); }`,
+          float dots = smoothstep(.6 + e, .6 - e, length(d)) * min(1., .6 / e); diffuseColor.rgb = mix(${inside ? 'vec3(.0065, .0105, .0135), vec3(.022, .066, .074)' : 'vec3(.012, .058, .165), vec3(.05, .15, .34)'}, max(line, dots * .8)); }`,
       );
   };
+  m.customProgramCacheKey = () => (inside ? 'inside' : 'bench');
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), m);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;

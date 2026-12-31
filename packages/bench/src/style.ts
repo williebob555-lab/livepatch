@@ -39,6 +39,14 @@ export const STYLE = `
 .lp-named button { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 5px 9px; text-align: left; }
 .lp-bench .lp-named small { display: inline; color: inherit; opacity: .65; font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
 .lp-bench input.lp-name { position: absolute; width: auto; z-index: 3; text-align: center; border-color: #8cc4ff; }
+.lp-ties { display: grid; gap: 6px; margin: -4px; padding: 4px; max-height: 330px; overflow: auto; }
+.lp-ties > button { text-align: left; display: flex; justify-content: space-between; gap: 14px; }
+.lp-ties > button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-way { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lp-way[hidden] { display: none; }
+.lp-bench > .lp-way { position: absolute; left: 12px; top: 10px; z-index: 1; padding: 4px 12px; border-radius: 8px; background: #12161cd9; }
+.lp-way > :not(:last-child)::after { content: '›'; margin-left: 8px; margin-right: -4px; color: #8d99a8; }
+.lp-way > button { background: none; border-color: transparent; padding: 5px 4px; color: #9fd0ff; }
 .lp-ghost { position: absolute; pointer-events: none; padding: 8px 14px; border-radius: 6px; font-weight: 700; color: #fff; transform: translate(-50%, -50%); box-shadow: 0 8px 20px #0008; z-index: 3; }
 .lp-say { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); max-width: 70%; padding: 9px 16px; border-radius: 8px; background: #12161cf2; border: 1px solid #3d4653; }
 .lp-empty { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); text-align: center; display: grid; gap: 14px; justify-items: center; background: #12161cd9; padding: 26px 34px; border-radius: 12px; }
