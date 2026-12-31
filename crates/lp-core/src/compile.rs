@@ -17,18 +17,21 @@ pub enum Endpoint {
     Own { direction: DeviceDirection, name: String, channels: usize },
     /// `device` is empty for the system's default. Channels count from 0.
     Hardware { direction: DeviceDirection, device: String, channels: Vec<usize> },
+    /// The sockets of an app that has some of its own, such as a DAW with ASIO.
+    /// `Input`: what the app plays. Channels count from 0.
+    App { direction: DeviceDirection, app: String, channels: Vec<usize> },
 }
 
 impl Endpoint {
     pub fn direction(&self) -> DeviceDirection {
         match self {
-            Self::Own { direction, .. } | Self::Hardware { direction, .. } => *direction,
+            Self::Own { direction, .. } | Self::Hardware { direction, .. } | Self::App { direction, .. } => *direction,
         }
     }
     pub fn channels(&self) -> usize {
         match self {
             Self::Own { channels, .. } => *channels,
-            Self::Hardware { channels, .. } => channels.len(),
+            Self::Hardware { channels, .. } | Self::App { channels, .. } => channels.len(),
         }
     }
 }
@@ -54,6 +57,8 @@ pub struct Compiled {
     pub endpoints: BTreeMap<String, (BlockId, Endpoint)>,
     /// What people see as the name of our own devices, by the same nodes.
     pub titles: BTreeMap<String, String>,
+    /// Endpoints that are linked to another one without us in between, by their nodes.
+    pub direct: BTreeMap<String, Endpoint>,
     /// The keyboard at each MIDI port of ours, empty for any.
     pub keyboards: Vec<String>,
     /// Has to run also when no app plays or records, because sound goes from
@@ -213,7 +218,31 @@ pub fn compile(
     }
     effects.used.retain(|key, _| in_use.contains(key));
     let awake = awake(&wiring, &endpoints, &sources);
-    Compiled { wiring, endpoints, titles, keyboards, awake }
+    let direct = direct(patch, &wiring, &endpoints);
+    Compiled { wiring, endpoints, titles, direct, keyboards, awake }
+}
+
+/// Where a single cable leads right from hardware to an app's sockets, or from
+/// those to hardware, and `direct` is set on the app's block. The graph shows what
+/// is in that cable, but the sound does not wait for it: with an app that gets
+/// sound from us and also gives us some, one of the two ways takes a cycle longer.
+fn direct(patch: &Patch, wiring: &Wiring, endpoints: &BTreeMap<String, (BlockId, Endpoint)>) -> BTreeMap<String, Endpoint> {
+    let wanted = |id: &BlockId| patch.blocks[id].config.get("direct").and_then(|v| v.as_bool()) == Some(true);
+    let mut all = BTreeMap::new();
+    for (node, (to_id, to)) in endpoints {
+        let mut into = wiring.edges.values().filter(|edge| edge.to.node() == node);
+        let (Some(edge), None) = (into.next(), into.next()) else { continue };
+        let Some((from_id, from)) = endpoints.get(&edge.from.0) else { continue };
+        let app = match (from, to) {
+            (Endpoint::Hardware { .. }, Endpoint::App { .. }) => to_id,
+            (Endpoint::App { .. }, Endpoint::Hardware { .. }) => from_id,
+            _ => continue,
+        };
+        if wanted(app) && (from.channels() == to.channels() || from.channels() == 1) {
+            all.insert(node.clone(), from.clone());
+        }
+    }
+    all
 }
 
 /// Where a cable ends in the wiring, unless its end is loose.
@@ -452,17 +481,24 @@ fn endpoint(block: &Block, own_name: Option<String>) -> Option<Endpoint> {
         _ => return None,
     };
     let config = |key: &str| block.config.get(key);
+    // People count channels from 1, as they are printed on the device.
+    let list = |key: &str| {
+        config(key).and_then(|v| v.as_array()).map_or(vec![0, 1], |list| {
+            let list = list.iter().filter_map(|v| v.as_u64()).filter(|c| *c > 0);
+            list.map(|c| c as usize - 1).take(lp_graph::MAX_CHANNELS).collect()
+        })
+    };
+    if let Some(app) = app_of(block) {
+        let channels: Vec<usize> = list("appChannels");
+        return (!channels.is_empty()).then(|| Endpoint::App { direction, app: app.into(), channels });
+    }
     Some(match own_name {
         Some(name) => {
             let channels = config("channels").and_then(|v| v.as_u64()).unwrap_or(2);
             Endpoint::Own { direction, name, channels: channels.clamp(1, 8) as usize }
         }
         None => {
-            // People count channels from 1, as they are printed on the device.
-            let channels = config("channels").and_then(|v| v.as_array()).map_or(vec![0, 1], |list| {
-                let list = list.iter().filter_map(|v| v.as_u64()).filter(|c| *c > 0);
-                list.map(|c| c as usize - 1).take(lp_graph::MAX_CHANNELS).collect()
-            });
+            let channels = list("channels");
             if channels.is_empty() {
                 return None;
             }
@@ -472,13 +508,20 @@ fn endpoint(block: &Block, own_name: Option<String>) -> Option<Endpoint> {
     })
 }
 
+/// The app that an app block is plugged into, instead of being a device that
+/// every app can pick.
+fn app_of(block: &Block) -> Option<&str> {
+    let app = block.config.get("app").and_then(|v| v.as_str()).filter(|app| !app.is_empty());
+    app.filter(|_| block.kind == APP_IN || block.kind == APP_OUT)
+}
+
 /// What other apps see. The name of the block, and a number behind it if
 /// another one in the same list is called that already.
 pub fn own_names(patch: &Patch) -> HashMap<&String, String> {
     let mut names = HashMap::new();
     let mut taken = BTreeSet::new();
     for (id, block) in &patch.blocks {
-        if block.kind != APP_IN && block.kind != APP_OUT {
+        if (block.kind != APP_IN && block.kind != APP_OUT) || app_of(block).is_some() {
             continue;
         }
         let name = block.name.trim();

@@ -29,6 +29,7 @@ const val=(b,q)=>S(([b,q])=>t.mirror.patch.blocks[b].params?.[q]??null,[b,q]);
 let k=await ctl('q','mid');await drag(k,[k[0],k[1]-40]);const turned=await val('q','mid');ok('the knob still turns',turned>0,turned);
 k=await ctl('q','mid');await p.keyboard.down('Control');await drag(k,[k[0],k[1]-60]);await p.keyboard.up('Control');
 a=await into('q','mid');ok('Ctrl and dragging sets the amount alone',a[0]?.amount>-.2&&await val('q','mid')===turned,a[0]?.amount);
+const far=a[0].amount*160;await p.keyboard.down('Control');await drag(k,[k[0],k[1]+far+2]);await p.keyboard.up('Control');ok('it catches at 0',(await into('q','mid'))[0]?.amount===0,(await into('q','mid'))[0]?.amount);
 // move the plug to a fader, then off it
 const plugAt=j=>S(j=>{t.survey();const q=t.sockets.get(j),v=t.view;return [(q.piece.x+q.socket.x-v.x)*v.scale,(q.piece.y+q.socket.y-v.y)*v.scale]},j);
 await plug('l:triangle','m','strip.a/mix.main/level');await shut();let f=await into('m','strip.a/mix.main/level');ok('a fader',f.length===1&&f[0].from.port==='triangle');
