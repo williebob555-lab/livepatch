@@ -81,10 +81,11 @@ def main():
         marked = lambda: [x for x in json.loads(sh('pw-dump')) if x['type'].endswith('Link') and x['info']['props'].get('link.feedback')]
         off_and_on(None)
         until(lambda: {a.split(':')[0] for a in outs() + into()} == {'LivePatch'})
-        core.edit({'edit': 'removeCable', 'id': '2'})
-        until(lambda: not into())
+        # The last link has to be one of ours, so the hardware comes after the loop.
+        core.edit({'edit': 'removeBlock', 'id': 'in'})
+        until(lambda: 'test_828_in:capture_AUX6' not in [a for a, b in wires()])
         link('test_828_out:monitor_AUX5', 'test_828_in:input_AUX7')
-        core.edit(cable('2', 'in', 'to'), block('in2', 'hardware-in', 'In 2', device='test_828_in', channels=[8]))
+        core.edit(block('in', 'hardware-in', 'In', device='test_828_in', channels=[7]), cable('2', 'in', 'to'))
         check('a circle is marked', until(lambda: len(marked()) > 0), True)
         off_and_on(True)
         check('and the mark goes with the circle', until(lambda: not marked(), 6) or [x['info']['props'] for x in marked()], True)
