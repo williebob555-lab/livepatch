@@ -988,6 +988,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const taken = new Set(Object.values(mirror.patch.blocks).map((b) => b.name));
     const fresh = blocks.map(([id, was]): [string, Block] => {
       const { within, ...b } = structuredClone(was);
+      // The keyboard shortcuts stay with the first mixer.
+      if (b.config) delete b.config['keys'];
       const top = tops.has(id);
       // Two blocks of one name would be two devices of one name in other apps.
       const [, stem, n] = b.name.match(/^(.*?)(?: (\d+))?$/)!;
