@@ -4,6 +4,7 @@ import { toTravel, type Block, type Edit, type Mix, type Param } from '@livepatc
 import type { Room } from './block-settings.ts';
 import { el } from './chrome.ts';
 import { newId, type Mirror } from './core.ts';
+import { pressed } from './keys.ts';
 import { changed, fold, foldedIn, offered, put, shortOf } from './modules.ts';
 import { TRAVEL_SECONDS } from './motors.ts';
 import { MOST_SCENES, recall, safeIn, scenesOf, stands, store, swap } from './scenes.ts';
@@ -312,11 +313,53 @@ export function mixerSettings(m: Mirror, id: string, room: Room): () => HTMLElem
       return field;
     };
     const scenes = scenesOf(b);
-    const kept = scenes.flatMap((s, i) =>
+    // Keys that recall a scene in every app. They are for one mixer.
+    const others = Object.entries(m.patch.blocks).filter(([k, q]) => k !== id && scenesOf(q).some(Boolean));
+    const mine = m.shortcuts.filter((s) => s.mixer === id);
+    const keyOf = (action: string, title: string): HTMLElement[] => {
+      const shortcut = mine.find((s) => s.action === action);
+      if (!shortcut) return [];
+      const made = el('button', { className: 'lp-key', textContent: shortcut.keys || 'No key', ariaLabel: `Key for ${title}`, title: 'Press this, then the new keys. Backspace takes the key away.' });
+      const rest = () => {
+        made.onkeydown = null;
+        made.classList.remove('lp-on');
+        made.textContent = shortcut.keys || 'No key';
+      };
+      made.onclick = () => {
+        made.focus();
+        made.classList.add('lp-on');
+        made.textContent = 'Press keys…';
+        made.onkeydown = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const bare = !e.ctrlKey && !e.altKey && !e.metaKey;
+          if (e.key === 'Escape') return rest();
+          const got = bare && (e.key === 'Backspace' || e.key === 'Delete') ? { keys: '' } : pressed(e);
+          if (!got) return;
+          if ('why' in got) return void (made.textContent = got.why);
+          rest();
+          if (got.keys !== shortcut.keys) void m.setShortcut(action, got.keys);
+        };
+      };
+      made.onblur = rest;
+      return [made];
+    };
+    const kept: HTMLElement[] = scenes.flatMap((s, i) =>
       s
-        ? [el('div', { className: 'lp-row' }, name(s.name, `Scene ${i + 1}`, `Name of scene ${i + 1}`, (to) => act(swap(id, b, i, { ...s, name: to || `Scene ${i + 1}` }))), button('×', `Remove ${s.name}`, false, () => act(swap(id, b, i, null))))]
+        ? [el('div', { className: 'lp-row' }, name(s.name, `Scene ${i + 1}`, `Name of scene ${i + 1}`, (to) => act(swap(id, b, i, { ...s, name: to || `Scene ${i + 1}` }))), ...keyOf(`scene-${i + 1}`, s.name), button('×', `Remove ${s.name}`, false, () => act(swap(id, b, i, null))))]
         : [],
     );
+    if (kept.length) {
+      for (const [action, title] of [['next', 'Next scene'], ['previous', 'Previous scene']] as const) {
+        const key = keyOf(action, title);
+        if (key.length) kept.push(el('div', { className: 'lp-row' }, el('span', { textContent: title }), ...key));
+      }
+      if (mine.length) kept.push(el('p', { className: 'lp-note', textContent: 'These keys work in every app, also with this window closed.' }));
+      else if (m.shortcuts.length) {
+        const take = () => act({ edit: 'setConfig', id, key: 'keys', value: true }, ...others.filter(([, q]) => q.config?.['keys']).map(([k]): Edit => ({ edit: 'setConfig', id: k, key: 'keys', value: null })));
+        kept.push(button('Use the shortcuts for this mixer', `They are for ${m.patch.blocks[m.shortcuts[0]!.mixer]?.name} now`, false, take));
+      }
+    }
     const modules = b.modules ?? [];
     const effects = [
       ...modules.map((q, i) =>
@@ -390,6 +433,9 @@ export const MIXER_STYLE = `
 .lp-mixer .lp-row > button { flex: none; width: 34px; padding: 5px 0; }
 .lp-mixer .lp-count strong { flex: 1; }
 .lp-mixer .lp-row > span { flex: 1; }
+.lp-mixer .lp-row > .lp-key { width: 142px; font-variant-numeric: tabular-nums; }
+.lp-mixer .lp-key.lp-on { outline: 2px solid #1f7ae0; }
+.lp-mixer .lp-note { margin: 0; opacity: .75; max-width: 320px; }
 .lp-mixer output { width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
 .lp-mixer .lp-rows { display: grid; gap: 5px; max-height: 260px; overflow: auto; padding: 2px; margin: -2px; }
 .lp-mixer .lp-solo { display: flex; align-items: center; gap: 5px; flex: none; margin: 0; }

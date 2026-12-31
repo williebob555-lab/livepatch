@@ -8,6 +8,8 @@ use crate::document::{self, find_param, problem};
 use crate::kinds::Kinds;
 use crate::server::{Client, FromClient};
 use crate::names::Names;
+use crate::remote::SECONDS;
+use crate::shortcuts::{self, Action, Shortcuts, Told};
 use crate::files;
 use crate::scenes;
 use lp_graph::{Graph, GraphError};
@@ -21,6 +23,7 @@ use std::time::{Duration, Instant};
 pub enum Message {
     Audio(audio::Event),
     Client(FromClient),
+    Shortcut(shortcuts::Told),
     /// The system wants the core to end.
     End,
 }
@@ -96,6 +99,10 @@ pub struct Service {
     /// After `audio`, which has to be done with them first.
     cards: Option<Cards>,
     simulation: Option<Simulation>,
+    shortcuts: Option<Shortcuts>,
+    offered: Vec<Action>,
+    /// The key of each action that has a shortcut.
+    keys: BTreeMap<String, String>,
 }
 
 /// While sound runs, the status is looked at this often.
@@ -105,7 +112,7 @@ const ARRIVAL: Duration = Duration::from_millis(20);
 const FADE_POLL: Duration = Duration::from_millis(3);
 
 impl Service {
-    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell, cards: Option<Cards>) -> Self {
+    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell, cards: Option<Cards>, shortcuts: Option<Shortcuts>) -> Self {
         let simulation = std::env::var_os("LIVEPATCH_SIMULATE").map(|_| Simulation::default());
         let (graph, renderer) = Graph::new(48_000);
         let (sound, meter) = Sound::new(renderer);
@@ -143,6 +150,9 @@ impl Service {
             found: Found::default(),
             cards,
             simulation,
+            shortcuts,
+            offered: Vec::new(),
+            keys: BTreeMap::new(),
             stop_metering: Due::default(),
         };
         service.read_files();
@@ -150,6 +160,7 @@ impl Service {
             service.found = Simulation::cards(&service.settings.leave);
         }
         service.connect.within(Duration::ZERO);
+        service.offer_shortcuts();
         service
     }
 
@@ -189,6 +200,17 @@ impl Service {
                 self.windows.remove(&id);
             }
             Message::Client(FromClient::Said(id, request)) => self.request(id, request),
+            Message::Shortcut(Told::Keys(keys)) => {
+                self.keys = keys;
+                self.broadcast(Event::Shortcuts { shortcuts: self.shortcuts() });
+            }
+            Message::Shortcut(Told::Pressed(action)) => {
+                let Some(id) = scenes::for_keys(&self.patch).map(|(id, _)| id.clone()) else { return };
+                let scene = action.strip_prefix("scene-").unwrap_or(&action);
+                if let Err(why) = self.recall_scene(&id, scene, Some(SECONDS)) {
+                    eprintln!("{}", why.message);
+                }
+            }
             Message::End => self.end(),
         }
     }
@@ -224,6 +246,12 @@ impl Service {
             Command::Hello { protocol } => self.hello(from, protocol),
             Command::Edit { edits, seconds } => self.edit(edits, seconds),
             Command::RecallScene { block, scene, seconds } => self.recall_scene(&block, &scene, seconds),
+            Command::SetShortcut { action, keys } => {
+                if let Some(shortcuts) = &mut self.shortcuts {
+                    shortcuts.set(action, keys);
+                }
+                Ok(Answer::Done)
+            }
             Command::Load { patch } => self.load(patch),
             Command::SetSettings { settings } => self.set_settings(settings),
             Command::Levels => return self.levels(from),
@@ -272,6 +300,7 @@ impl Service {
             settings: self.settings.clone(),
             devices: self.devices.clone(),
             cards: self.found.cards.clone(),
+            shortcuts: self.shortcuts(),
             status: self.status.clone(),
             layout: self.layout.clone(),
         })
@@ -311,6 +340,24 @@ impl Service {
         self.send(from, wire::frame(wire::LEVELS, &content));
     }
 
+    // ---- keyboard shortcuts --------------------------------------------------
+
+    /// After every change that can add, remove or name a scene.
+    fn offer_shortcuts(&mut self) {
+        let Some(shortcuts) = &mut self.shortcuts else { return };
+        let actions = scenes::actions(&self.patch);
+        if actions != self.offered {
+            self.offered.clone_from(&actions);
+            shortcuts.offer(actions);
+        }
+    }
+
+    fn shortcuts(&self) -> Vec<Shortcut> {
+        let Some((mixer, _)) = scenes::for_keys(&self.patch) else { return Vec::new() };
+        let shortcut = |(action, keys): (&String, &String)| Shortcut { action: action.clone(), mixer: mixer.clone(), keys: keys.clone() };
+        self.keys.iter().map(shortcut).collect()
+    }
+
     // ---- the patch -----------------------------------------------------------
 
     fn edit(&mut self, edits: Vec<Edit>, seconds: Option<f32>) -> Result<Answer, Problem> {
@@ -331,7 +378,11 @@ impl Service {
         let revision = self.revision;
         let patch = (!edits.iter().all(Edit::is_small)).then(|| self.patch.clone());
         let seconds = seconds.filter(|_| !edits.iter().any(changes_structure));
+        let small = patch.is_none();
         self.broadcast(Event::Edited { revision, edits, patch, seconds });
+        if !small {
+            self.offer_shortcuts();
+        }
         self.look();
         Ok(Answer::Edited { revision, undo })
     }
@@ -360,6 +411,7 @@ impl Service {
         let revision = self.revision;
         let patch = self.patch.clone();
         self.broadcast(Event::Loaded { revision, patch });
+        self.offer_shortcuts();
         self.look();
         Ok(Answer::Loaded { revision, left_out })
     }

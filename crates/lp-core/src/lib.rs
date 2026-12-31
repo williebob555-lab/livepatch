@@ -13,3 +13,4 @@ pub mod remote;
 pub mod scenes;
 pub mod server;
 pub mod service;
+pub mod shortcuts;

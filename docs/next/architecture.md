@@ -62,6 +62,14 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
    stored in the mixer's config, so that a scene can be recalled with no window
    open. `livepatch-core --scene [mixer] <scene>` sends it, for a keyboard
    shortcut. `scene` is an id, the number of a key from 1, `next` or `previous`.
+   The core also asks KDE for keys that work in every app (`shortcuts.rs`, plain
+   D-Bus to `org.kde.kglobalaccel`): one for each scene, next and previous, for the
+   mixer with `keys` in its config, or else the first one with scenes. KDE keeps
+   the keys, so `setShortcut` changes them there, and what is chosen in KDE's
+   settings comes back as the event `shortcuts`. While the core is off, other apps
+   get those keys. A core with `LIVEPATCH_SIMULATE` asks for none unless
+   `LIVEPATCH_SHORTCUTS` is set. `crates/lp-core/tests/shortcuts.py` tests it
+   against KDE's own service.
    In launchers up to 0.2.3 every call of `livepatch-core` counts as a start, and
    the second one makes them give up a version on trial. The launcher is not
    part of an update. A command that has to work with those ends in
