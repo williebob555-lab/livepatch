@@ -412,8 +412,8 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   if (app) {
     p.meters.push({ id: 'level', part: 'level', x: b.kind === 'app-in' ? 20 : 52, y: 42, w: 128, h: 36, upright: false });
     heading(p, id, b.name, title, 16, 122, 168, 26);
-    moreKey(p, m, 172, 21, 12);
-    part(p, 'more', 'One more channel', [172, 21], [157, 7, 187, 35]);
+    moreKey(p, m, 172, 92, 12);
+    part(p, 'more', 'One more channel', [172, 92], [159, 79, 185, 105]);
     const x = b.kind === 'app-in' ? 20 : 52;
     part(p, 'level', 'Level', [x, 42], [x - 5, 37, x + 133, 83]);
     part(p, 'name', 'Name', [16, 122], [12, 94, 188, 138]);
