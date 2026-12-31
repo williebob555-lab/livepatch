@@ -8,6 +8,7 @@ import { pressed } from './keys.ts';
 import { changed, fold, foldedIn, offered, put, shortOf } from './modules.ts';
 import { TRAVEL_SECONDS } from './motors.ts';
 import { MOST_SCENES, recall, safeIn, scenesOf, stands, store, swap } from './scenes.ts';
+import { senderOf } from './wireless.ts';
 import { fitted, KINDS, lookOf, say, socket, valueOf, word, type Piece } from './gear.ts';
 
 /** The faders show one mix at a time, and take its colour. */
@@ -58,6 +59,7 @@ export const shownMix = (block: string, b: Block): Mix | undefined => b.mixes?.f
 /** What is plugged into a channel: it names the channel when nobody did, and gives it its colour. */
 function source(m: Mirror, block: string, strip: string): Block | undefined {
   const c = Object.values(m.patch.cables).find(({ to }) => 'port' in to && to.block === block && to.port === `strip.${strip}/in`);
+  if (c?.wireless) return senderOf(m, c);
   return c && 'block' in c.from ? m.patch.blocks[c.from.block] : undefined;
 }
 export const stripName = (m: Mirror, block: string, b: Block, i: number): string => {

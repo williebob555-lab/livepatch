@@ -1,6 +1,6 @@
 /* The library: every block, to be dragged or clicked onto the bench. Laid out, searched and carried as LiveBench's parts
    (packages/workspace/src/panels/parts-panel.tsx and src/search.ts). */
-import { el, fresh, KINDS, piece, type Bench, type Mirror } from '@livepatch/bench';
+import { el, fresh, KINDS, knows, piece, type Bench, type Mirror } from '@livepatch/bench';
 import { Paint, Stage } from '@livepatch/gear';
 import { icon, tip } from './parts.ts';
 
@@ -58,7 +58,7 @@ export class Library {
   private stock(): void {
     const { mirror } = this.bench;
     if (!mirror?.up) return;
-    const kinds = Object.keys(KINDS).filter((id) => mirror.kind(id)).join();
+    const kinds = Object.keys(KINDS).filter((id) => knows(mirror, id)).join();
     if (kinds === this.kinds) return;
     this.kinds = kinds;
     photograph(mirror, kinds.split(','), this.pictures);
@@ -209,7 +209,7 @@ export class Library {
     this.tray = null;
     const { returning, mirror } = this.bench;
     if (!returning) return;
-    const name = returning.blocks.length > 1 ? KINDS[returning.kind]!.title : mirror?.patch.blocks[returning.blocks[0]!]?.name;
+    const name = returning.blocks.length !== 1 ? KINDS[returning.kind]!.title : mirror?.patch.blocks[returning.blocks[0]!]?.name;
     this.tray = el('div', { className: 'pn-return', role: 'status' }, el('img', { src: this.pictures.get(returning.kind) ?? '', alt: '', width: 76 }), icon('trash'), el('p', { textContent: `Let go to remove ${name}` }), el('small', { textContent: 'Undo brings it back.' }));
     this.element.append(this.tray);
   }

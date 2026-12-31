@@ -155,9 +155,22 @@ pub struct Cable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub highest: Option<f64>,
+    /// It is no cable but a wireless module, and this is its channel, from 1 to
+    /// [`Cable::WIRELESS`]. It is plugged in with one end at most, and that says
+    /// what it does: in an output it sends, in an input it receives. Everything
+    /// that is sent on a channel arrives at all who receive it, whatever group
+    /// they are in. The other end is where it lies while it is not plugged in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub wireless: Option<u32>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     #[ts(type = "unknown", optional)]
     pub look: Value,
+}
+
+impl Cable {
+    /// How many wireless channels there are.
+    pub const WIRELESS: u32 = 32;
 }
 
 /// The end of a cable that is not plugged in.
@@ -319,6 +332,11 @@ pub enum Edit {
         id: CableId,
         lowest: Option<f64>,
         highest: Option<f64>,
+    },
+    /// Puts a wireless module on another channel.
+    SetWireless {
+        id: CableId,
+        channel: u32,
     },
     AddBinding {
         id: BindingId,

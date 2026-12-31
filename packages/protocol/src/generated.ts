@@ -76,7 +76,15 @@ amount?: number,
  * As `amount`: this cable moves the parameter no lower and no higher than
  * this, in the parameter's own unit.
  */
-lowest?: number, highest?: number, look?: unknown, };
+lowest?: number, highest?: number, 
+/**
+ * It is no cable but a wireless module, and this is its channel, from 1 to
+ * [`Cable::WIRELESS`]. It is plugged in with one end at most, and that says
+ * what it does: in an output it sends, in an input it receives. Everything
+ * that is sent on a channel arrives at all who receive it, whatever group
+ * they are in. The other end is where it lies while it is not plugged in.
+ */
+wireless?: number, look?: unknown, };
 
 export type CableChannels = { cable: string, 
 /**
@@ -105,7 +113,11 @@ taken: boolean,
  */
 rates: Array<number>, };
 
-export type Catalog = { kinds: Array<Kind>, };
+export type Catalog = { kinds: Array<Kind>, 
+/**
+ * How many wireless channels there are, see [`crate::Cable::wireless`].
+ */
+wireless: number, };
 
 export type Control = { 
 /**
@@ -148,7 +160,7 @@ export type Direction = "in" | "out";
  * The only way a patch changes. Every edit has an inverse, which the core
  * returns, so the interface keeps an undo list without knowing the rules.
  */
-export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit": "removeBlock", id: string, } | { "edit": "setWithin", id: string, within: string | null, } | { "edit": "renameBlock", id: string, name: string, } | { "edit": "moveBlock", id: string, at: Point, } | { "edit": "setLook", id: string, look: unknown, } | { "edit": "setConfig", id: string, key: string, value: unknown, } | { "edit": "setParam", id: string, param: string, value: number | null, } | { "edit": "addCable", id: string, cable: Cable, } | { "edit": "removeCable", id: string, } | { "edit": "replug", id: string, from: Source, to: Target, } | { "edit": "setAmount", id: string, amount: number | null, } | { "edit": "setLimits", id: string, lowest: number | null, highest: number | null, } | { "edit": "addBinding", id: string, binding: Binding, } | { "edit": "removeBinding", id: string, } | { "edit": "addStrip", id: string, strip: Strip, index: number, } | { "edit": "removeStrip", id: string, strip: string, } | { "edit": "renameStrip", id: string, strip: string, name: string, } | { "edit": "moveStrip", id: string, strip: string, index: number, } | { "edit": "routeStrip", id: string, strip: string, mix: string, to: Array<number> | null, } | { "edit": "addMix", id: string, mix: Mix, index: number, } | { "edit": "removeMix", id: string, mix: string, } | { "edit": "renameMix", id: string, mix: string, name: string, } | { "edit": "setMixChannels", id: string, mix: string, channels: number, } | { "edit": "moveMix", id: string, mix: string, index: number, } | { "edit": "addModule", id: string, module: Module, index: number, } | { "edit": "removeModule", id: string, module: string, } | { "edit": "moveModule", id: string, module: string, index: number, };
+export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit": "removeBlock", id: string, } | { "edit": "setWithin", id: string, within: string | null, } | { "edit": "renameBlock", id: string, name: string, } | { "edit": "moveBlock", id: string, at: Point, } | { "edit": "setLook", id: string, look: unknown, } | { "edit": "setConfig", id: string, key: string, value: unknown, } | { "edit": "setParam", id: string, param: string, value: number | null, } | { "edit": "addCable", id: string, cable: Cable, } | { "edit": "removeCable", id: string, } | { "edit": "replug", id: string, from: Source, to: Target, } | { "edit": "setAmount", id: string, amount: number | null, } | { "edit": "setLimits", id: string, lowest: number | null, highest: number | null, } | { "edit": "setWireless", id: string, channel: number, } | { "edit": "addBinding", id: string, binding: Binding, } | { "edit": "removeBinding", id: string, } | { "edit": "addStrip", id: string, strip: Strip, index: number, } | { "edit": "removeStrip", id: string, strip: string, } | { "edit": "renameStrip", id: string, strip: string, name: string, } | { "edit": "moveStrip", id: string, strip: string, index: number, } | { "edit": "routeStrip", id: string, strip: string, mix: string, to: Array<number> | null, } | { "edit": "addMix", id: string, mix: Mix, index: number, } | { "edit": "removeMix", id: string, mix: string, } | { "edit": "renameMix", id: string, mix: string, name: string, } | { "edit": "setMixChannels", id: string, mix: string, channels: number, } | { "edit": "moveMix", id: string, mix: string, index: number, } | { "edit": "addModule", id: string, module: Module, index: number, } | { "edit": "removeModule", id: string, module: string, } | { "edit": "moveModule", id: string, module: string, index: number, };
 
 /**
  * Sent to every connected interface without being asked for.
