@@ -1,6 +1,7 @@
 /* What can be set about a block besides its controls. The jacks of the 828 are here, and other kinds bring their own. */
 import type { Block, Device, Edit } from '@livepatch/protocol';
 import { jackName, nextJack, unused } from './blocks.ts';
+import { channelsIn, oneMore } from './inputs.ts';
 import { el } from './chrome.ts';
 import { newId, type Mirror } from './core.ts';
 import { channelsOf, deviceOf, isHardware, KINDS, lookOf, unitOf } from './gear.ts';
@@ -66,10 +67,10 @@ function line(name: string, hint: string, called: string, rename: (name: string)
   return el('div', { className: 'lp-line' }, field, ...more, out);
 }
 /** How many there are, with less and more. */
-function count(title: string, n: number, less: (() => void) | null, more: () => void): HTMLElement {
-  const [minus, plus] = [el('button', { textContent: '−', ariaLabel: `One less: ${title}`, disabled: !less }), el('button', { textContent: '+', ariaLabel: `One more: ${title}` })];
+function count(title: string, n: number, less: (() => void) | null, more: (() => void) | null): HTMLElement {
+  const [minus, plus] = [el('button', { textContent: '−', ariaLabel: `One less: ${title}`, disabled: !less }), el('button', { textContent: '+', ariaLabel: `One more: ${title}`, disabled: !more })];
   minus.onclick = () => less?.();
-  plus.onclick = more;
+  plus.onclick = () => more?.();
   return el('div', { className: 'lp-count' }, el('span', { textContent: title }), minus, el('output', { textContent: String(n) }), plus);
 }
 
@@ -113,6 +114,23 @@ const hardware = (m: Mirror, unit: string, kind: string, room: Room, jack?: stri
   };
   return show;
 };
+
+/** The channels of an Audio In or an App Mic: each is a device with this name for apps. */
+export function inputSettings(m: Mirror, id: string, room: Room): () => HTMLElement[] {
+  const unit = unitOf(id, m.patch.blocks[id]!);
+  return () => {
+    const all = channelsIn(m, unit);
+    const last = all[all.length - 1];
+    if (!last) return [];
+    const remove = (one: string) => void m.edit([{ edit: 'removeBlock', id: one }]);
+    const more = oneMore(m, unit, room);
+    return [
+      count('Channels', all.length, all.length > 1 ? () => remove(last[0]) : null, more && (() => void m.edit(oneMore(m, unit, room) ?? []))),
+      ...all.map(([one, b]) => line(b.name, b.name, b.name, (name) => name && void m.edit([{ edit: 'renameBlock', id: one, name }]), all.length > 1 ? () => remove(one) : null)),
+      el('small', { textContent: last[1].kind === 'app-in' ? 'Apps can play into each channel by its name.' : 'Apps can pick each one as a microphone by its name.' }),
+    ];
+  };
+}
 
 /** Mono or stereo, and which channels of the device. */
 export function channels(m: Mirror, id: string, b: Block, device: Device | undefined, input: boolean): HTMLElement {

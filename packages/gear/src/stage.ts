@@ -143,6 +143,7 @@ export class Stage {
   private readonly own = new Map<string, Lot>();
   /** By the bands on them, and then by the way they turn. */
   private readonly plugged: Record<-1 | 0 | 1, Lot>[];
+  private readonly net: { socket: Lot; plugs: Record<-1 | 0 | 1, Lot> };
   private changed = true;
   private drawn = '';
   private kept = '';
@@ -184,13 +185,15 @@ export class Stage {
       return new Lot(turned(one, 'x', Math.PI / 2), 400, true);
     };
     this.plugged = [1, 2, 3].map((wide) => ({ [-1]: angled(-1, wide), 0: new Lot(turned(shapes.straightPlug('#ffffff', wide), 'x', Math.PI / 2), 400, true), 1: angled(1, wide) }));
+    const network = (one: THREE.Object3D) => new Lot(turned(one, 'x', Math.PI / 2), 40, true);
+    this.net = { socket: new Lot(turned(shapes.netSocket(), 'z', -Math.PI / 2), 80), plugs: { [-1]: network(shapes.netAnglePlug('#ffffff', -1)), 0: network(shapes.netPlug('#ffffff')), 1: network(shapes.netAnglePlug('#ffffff', 1)) } };
     for (const [form, { parts }] of FORMS) for (const [name, q] of Object.entries(parts ?? {})) this.own.set(`${form} ${name}`, new Lot(q.make(), q.most, q.tinted));
-    for (const lot of [...Object.values(this.controls), ...this.own.values(), ...this.plugged.flatMap((q) => Object.values(q))]) this.scene.add(lot.group);
+    for (const lot of [...Object.values(this.controls), ...this.own.values(), ...this.plugged.flatMap((q) => Object.values(q)), this.net.socket, ...Object.values(this.net.plugs)]) this.scene.add(lot.group);
   }
 
   /** What is `lifted` is in the hand, and hangs above the others. */
   gear(list: Gear[], lifted: ReadonlySet<string> = new Set()): void {
-    const lots = [...Object.values(this.controls), ...this.own.values()].filter((lot) => lot !== this.controls.upright);
+    const lots = [...Object.values(this.controls), ...this.own.values(), this.net.socket].filter((lot) => lot !== this.controls.upright);
     for (const lot of lots) lot.begin();
     const seen = new Set<string>();
     for (const g of list) {
@@ -225,7 +228,7 @@ export class Stage {
         }
       }
       for (const s of g.sockets) if (s.front) this.controls.mini.add({ ...at(s.x, s.y), size: MINI });
-      else this.controls.socket.add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
+      else (s.net ? this.net.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
     }
     for (const [id, { group }] of this.bodies) {
       if (seen.has(id)) continue;
@@ -240,10 +243,10 @@ export class Stage {
     const key = JSON.stringify(list);
     if (key === this.plugs_) return;
     this.plugs_ = key;
-    const lots = [this.controls.upright, ...this.plugged.flatMap((q) => Object.values(q))];
+    const lots = [this.controls.upright, ...this.plugged.flatMap((q) => Object.values(q)), ...Object.values(this.net.plugs)];
     for (const lot of lots) lot.begin();
     for (const p of list) if (p.front) this.controls.upright.add({ x: p.x * MM, y: p.high, z: p.y * MM, size: MINI, color: tint(p.color) });
-    else this.plugged[bands(p.wide) - 1]![p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
+    else (p.net ? this.net.plugs : this.plugged[bands(p.wide) - 1]!)[p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
     for (const lot of lots) lot.end();
     this.changed = true;
   }

@@ -9,7 +9,7 @@ import sys
 p=sys.argv[1]; s=open(p).read()
 a="  canvas.focus();\n  mirror.open();"
 assert a in s
-s=s.replace(a,"  Object.assign(window, { t: { SKINS, shownOf: (key) => shown.get(key), up, hover: () => hover, lean: (to) => { fixed = to; touch('gear'); }, get layer(){return layer}, limb, get calm(){return calm}, get stage(){return stage}, routes: () => resting, get view(){return view}, set view(v){view=v;touch('words')}, mirror, get sockets(){return sockets}, wires: () => wires, list: () => list, survey, end, go, zoom, enter, leave, touch, floor: () => floor, floors, trip: () => trip, setTrip:(f)=>f(trip), hand: () => hand, frames: () => n, fit, frame } });\n"+a)
+s=s.replace(a,"  Object.assign(window, { t: { SKINS, shownOf: (key) => shown.get(key), up, hover: () => hover, lean: (to) => { fixed = to; touch('gear'); }, get layer(){return layer}, limb, get calm(){return calm}, get stage(){return stage}, routes: () => resting, get view(){return view}, set view(v){view=v;touch('words')}, mirror, get sockets(){return sockets}, wires: () => wires, list: () => list, survey, end, go, zoom, enter, leave, touch, floor: () => floor, get shown(){return shown}, floors, trip: () => trip, setTrip:(f)=>f(trip), hand: () => hand, frames: () => n, fit, frame } });\n"+a)
 s=s.replace("    queued = 0;\n    const gap","    queued = 0; n++;\n    const gap").replace("  let queued = 0;\n","  let queued = 0; let n = 0;\n")
 assert 'wanted = asks?.lean?.to ?? 0;' in s
 s=s.replace('wanted = asks?.lean?.to ?? 0;','wanted = fixed ?? asks?.lean?.to ?? 0;').replace('  let wanted = 0;','  let wanted = 0; let fixed: number | null = null;')
