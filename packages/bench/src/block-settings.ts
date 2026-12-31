@@ -140,7 +140,8 @@ export function inputSettings(m: Mirror, id: string, room: Room): () => HTMLElem
         const row = line(b.name, b.name, b.name, rename, () => remove(one), which);
         return chosen === one ? [row, el('div', { className: 'lp-app' }, ...appSettings(m, one, b))] : [row];
       }),
-      el('small', { textContent: last[1].kind === 'app-in' ? 'Apps can play into each channel by its name.' : 'Apps can pick each one as a microphone by its name.' }),
+      // One that is plugged into an app is no device that others could pick.
+      ...(all.some(([, b]) => !appOf(b)) ? [el('small', { textContent: last[1].kind === 'app-in' ? 'Apps can play into each channel by its name.' : 'Apps can pick each one as a microphone by its name.' })] : []),
     ];
   };
   return show;
