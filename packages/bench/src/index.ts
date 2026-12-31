@@ -660,7 +660,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     return list.flatMap((p) =>
       p.words
         .filter((t) => !covered(p, p.x + t.x, p.y + t.y) && inView(p.x + t.x, p.y + t.y, t.size))
-        .map((t) => ({ text: t.text, x: p.x + t.x, y: p.y + t.y - up(p, t.x, t.y), px: t.size * view.scale, font: t.font, align: t.align, color: t.color })),
+        .map((t) => ({ text: t.text, x: p.x + t.x, y: p.y + t.y - up(p, t.x, t.y), px: t.size * view.scale, font: t.font, align: t.align, middle: t.middle, color: t.color })),
     );
   }
   function screens(): Mark[] {

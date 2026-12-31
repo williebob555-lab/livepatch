@@ -40,6 +40,8 @@ export interface Text {
   px: number;
   font?: 'plain' | 'heavy';
   align?: 'left' | 'right';
+  /** What can be seen of it has its middle at `x` and `y`, in both directions. */
+  middle?: boolean;
   color: Rgb;
 }
 export const CABLE_WIDTH = 11;
@@ -76,7 +78,7 @@ ${VIEW} void main(){ gl_Position = put(pos.xy - vec2(0., (pos.z * shift.x - ${JA
 const HIDE_F = `out vec4 o; void main(){ o = vec4(0.); }`;
 const TEXT_V = `layout(location=0) in vec2 corner; layout(location=1) in vec4 anchor; layout(location=2) in vec4 uv; layout(location=3) in vec4 color;
 ${VIEW} out vec2 at; flat out vec4 C;
-void main(){ vec2 p = floor((anchor.xy - view.xy) * view.z + .5) + anchor.zw + corner * uv.zw; at = uv.xy + corner * uv.zw; C = color; vec2 q = p / size * 2. - 1.; gl_Position = vec4(q.x, -q.y, 0., 1.); }`;
+void main(){ vec2 p = floor((anchor.xy - view.xy) * view.z + anchor.zw + .5) + corner * uv.zw; at = uv.xy + corner * uv.zw; C = color; vec2 q = p / size * 2. - 1.; gl_Position = vec4(q.x, -q.y, 0., 1.); }`;
 const TEXT_F = `in vec2 at; flat in vec4 C; uniform sampler2D page; out vec4 o; void main(){ float a = texelFetch(page, ivec2(at), 0).a * C.a; o = vec4(C.rgb * a, a); }`;
 
 const FULL = 'page full';
@@ -86,6 +88,8 @@ interface Glyph {
   w: number;
   h: number;
   go: number;
+  /** Where its ink is, from the place that it is written at. */
+  ink: { left: number; right: number; up: number; down: number };
 }
 export const FONTS = { plain: '700 $px "LivePatch Inter", system-ui, sans-serif', heavy: '900 $px "LivePatch Archivo", system-ui, sans-serif' };
 
@@ -123,7 +127,9 @@ class Letters {
     const { pen } = this;
     pen.font = FONTS[font].replace('$', String(px));
     pen.fillStyle = '#fff';
-    const go = pen.measureText(letter).width;
+    const size = pen.measureText(letter);
+    const go = size.width;
+    const ink = { left: -size.actualBoundingBoxLeft, right: size.actualBoundingBoxRight, up: size.actualBoundingBoxAscent, down: size.actualBoundingBoxDescent };
     const w = Math.ceil(go) + 3;
     const h = Math.ceil(px * 1.4) + 2;
     if (this.x + w > this.size) {
@@ -133,7 +139,7 @@ class Letters {
     }
     if (this.y + h > this.size) throw new Error(FULL);
     pen.fillText(letter, this.x + 1, this.y + Math.round(px * 1.05));
-    const made = { x: this.x, y: this.y, w, h, go };
+    const made = { x: this.x, y: this.y, w, h, go, ink };
     this.x += w + 1;
     this.row = Math.max(this.row, h);
     this.map.set(id, made);
@@ -256,8 +262,17 @@ export class Paint {
           }
           const w = glyphs.reduce((sum, g) => sum + g.go, 0);
           let x = t.align === 'left' ? 0 : t.align === 'right' ? -w : -w / 2;
+          let y = Math.round(px * 0.36);
+          // Only the place as a whole is rounded, by the shader: rounding here too could put it a whole pixel off.
+          let off = 0;
+          const [first, last] = [glyphs[0], glyphs.at(-1)];
+          if (t.middle && first && last) {
+            off = -(first.ink.left + w - last.go + last.ink.right) / 2;
+            x = 0;
+            y = (Math.max(...glyphs.map((g) => g.ink.up)) - Math.max(...glyphs.map((g) => g.ink.down))) / 2;
+          }
           for (const g of glyphs) {
-            data.push(t.x, t.y, Math.round(x) - 1, Math.round(px * 0.36) - Math.round(px * 1.05), g.x, g.y, g.w, g.h, ...t.color, 1);
+            data.push(t.x, t.y, Math.round(x) + off - 1, y - Math.round(px * 1.05), g.x, g.y, g.w, g.h, ...t.color, 1);
             x += g.go;
           }
         }

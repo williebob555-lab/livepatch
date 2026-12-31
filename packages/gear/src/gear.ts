@@ -60,6 +60,8 @@ export interface Word {
   size: number;
   font?: 'plain' | 'heavy';
   align?: 'left' | 'right';
+  /** What can be seen of it has its middle at `x` and `y`, in both directions. */
+  middle?: boolean;
   color: Rgb;
   part?: string;
   /** What a double click on it renames. */
