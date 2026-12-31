@@ -338,8 +338,19 @@ hand once. Later ones come by themselves and need no password, because they go t
 - `apps/desktop/update.ts` looks at the releases when the window opens and every
   six hours, takes only `linux-v…` ones, checks signature, builder and SHA-256
   before it unpacks anything, and never goes to an older version.
+  It gives up after 30 seconds of silence, because a look that never ends blocks
+  all later ones, and looks again 20 seconds after the computer wakes up.
+- A look that somebody asked for also tries a version again that failed here before.
 - Nothing that runs is touched. The new version starts with the next start of the
   core, at login or by the button.
+- **The core never waits for another unit when it ends.** Its unit comes after
+  `wireplumber.service`, so systemd holds back a restart of WirePlumber until the
+  core has stopped. Waiting for that restart (`put_back`) blocked both until
+  systemd aborted the core, twice 45 seconds on Fedora, with no sound and no
+  window. It happened when a card had been unplugged since the login. Hence
+  `--no-block`.
+- The window tries for 5 seconds to be the only one, because one that was just
+  closed takes a second to go.
 - `/usr/bin/livepatch-core` and `livepatch-window` are both `crates/lp-start`. It
   starts the newest version, and gives one up for good if the core ends twice
   within five seconds, if it does not answer after the button, or if the window
