@@ -1,6 +1,7 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
-import { dress, formOf, Glass, GRID, CAP, LOOKS, inside, lift, PACK, PLUG, STACK, TEE, Page, Paint, seatOf, Stage, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Socket, type Text, type View } from '@livepatch/gear';
+import { dress, formOf, Glass, GRID, CAP, LOOKS, inside, lift, PACK, PLUG, riseOf, STACK, TEE, Page, Paint, seatOf, Stage, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Socket, type Text, type View } from '@livepatch/gear';
 import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Jack, type Loose, type Source, type Target } from '@livepatch/protocol';
+import { BODIES, bodyOf, type Body } from './bodies.ts';
 import { Calm } from './calm.ts';
 import { Chrome, el, type Item } from './chrome.ts';
 import { fresh, nextJack, unused } from './blocks.ts';
@@ -570,7 +571,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (those && level >= 0) {
         const { angle } = those[level]!;
         const out = at.front ? 0 : STACK.out;
-        return { x: at.x + at.dx * out, y: at.y + at.dy * out, dx: Math.cos(angle), dy: Math.sin(angle), ...(at.front ? { front: true } : {}), stack: { level, root: { x: at.x, y: at.y, dx: at.dx, dy: at.dy } } };
+        return { x: at.x + at.dx * out, y: at.y + at.dy * out - riseOf(level, at.front), dx: Math.cos(angle), dy: Math.sin(angle), ...(at.front ? { front: true } : {}), stack: { level, root: { x: at.x, y: at.y, dx: at.dx, dy: at.dy } } };
       }
       return at.front ? hanging(id, side, spot.jack, at) : at;
     }
@@ -664,6 +665,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           return Math.atan2(far.y - at.y - at.dy * STACK.out, far.x - at.x - at.dx * STACK.out);
         });
         fan(ways, at.front ? null : Math.atan2(at.dy, at.dx)).forEach((angle, i) => (those[i]!.angle = angle));
+        // The higher one stands farther up in the picture, so none lies over another.
+        those.sort((p, q) => Math.sin(q.angle) - Math.sin(p.angle));
       }
       shares = all;
     }
@@ -783,10 +786,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           if (jack) taken.add(jack);
           const high = jack && lifted.has(sockets.get(jack)?.piece.id ?? '') ? 14 : 0;
           if (e.front) {
-            plugs.push({ x: e.x, y: e.y, dx: e.dx, dy: e.dy, front: true, ...(e.stack ? { stack: { level: e.stack.level } } : {}), turn: 0, wide: 1, color: tone(wire), high: highOf(jack!) + high });
+            plugs.push({ x: e.x, y: e.y + (e.stack ? riseOf(e.stack.level, true) : 0), dx: e.dx, dy: e.dy, front: true, ...(e.stack ? { stack: { level: e.stack.level } } : {}), turn: 0, wide: 1, color: tone(wire), high: highOf(jack!) + high });
             continue;
           }
-          plugs.push({ x: e.x, y: e.y, dx: e.dx, dy: e.dy, ...(e.stack ? { stack: { level: e.stack.level, ...(e.stack.level ? {} : { root: e.stack.root }) } } : {}), turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), net: isNet(wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
+          plugs.push({ x: e.x, y: e.y + (e.stack ? riseOf(e.stack.level) : 0), dx: e.dx, dy: e.dy, ...(e.stack ? { stack: { level: e.stack.level, ...(e.stack.level ? {} : { root: e.stack.root }) } } : {}), turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), net: isNet(wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
             high: jack ? high : view.lean ? 0 : hand?.type === 'cable' && hand.id === id && hand.side === side ? 14 : -8,
           });
         }
@@ -1649,6 +1652,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!block) return chrome.say(`${skin.title} has too few jacks for this block.`);
     void mirror.edit([{ edit: 'setLook', id: p.id, look: block.look }, ...grown(p, [[p.id, block]])]);
   }
+  /** The same block in another body, with its values and cables. */
+  function rebody(p: Piece, own: Block, body: Body): void {
+    const id = p.blocks[0]!;
+    const block = { ...own, look: { ...lookOf(own), body: body.id } };
+    void mirror.edit([{ edit: 'setLook', id, look: block.look }, ...grown(p, [[id, block]])]);
+  }
   /** Chooses what one control of a unit turns. */
   function tiePanel(unit: string, key: string): void {
     const at = { ...mouse };
@@ -1742,7 +1751,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** What is in a jack comes first there. With `another` a further cable begins at a jack that has one. */
   function under(p: Point, another = false): Under | null {
     const face = faceJack(p);
-    const inIt = face && !another ? plugOf(face) : null;
+    const inIt = face && !another ? plugOf(face, p) : null;
     if (inIt) return inIt;
     if (face && !sockets.get(face)!.pack) return { on: 'socket', jack: face, socket: sockets.get(face)!.socket };
     const near = Math.max(18, 9 / view.scale);
@@ -1824,8 +1833,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     return best;
   }
-  /** The plug in a jack, the newest if there are several. */
-  function plugOf(jack: string): Under | null {
+  /** The plug in a jack, the nearest if there are several. */
+  function plugOf(jack: string, p: Point): Under | null {
+    const near = sharing(jack)?.map(({ id, side }) => ({ id, side, d: off(limb(end(id, side), 0), p) })).sort((a, b) => a.d - b.d)[0];
+    if (near) return { on: 'plug', id: near.id, side: near.side };
     for (const [id, wire] of [...wires].reverse()) for (const side of ['from', 'to'] as const) if (isIn(wire[side], jack)) return { on: 'plug', id, side };
     return null;
   }
@@ -2317,7 +2328,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const control = u.on === 'control' && mirror.patch.blocks[p.id] && placesOf(mirror.patch.blocks[p.id]!).find((q) => q.key === u.id);
         if (control) items.push({ text: `Choose what ${control.title} controls`, go: () => tiePanel(p.id, control.key) });
         for (const skin of SKINS.values()) if (skin !== skinOf(mirror.patch.blocks[p.id])) items.push({ text: `Change its body to ${skin.title}`, go: () => dressUp(p, skin) });
-      } else if (action?.does === 'param' && floor.id) {
+      }
+      const own = mirror.patch.blocks[p.blocks[0]!];
+      for (const body of BODIES[p.kind] ?? []) if (own && body !== bodyOf(own)) items.push({ text: `Change to a ${body.title}`, go: () => rebody(p, own, body) });
+      if (action?.does === 'param' && floor.id && !isUnit(p.kind)) {
         const unit = floor.id;
         const about = { block: action.block, param: action.param, steps: action.spec.unit === 'switch' };
         items.push({ text: `Put on ${mirror.patch.blocks[unit]?.name}`, go: () => tiesPanel(unit, about) });

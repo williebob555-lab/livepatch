@@ -8,17 +8,17 @@ use lp_graph::{Effect, Io, Processor, Values};
 use lp_protocol::*;
 use std::sync::Arc;
 
-pub struct MiniMix;
+pub struct Mix3;
 
 const INPUTS: usize = 3;
 
-impl KindOf for MiniMix {
+impl KindOf for Mix3 {
     fn kind(&self) -> Kind {
         let number = |i: usize| (i + 1).to_string();
         let mut ports: Vec<_> = (0..INPUTS).map(|i| port(&format!("in{}", number(i)), &format!("In {}", number(i)), Direction::In, Signal::Audio)).collect();
         ports.push(port("out", "Out", Direction::Out, Signal::Audio));
         let levels = (0..INPUTS).map(|i| linear(&format!("level{}", number(i)), &format!("In {}", number(i)), Unit::Percent, (-100.0, 100.0), 100.0));
-        module("mini-mix", "Mini Mix", ports, levels.collect())
+        module("mix", "Mix", ports, levels.collect())
     }
     fn effect(&self, _: &[Strip], _: &[Mix]) -> Arc<dyn Effect> {
         Arc::new(Adding { params: self.kind().params })

@@ -8,8 +8,11 @@ export const PLUG = 98;
 export const ANGLE = { out: 16, along: 81 };
 /** Plugs that share a jack: flat heads on each other, each with a jack in its back. `out` is from the jack to the middle
     of the heads, `along` from there to where a cable begins, `short` the same in a face, and `high` how much each adds, in
-    millimetres. */
-export const STACK = { out: 27, along: 81, short: 32, high: 15.2 };
+    millimetres. From straight above one could not tell which is higher, so they are drawn as if seen a little from the
+    front: what is higher stands farther up, by `lean`, and shows its front. `small` is the size of those in a face. */
+export const STACK = { out: 27, along: 81, short: 32, high: 21, lean: 0.62, arm: 7.5, small: 0.56 };
+/** How much farther up the cable of such a plug begins, in units. */
+export const riseOf = (level: number, front = false) => ((front ? (level * STACK.high + STACK.arm) * STACK.small : level * STACK.high) * STACK.lean) / MM;
 /** The Y where a cable branches off another, or joins it: from its middle to where that cable begins, and to
     where the one that it is on goes in and comes out, how far it turns
     away, and how much smaller it is between thin cables. */

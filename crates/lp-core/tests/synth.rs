@@ -244,9 +244,9 @@ fn a_voice_is_silent_until_a_key_is_pressed() {
 }
 
 #[test]
-fn gain_and_mini_mix_add_up_what_goes_in() {
+fn gain_and_mix_add_up_what_goes_in() {
     let blocks = |params: Value, gain: f64| json!({
-        "o": { "kind": "oscillator", "name": "O" }, "mix": { "kind": "mini-mix", "name": "Mix", "params": params },
+        "o": { "kind": "oscillator", "name": "O" }, "mix": { "kind": "mix", "name": "Mix", "params": params },
         "g": { "kind": "gain", "name": "Gain", "params": { "gain": gain } },
     });
     let sounds = |params: Value, gain: f64, cables: &[&str]| peak(&Bench::new(blocks(params, gain), cables).play(0.3)[0][4000..]);

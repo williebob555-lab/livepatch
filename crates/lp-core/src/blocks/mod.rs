@@ -9,7 +9,7 @@ pub mod gain;
 pub mod gate;
 pub mod lfo;
 pub mod midi_in;
-pub mod mini_mix;
+pub mod mix;
 pub mod mixer;
 pub mod modular;
 pub mod oscillator;
@@ -33,7 +33,7 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(envelope::Envelope),
         Box::new(vca::Vca),
         Box::new(lfo::Lfo),
-        Box::new(mini_mix::MiniMix),
+        Box::new(mix::Mix3),
     ]
 }
 
