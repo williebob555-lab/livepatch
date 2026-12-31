@@ -118,14 +118,19 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   sign counts: above 0 the CV switches it on, below 0 off. An LFO swings 5 V to both
   sides, so at half its travel, as for a knob, it would never have turned one.
 - **CV on the bench** (`bench/src/cv.ts`). A cable let go over a knob, fader or
-  switch goes into its parameter. The control then has a small jack beside it, on the
-  side that the cable comes from. In the code that is a jack called
-  `<block>:=<param>`, which exists only as long as something is plugged in. The
-  control keeps the value set by hand. The line around it is how far the CV can take
-  it, and the dot is where it is now (`Mirror.moved`, from the levels). A new cable
-  gets an amount of 0.5, and -0.5 on a switch that is on. A parameter without a
-  control in sight (a folded row, a level in a mix that the faders don't show, the
-  inside of a custom block) has a grey cable to the nearest thing that stands for it.
+  switch goes into its parameter, but its plug does not stay there: it stands on a
+  small tab before the lower edge of the gear, with the parameter's name beside it
+  (`tabs`). In 0.2.15 it stood beside the control, and covered the names, scales and
+  controls around it. So nothing of CV may lie on a face, except how far it can take
+  a control and the dot where it is now (`Mirror.moved`, from the levels), and these
+  stay in the gap before a knob's scale, in a fader's slot, or on a switch's own edge.
+  In the code the jack is called `<block>:=<param>`, and exists only as long as
+  something is plugged in. The control keeps the value set by hand. The pointer on a
+  plug rings its control, and on a control it lights its cables. A new cable gets an
+  amount of 0.5, and -0.5 on a switch that is on. A parameter without a control in
+  sight (a folded row, a level in a mix that the faders don't show, the inside of a
+  custom block) has its tab too. Rows of synth modules stand 290 apart, 30 more than a
+  module is high, so that the tabs have a rail to stand on.
 - **Strips and modules.** A kind with `strip` has channel strips that can be
   added and removed. A module dropped into it appears in every strip with its own
   values: `strip.a/mod.eq1/low`. The order of `modules` is the order of the sound.
@@ -171,7 +176,7 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   channels the core knows (`wireless`), and an interface that finds 0 there, from
   an older core, offers no modules. The interface's part is `bench/src/wireless.ts`
   and draws each module as a piece of its own without blocks. On a jack in a
-  face, and on a knob, fader or switch, it is a round cap (`CAP`), so that it covers
+  face, and on the tab of a knob, fader or switch, it is a round cap (`CAP`), so that it covers
   no neighbour. Its plug has the bands and rings of its jack's width, as the plugs of
   cables have.
 - **CV limits.** `lowest` and `highest` on a cable are the values, in the

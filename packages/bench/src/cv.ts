@@ -1,11 +1,11 @@
 /* CV into knobs, faders and switches. In the core a cable may end at any parameter, with an amount and limits. On the
-   bench that parameter gets a small jack beside its control for as long as something is plugged in there, and it counts
-   as a jack called `<block>:=<param>`. Around the control stands how far the CV can move it, and a dot where it is now. */
-import { TURN, type Control, type Mark, type Rgb } from '@livepatch/gear';
+   bench that parameter gets a small jack before the lower edge of the gear for as long as something is plugged in there,
+   and it counts as a jack called `<block>:=<param>`. At the control itself stands only how far the CV can move it, and a dot where it is now. */
+import { TURN, type Control, type Mark, type Rgb, type Word } from '@livepatch/gear';
 import { toTravel, type Block, type Cable, type Edit, type Param, type Target } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import { newId, type Mirror } from './core.ts';
-import { say, valueOf, type Piece } from './gear.ts';
+import { say, valueOf, width, type Piece } from './gear.ts';
 import { typed } from './typed.ts';
 import { inUnit, isUnit, specOf, targetName } from './unit.ts';
 import { jackText, senderOf } from './wireless.ts';
@@ -34,17 +34,30 @@ export function amountFor(m: Mirror, at: Place): number {
   return spec?.unit === 'switch' && b && valueOf(b, at.param, spec) >= 0.5 ? -USUAL : USUAL;
 }
 
-/** The place for the jack of a control, from the corner of its piece. It is on the side that its cable comes from, so
-    that this need not go over the control. */
-export function beside(c: Control, left: boolean): { x: number; y: number } {
-  const side = left ? -1 : 1;
-  if (c.type === 'fader') return { x: c.x - 29, y: c.y + c.length / 2 - 7 };
-  if (c.type === 'key') return { x: c.x + side * c.r, y: c.y - c.length / 2 };
-  if (c.type === 'pedal') return { x: c.x + side * (c.r - 14), y: c.y - c.length / 2 + 14 };
-  // Outside of the range that is drawn around it.
-  const far = (c.r + (c.type === 'foot' ? 4 : 11.5)) * Math.SQRT1_2;
-  return { x: c.x + side * far, y: c.y - far };
+/** Before the lower edge of a piece, where the jacks of its CV stand, each with its name beside it. So neither plug nor
+    cable covers a control, a scale or a name on the face. */
+export const EDGE = 14;
+const NAME = 9;
+export interface Tab {
+  jack: string;
+  /** Below the middle of its control, if there is room. */
+  want: number;
+  name: string;
 }
+/** Where they stand from the left, in the order of their controls, without names over each other. */
+export function tabs(all: Tab[], w: number): (Tab & { x: number })[] {
+  const list = all.map((t) => ({ ...t, x: Math.max(16, t.want) })).sort((a, b) => a.x - b.x || (a.jack < b.jack ? -1 : 1));
+  const wide = (t: Tab) => 34 + width(t.name, NAME, 'plain');
+  list.forEach((t, i) => i && (t.x = Math.max(t.x, list[i - 1]!.x + wide(list[i - 1]!))));
+  // Too far to the right, they move together to the left.
+  let end = Math.max(w, 16 + list.reduce((sum, t) => sum + wide(t), 0) - 24);
+  for (const t of [...list].reverse()) {
+    t.x = Math.min(t.x, end + 14 - wide(t));
+    end = t.x - 14;
+  }
+  return list;
+}
+export const nameTag = (t: Tab & { x: number }, h: number): Word => ({ text: t.name, x: t.x + 17, y: h + EDGE, size: NAME, align: 'left', color: [1, 1, 1] });
 /** The control that turns this parameter. When none does now, the one that is nearest to it stands for it. */
 export function controlFor(m: Mirror, list: Piece[], at: Place): { piece: Piece; control: Control | null; hidden: boolean } | null {
   for (const piece of list) {
@@ -78,6 +91,14 @@ export function around(c: Control): Pick<Mark, 'x' | 'y' | 'w' | 'h' | 'r'> {
   return { x: c.x - w / 2, y: c.y - h / 2, w, h, r };
 }
 
+/** The edge of a switch itself. */
+function inner(c: Control): Pick<Mark, 'x' | 'y' | 'w' | 'h' | 'r'> {
+  const [w, h, r] = c.type === 'key' ? [c.r * 2 - 1, c.length - 1, 3] : [c.r * 2 + 1, c.r * 2 + 1, c.r + 0.5];
+  return { x: c.x - w / 2, y: c.y - h / 2, w, h, r };
+}
+/** Half of the cap of a fader, seen from above. */
+const CAP_HALF = 20;
+
 /** What swings to one side only, and so what its cable can do. All else goes 5 V to both sides. */
 const UPWARDS = new Set(['envelope out', 'midi-in gate', 'midi-in velocity', 'midi-in mod']);
 function swing(m: Mirror, c: Cable): [number, number] {
@@ -96,30 +117,36 @@ export function reach(m: Mirror, at: Place, spec: Param, now: number): [number, 
   }
   return [Math.max(0, Math.min(1, now + low)), Math.max(0, Math.min(1, now + high))];
 }
-/** The range beside a control, and the dot in it. `live` is null while nothing sounds. */
+/** The range at a control, and the dot in it, all within the outline of the control or the gap before its scale. `live` is null while nothing sounds. */
 export function reachMarks(c: Control, [low, high]: [number, number], live: number | null, color: Rgb): Mark[] {
   const all: Mark[] = [];
   const dot = (x: number, y: number, r: number) => {
     all.push({ kind: 'bar', x: x - r - 1, y: y - r - 1, w: 2 * r + 2, h: 2 * r + 2, r: r + 1, color: [0.03, 0.04, 0.05] }, { kind: 'bar', x: x - r, y: y - r, w: 2 * r, h: 2 * r, r, color: [1, 1, 1] });
   };
   if (c.type === 'knob') {
-    const far = c.r + 3.6;
+    const far = c.r + 1.9;
     const angle = (v: number) => (v * 2 - 1) * TURN;
     const [a, b] = [angle(low), angle(high)];
     const n = Math.max(1, Math.ceil((b - a) / 0.12));
     for (let i = 0; i < n; i++) {
       const [t0, t1] = [a + ((b - a) * i) / n, a + ((b - a) * (i + 1)) / n];
       const t = (t0 + t1) / 2;
-      const w = (t1 - t0) * far + 1.4;
-      all.push({ kind: 'bar', x: c.x + Math.sin(t) * far - w / 2, y: c.y - Math.cos(t) * far - 1.3, w, h: 2.6, r: 0.5, turn: t, color });
+      const w = (t1 - t0) * far + 0.9;
+      all.push({ kind: 'bar', x: c.x + Math.sin(t) * far - w / 2, y: c.y - Math.cos(t) * far - 1.1, w, h: 2.2, r: 0.4, turn: t, color });
     }
-    if (live !== null) dot(c.x + Math.sin(angle(live)) * far, c.y - Math.cos(angle(live)) * far, c.r < 10 ? 2 : 2.6);
+    if (live !== null) dot(c.x + Math.sin(angle(live)) * far, c.y - Math.cos(angle(live)) * far, 2);
   } else if (c.type === 'fader' || c.type === 'pedal') {
-    const x = c.x - (c.type === 'fader' ? c.r + 3.5 : c.r + 5);
+    // In the slot of a fader, with its cap before it, and inside the edge of a pedal.
+    const x = c.type === 'fader' ? c.x : c.x - c.r + 5;
     const at = (v: number) => c.y + (0.5 - v) * c.length;
-    all.push({ kind: 'bar', x: x - 1.4, y: at(high) - 1, w: 2.8, h: at(low) - at(high) + 2, r: 1.4, color });
-    if (live !== null) dot(x, at(live), 2.8);
-  } else all.push({ kind: 'ring', ...around(c), color, line: live !== null && live >= 0.5 ? 1.8 : 0.6 });
+    const cap = c.type === 'fader' ? CAP_HALF : 0;
+    const bar = (top: number, foot: number) => foot - top > 0.5 && all.push({ kind: 'bar', x: x - 1.3, y: top, w: 2.6, h: foot - top, r: 1.3, color });
+    if (cap) {
+      bar(at(high), Math.min(at(low), at(c.value) - cap));
+      bar(Math.max(at(high), at(c.value) + cap), at(low));
+    } else bar(at(high), at(low));
+    if (live !== null) dot(x, at(live), 2.4);
+  } else all.push({ kind: 'ring', ...inner(c), color, line: live !== null && live >= 0.5 ? 1.8 : 0.7 });
   return all;
 }
 
