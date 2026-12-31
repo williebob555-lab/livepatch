@@ -1,5 +1,5 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
-import { formOf, Glass, GRID, inside, lift, PACK, Page, Paint, seatOf, Stage, rgb, type CableShape, type Mark, type Meter, type Path, type Plug, type Socket, type Text, type View } from '@livepatch/gear';
+import { formOf, Glass, GRID, CAP, inside, lift, PACK, Page, Paint, seatOf, Stage, rgb, type CableShape, type Mark, type Meter, type Path, type Plug, type Socket, type Text, type View } from '@livepatch/gear';
 import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Jack, type Loose, type Source, type Target } from '@livepatch/protocol';
 import { Calm } from './calm.ts';
 import { Chrome, el, type Item } from './chrome.ts';
@@ -488,7 +488,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** A jack as what a module stands on. */
   const onto = (jack: string) => {
     const { piece: q, socket: s } = sockets.get(jack)!;
-    return { end: { x: q.x + s.x, y: q.y + s.y, dx: s.dx, dy: s.dy }, output: s.output };
+    return { end: { x: q.x + s.x, y: q.y + s.y, dx: s.dx, dy: s.dy, ...(s.front ? { front: true } : {}) }, output: s.output };
   };
   /** The jack that a module in the hand would go into. Each takes one. */
   function packJack(p: Piece, self: string | null): string | null {
@@ -496,8 +496,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     let best: string | null = null;
     let least = Math.max(56, 30 / view.scale);
     for (const [jack, { piece: q, socket: s, pack }] of sockets) {
-      // The network jack takes only its own cable, and a jack in a face has no side to stand on.
-      if ((pack && pack !== self) || s.net || s.front) continue;
+      // The network jack takes only its own cable.
+      if ((pack && pack !== self) || s.net) continue;
       const d = Math.hypot(x - q.x - s.x - s.dx * 40, y - q.y - s.y - s.dy * 40);
       if (d < least) [best, least] = [jack, d];
     }
@@ -610,7 +610,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           if (jack) taken.add(jack);
           const high = jack && lifted.has(sockets.get(jack)?.piece.id ?? '') ? 14 : 0;
           if (e.front) {
-            plugs.push({ ...e, turn: 0, wide: 1, color: tone(wire), high: seatOf(sockets.get(jack!)!.piece, 0, 0).high + high });
+            plugs.push({ ...e, turn: 0, wide: 1, color: tone(wire), high: seatOf(sockets.get(jack!)!.piece, 0, 0).high + (sockets.get(jack!)!.pack ? CAP.high : 0) + high });
             continue;
           }
           plugs.push({ ...e, turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), net: isNet(wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
@@ -660,7 +660,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     return list.flatMap((p) =>
       p.words
         .filter((t) => !covered(p, p.x + t.x, p.y + t.y) && inView(p.x + t.x, p.y + t.y, t.size))
-        .map((t) => ({ text: t.text, x: p.x + t.x, y: p.y + t.y - up(p, t.x, t.y), px: t.size * view.scale, font: t.font, align: t.align, color: t.color })),
+        .map((t) => ({ text: t.text, x: p.x + t.x, y: p.y + t.y - up(p, t.x, t.y), px: t.size * view.scale, font: t.font, align: t.align, middle: t.middle, color: t.color })),
     );
   }
   function screens(): Mark[] {
@@ -703,7 +703,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     // Where a module in the hand could go.
     const pack = hand?.type === 'gear' ? hand.piece : carried;
-    if (pack && isPack(pack)) for (const [jack, q] of sockets) if (!q.socket.front && (!q.pack || q.pack === pack.id)) ring(jack, 0.8);
+    if (pack && isPack(pack)) for (const [jack, q] of sockets) if (!q.pack || q.pack === pack.id) ring(jack, 0.8);
     if (hand?.type === 'box') {
       const { x, y, w, h } = frameOf(hand);
       all.push({ kind: 'ring', x, y, w, h, r: 2, color: WHITE, line: 1.6 });
@@ -1496,7 +1496,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (best) return best;
     for (const [jack, { piece, socket, pack }] of sockets) {
       if (socket.front) {
-        if (Math.hypot(p.x - piece.x - socket.x, p.y - piece.y - socket.y + up(piece, socket.x, socket.y)) < 15) return { on: 'socket', jack, socket };
+        if (!pack && Math.hypot(p.x - piece.x - socket.x, p.y - piece.y - socket.y + up(piece, socket.x, socket.y)) < 15) return { on: 'socket', jack, socket };
         continue;
       }
       const along = (p.x - piece.x - socket.x) * socket.dx + (p.y - piece.y - socket.y) * socket.dy;
@@ -1871,7 +1871,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     const spot = what?.on === 'plug' ? wires.get(what.id)?.[what.side] : what?.on === 'socket' ? what : null;
     const jack = spot && 'jack' in spot ? spot.jack : null;
-    if (jack && channelsOnAir(mirror) && !sockets.get(jack)?.pack && !sockets.get(jack)?.socket.net && !sockets.get(jack)?.socket.front) items.push({ text: 'Plug in a wireless module', go: () => void plugModule(newId('w'), { jack }) });
+    const pack = jack && sockets.get(jack)?.pack;
+    // Under a plug that stands on it, a module in a face can hardly be clicked.
+    if (pack) items.push({ text: 'Wireless channel…', go: () => packPanel(pack) });
+    if (jack && channelsOnAir(mirror) && !pack && !sockets.get(jack)?.socket.net) items.push({ text: 'Plug in a wireless module', go: () => void plugModule(newId('w'), { jack }) });
     if (u?.on === 'cable' || u?.on === 'plug') items.push({ text: 'Remove cable', go: () => remove({ on: 'cable', id: u.id }) });
     if (u?.on === 'gear' && many.has(u.piece.id)) {
       const those = chosen();

@@ -1,7 +1,7 @@
 /* A wireless module: a small capsule on a jack, about as large as the transmitters that go into a guitar. */
 import * as THREE from 'three';
 import type { Form, Gear } from './gear.ts';
-import { JACK } from './gear.ts';
+import { JACK, MODULE } from './gear.ts';
 import { MM } from './looks.ts';
 import * as shapes from './shapes.ts';
 
@@ -78,3 +78,37 @@ function body(g: Gear, skin: THREE.Material): THREE.Object3D {
 }
 
 export const PACK_FORM: Form = { high: PACK.high + 1, body };
+
+/** The same module for a jack in a face, where a long one would cover its neighbours: a round cap that stands on the jack. */
+export const CAP = { size: 26, high: 9 };
+function cap(g: Gear, skin: THREE.Material): THREE.Object3D {
+  const r = (CAP.size / 2) * MM;
+  const m = shapes.materials();
+  const still = new THREE.Group();
+  const turn = (points: [number, number][], material: THREE.Material) => {
+    const one = new THREE.LatheGeometry(points.map(([x, y]) => new THREE.Vector2(Math.max(x, 1e-3), y)), 48);
+    still.add(solid(one, material, 0, MODULE, 0));
+  };
+  const { high } = CAP;
+  turn([[r - 1.6, 0], [r - 1.2, 1.6], [r - 1.2, 2.2]], m.nickel);
+  turn([[r - 1.2, 1.8], [r - 0.3, 2.2], [r, 3], [r, high - 1.6], [r - 0.5, high - 0.5], [r - 1.4, high], [r - 1.9, high - 0.5]], skin);
+  turn([[r - 1.7, high - 0.6], [0, high - 0.6]], m.gloss);
+  const all = new THREE.Group();
+  all.add(...shapes.merged(still).children.slice());
+  const [red, green, blue] = g.pack!.color.map((v) => Math.round(v * 255));
+  // A ring of light around the number, in the colour of the channel.
+  const print = shapes.print(2 * r, 2 * r, (pen: CanvasRenderingContext2D) => {
+    pen.strokeStyle = `rgb(${red} ${green} ${blue})`;
+    pen.lineWidth = 0.55;
+    pen.beginPath();
+    pen.arc(0, 0, r - 2.4, 0, 7);
+    pen.stroke();
+  }, { sharp: 20 });
+  print.position.y = MODULE + high - 0.5;
+  all.add(print);
+  all.position.set(r, 0, r);
+  const seat = new THREE.Group();
+  seat.add(all);
+  return seat;
+}
+export const CAP_FORM: Form = { high: MODULE + CAP.high, body: cap };

@@ -98,14 +98,14 @@ export class SettingsPanel {
     const button = el('button', { type: 'button', className: 'pn-button' });
     this.element.append(section('Updates', el('div', { className: 'pn-row' }, el('div', {}, title, text), button), notes));
     app.version?.().then((version) => (title.textContent = `LivePatch ${version}`), () => {});
-    let asked = false;
+    let asked = '';
     const show = ({ state, version, notes: news, part, problem }: Update) => {
       const next = version ? `Version ${version}` : 'A new version';
       text.textContent =
         state === 'fetching' ? `${next} is on its way, ${Math.round(part * 100)}%.`
         : state === 'ready' ? `${next} is ready. The sound stops for a few seconds while it starts.`
         : state === 'restarting' ? `${next} is starting.`
-        : problem || (asked ? 'This is the newest version.' : 'New versions arrive by themselves.');
+        : problem || (asked ? `This is the newest version. Looked at ${asked}.` : 'New versions arrive by themselves.');
       text.toggleAttribute('data-bad', state === 'none' && !!problem);
       notes.textContent = news;
       notes.hidden = !news || state === 'none';
@@ -117,7 +117,7 @@ export class SettingsPanel {
           if (state === 'ready') return await update.restart();
           text.textContent = 'Looking…';
           await update.look();
-          asked = true;
+          asked = new Date().toLocaleTimeString([], { timeStyle: 'medium' });
           show(await update.now());
         } catch (e) {
           text.textContent = e instanceof Error ? e.message : String(e);
