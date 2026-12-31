@@ -93,9 +93,20 @@ fn run() -> Result<(), Box<dyn Error>> {
     let shortcuts = (!simulated || std::env::var_os("LIVEPATCH_SHORTCUTS").is_some())
         .then(|| Shortcuts::start(move |told| drop(sender.send(told))))
         .and_then(|started| started.inspect_err(|error| eprintln!("No keyboard shortcuts: {error}")).ok());
-    let tell = Rc::new(move |event| put(Message::Audio(event)));
+    let tell = {
+        let put = put.clone();
+        Rc::new(move |event| put(Message::Audio(event)))
+    };
     let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell, cards, shortcuts, tray);
 
+    let bell = service.bell();
+    let _controls = {
+        let put = put.clone();
+        main.loop_().add_io(bell, pw::spa::support::system::IoFlags::IN, move |bell| {
+            bell.quiet();
+            put(Message::Controls);
+        })
+    };
     // A new version is on trial until then, see `lp-start`.
     let mut worked = std::env::var_os("LIVEPATCH_WORKED").map(|file| (Instant::now() + TRIAL, PathBuf::from(file)));
     while !service.ended() {

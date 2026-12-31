@@ -4,6 +4,7 @@ pub mod audio;
 pub mod blocks;
 pub mod cards;
 pub mod compile;
+pub mod controls;
 mod desktop;
 pub mod document;
 pub mod files;

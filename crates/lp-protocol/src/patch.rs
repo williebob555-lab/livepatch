@@ -230,8 +230,8 @@ impl Target {
     }
 }
 
-/// A knob, key or pad of a MIDI controller that turns a parameter. Nothing
-/// listens to MIDI devices yet, so it is only kept with the patch.
+/// A knob, key or pad of a MIDI controller that turns a parameter. A key or pad
+/// puts it to the highest value while it is down, and to the lowest when it is up.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Binding {
     pub control: Control,
@@ -245,11 +245,16 @@ pub struct Binding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub highest: Option<f64>,
+    /// Only for a switch: every press turns it to its other side, and letting go
+    /// does nothing. Otherwise it is on in the upper half of the knob.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub flips: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Control {
-    /// Empty: any.
+    /// The [`crate::Keyboard::id`] of the controller. Empty: any that is hardware.
     #[serde(default)]
     pub device: String,
     /// 1 to 16.
