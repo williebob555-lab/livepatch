@@ -1,7 +1,7 @@
 /* Wireless modules. In the core one is a cable with `wireless`, its channel: plugged into an output it sends, into an
    input it receives, and all that are on one channel are connected, whatever custom block they are in. Here each is a
    small piece of gear, that stands on its jack or lies on the bench. */
-import { PACK, rgb, type Rgb } from '@livepatch/gear';
+import { CAP, PACK, rgb, type Rgb } from '@livepatch/gear';
 import type { Block, Cable, Edit, Jack, Loose } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
@@ -63,7 +63,8 @@ export function setChannel(m: Mirror, id: string, channel: number): Edit[] {
 }
 
 /** Where it stands on a jack that faces this way. */
-export function onJack({ x, y, dx, dy }: End): { x: number; y: number } {
+export function onJack({ x, y, dx, dy, front }: End): { x: number; y: number } {
+  if (front) return { x: x - CAP.size / 2, y: y - CAP.size / 2 };
   const [w, h] = dx ? [PACK.long, PACK.wide] : [PACK.wide, PACK.long];
   return { x: x + (dx > 0 ? PACK.gap : dx ? -PACK.gap - w : -w / 2), y: y + (dy > 0 ? PACK.gap : dy ? -PACK.gap - h : -h / 2) };
 }
@@ -73,6 +74,12 @@ export const behind = <E extends End>(e: E): E => ({ ...e, x: e.x + e.dx * (PACK
 export function buildPack(p: Piece, channel: number, way: 'sends' | 'gets' | null = null, dx = 1, dy = 0): void {
   const { long, wide, glass } = PACK;
   const color = colorOf(channel);
+  if (way && !dx && !dy) {
+    const { size } = CAP;
+    Object.assign(p, { form: 'cap', w: size, h: size, pack: { dx, dy, way, color } });
+    p.words.push(word(p, String(channel), size / 2, size / 2, channel > 9 ? 9.5 : 11.5, { font: 'heavy', color }));
+    return;
+  }
   Object.assign(p, { form: 'pack', w: dx ? long : wide, h: dx ? wide : long, pack: { dx, dy, way, color } });
   /** From a distance to its jack to a place on it. */
   const at = (far: number): [number, number] => (dx ? [dx > 0 ? far : long - far, wide / 2] : [wide / 2, dy > 0 ? far : long - far]);
