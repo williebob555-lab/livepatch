@@ -27,6 +27,12 @@ await start(B('l','midi-in','MIDI',0,0),B('f','filter','Filter',900,0,{params:{c
 await take('v',await half('k'));ok('an envelope goes into a gate',await ways()==='l.gate>v.gate v.out>f.=cutoff',await ways());
 const cs=Object.values((await patch()).cables);ok('and the control moves as far as before',cs.some(c=>c.to.param&&c.amount===.3&&c.highest===4000)&&cs.some(c=>c.to.port&&c.amount===undefined&&c.highest===undefined),JSON.stringify(cs));
 
+// Modules in the rack, a strip of the Mixer, and a custom block.
+await start(B('o','oscillator','Oscillator',0,0),B('v','vca','VCA',500,0),B('f','filter','Filter',200,600),C('k','o.saw','v.in'));await take('f',await half('k'),{drop:false});if(process.env.SHOT3)await p.screenshot({path:process.env.SHOT3});await p.mouse.up();await wait(900);
+ok('a filter goes between two modules',await ways()==='f.out>v.in o.saw>f.in',await ways());
+await start(B('g','app-in','Guitar',0,0,{config:{channels:2}}),B('u','group','Custom',500,900),{edit:'addBlock',id:'pi',block:{kind:'group-in',name:'In',at:{x:0,y:0},within:'u'}},{edit:'addBlock',id:'po',block:{kind:'group-out',name:'Out',at:{x:400,y:0},within:'u'}},B('o','app-out','Mic',1300,0,{config:{channels:2}}),C('k','g.out','o.in'));await take('u',await half('k'));
+ok('a custom block by its first in and out',await ways()==='g.out>u.pi u.po>o.in',await ways());
+
 // Out of the Library.
 await start(...row);n=await undos();mid=await half('k');const page=await S(([x,y])=>{const r=document.querySelector('canvas').getBoundingClientRect();return {x:x+r.left,y:y+r.top}},mid);
 await S(at=>t.carry('compressor',at),page);await wait(500);ok('one from the Library lights it up as well',await lit()==='k',await lit());
