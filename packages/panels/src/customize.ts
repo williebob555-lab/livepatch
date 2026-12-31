@@ -116,12 +116,13 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
     const ratio = Math.min(2, root.ownerDocument.defaultView?.devicePixelRatio || 1);
     stage.gear(p ? [p] : []);
     const dark: Mark[] = (p?.meters ?? []).flatMap((m) => {
-      const n = Math.max(1, m.id === 'gate' ? 1 : Math.round((m.upright ? m.h : m.w) / 8));
+      const n = Math.max(1, m.id === 'gate' ? 1 : Math.round((m.upright ? m.h : m.w) / (m.step ?? 8)));
       return Array.from({ length: n }, (_, i): Mark => {
         const step = (m.upright ? m.h : m.w) / n;
         return { kind: 'bar', x: m.x + (m.upright ? 0 : i * step + 0.8), y: m.y + (m.upright ? i * step + 0.8 : 0), w: m.upright ? m.w : step - 1.6, h: m.upright ? step - 1.6 : m.h, r: 1, color: rgb('#2a3036') };
       });
     });
+    paint.marks('screens', p?.drawn ?? []);
     paint.marks('levels', dark);
     paint.words((p?.words ?? []).map((t) => ({ ...t, px: t.size * view.scale })), ratio);
     stage.draw(view, w, h, ratio);

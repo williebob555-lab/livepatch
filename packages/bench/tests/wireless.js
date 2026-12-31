@@ -45,4 +45,9 @@ await S(()=>t.mirror.edit([{edit:'addBlock',id:'u',block:{kind:'group',name:'Box
 await p.click('text=+ Add block');const w=await p.locator('.lp-add button:has-text("Wireless")').boundingBox();await drag([w.x+60,w.y+10],await jack('u:~in',44));
 ok('dropped on a jack from the list, with a new portal',Object.values(await air()).some(q=>q.to?.startsWith('u:')),JSON.stringify(await air()));
 await S(()=>window.bench.enter('u'));await p.waitForTimeout(300);ok('not shown on another level',await S(()=>{t.survey();return !t.list().some(q=>q.kind==='wireless')}));
+// The network jack of a mixer takes only its own cable.
+await S(()=>window.bench.enter(null)).catch(()=>{});await reset([B('g','app-in','Wide',0,0,{config:{channels:4}}),B('m','mixer','Mixer',900,0,strips)]);await p.waitForTimeout(400);
+const nets=await S(()=>{t.survey();return [...t.sockets].filter(([,q])=>q.socket.net).map(([id])=>id)});
+for(const j of nets){await p.mouse.click(...await jack(j,4),{button:'right'});await p.waitForTimeout(150);ok('no module offered at '+j,await p.locator('text=Plug in a wireless module').count()===0);await p.keyboard.press('Escape')}
+ok('there was a network jack',nets.length>0,nets.join());
 await end()})().catch(e=>{console.log(e);process.exit(1)});

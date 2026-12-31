@@ -264,6 +264,7 @@ function photograph(mirror: Mirror, kinds: string[], into: Map<string, string>):
     const scale = Math.min((W - 2 * EDGE) / p.w, (H - 2 * EDGE) / p.h);
     const view = { x: p.w / 2 - W / 2 / scale, y: p.h / 2 - H / 2 / scale, scale };
     stage.gear([p]);
+    paint.marks('screens', p.drawn ?? []);
     paint.marks('levels', p.meters.map((m) => ({ kind: 'bar', x: m.x, y: m.y, w: m.w, h: m.h, r: 1, color: [0.16, 0.19, 0.21] })));
     paint.words(p.words.map((t) => ({ ...t, px: t.size * scale })), RATIO);
     stage.draw(view, W, H, RATIO);

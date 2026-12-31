@@ -7,6 +7,7 @@ import { nameOfScene } from './scenes.ts';
 import { buildInputs, isApp, moreKey } from './inputs.ts';
 import { buildMixer, mixerSettings } from './mixer.ts';
 import { POD_GO } from './pod-go.ts';
+import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
 import { buildPack, channelsOnAir, WIRELESS } from './wireless.ts';
@@ -136,8 +137,36 @@ export interface Piece extends Gear {
   parts: Map<string, { title: string; at: [number, number]; needs: Area }>;
   /** While the pointer is in this place on it, or a cable in the hand comes near, the camera leans this far. */
   lean?: { near: Area; to: number };
+  /** The dot on its screen that goes with the sound, and the picture it moves in. */
+  dot?: Box & { part: string; floor: number; place: NonNullable<Screen['dot']> };
+  /** The places on its screens that a hand can take. */
+  grips?: Hold[];
   /** Where the face lies in the body. */
   face: { x: number; y: number };
+}
+/** A grip on the screen of a piece, with the picture that it is on. */
+export interface Hold extends Box {
+  id: string;
+  part: string;
+  grip: Grip;
+  /** What it sets, and what those parameters are now. */
+  edits(x: number, y: number): Edit[];
+  now(): Edit[];
+}
+/** What a hand can take on a picture in this `box`. `path` comes before the names of its parameters, as in `strip.a/mod.b/`. */
+export function gripsOf(screen: Screen, box: Box, block: string, b: Block, params: Param[], part: string, path = ''): Hold[] {
+  const all = (values: Record<string, number>): Edit[] => Object.entries(values).flatMap(([param, value]) => {
+    const spec = params.find((q) => q.id === param);
+    return spec ? [{ edit: 'setParam', id: block, param: path + param, value: Math.max(spec.min, Math.min(spec.max, value)) }] : [];
+  });
+  return screen.grips.map((grip) => ({
+    ...box, part, grip, id: path + grip.id,
+    edits: (x, y) => all(grip.set(x, y)),
+    now: () => all(Object.fromEntries(Object.keys(grip.set(...grip.at)).flatMap((param) => {
+      const spec = params.find((q) => q.id === param);
+      return spec ? [[param, valueOf(b, path + param, spec)]] : [];
+    }))),
+  }));
 }
 export interface End {
   x: number;
@@ -327,7 +356,8 @@ function finish(p: Piece): void {
   const line = trace(shape, body.w, body.h);
   Object.assign(p, { w: body.w, h: body.h, face: { x: body.x, y: body.y } });
   if (style.shape) p.outline = line;
-  for (const list of [p.words, p.controls, p.meters]) for (const q of list) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
+  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.dot ? [p.dot] : []), ...(p.grips ?? [])];
+  for (const q of all()) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
   p.rules = p.rules.map(([a, b, c, d]) => [a + body.x, b + body.y, c + body.x, d + body.y]);
   // Jacks first, because the lettering of the others must stay clear of them.
   p.sockets = p.sockets.map((s) => {
@@ -346,7 +376,7 @@ function finish(p: Piece): void {
     const at = style.places?.[id];
     if (!at || !fits(p, id, at)) continue;
     const [dx, dy] = [at[0] - q.at[0], at[1] - q.at[1]];
-    for (const list of [p.words, p.controls, p.meters]) for (const one of list) if (one.part === id) Object.assign(one, { x: one.x + dx, y: one.y + dy });
+    for (const one of all()) if (one.part === id) Object.assign(one, { x: one.x + dx, y: one.y + dy });
     p.parts.set(id, { ...q, at, needs: moved(q.needs, dx, dy) });
   }
 }
@@ -361,12 +391,14 @@ export function heading(p: Piece, block: string, name: string, title: string, x:
   p.words.push(fitted(word(p, name, x, y, size, { font: 'heavy', align: 'left', names: 'name', part: 'name' }), most, 12));
   if (!name.toLowerCase().startsWith(title.toLowerCase())) p.words.push(word(p, title, x, y - size * 0.5 - 8, 9.5, { align: 'left', part: 'name', color: p.look.soft }));
 }
-export function knob(p: Piece, block: string, b: Block, path: string, spec: Param, x: number, y: number, r: number): void {
+export function knob(p: Piece, block: string, b: Block, path: string, spec: Param, x: number, y: number, r: number, most = 60): void {
   const value = valueOf(b, path, spec);
   p.controls.push({ id: path, part: path, type: 'knob', x, y, r, length: 0, value: toTravel(spec, value) });
   p.actions.set(path, { does: 'param', block, param: path, spec });
   p.names.set(`label ${path}`, { block, label: { id: path, usual: spec.title } });
-  p.words.push(fitted(word(p, p.style.labels?.[path] ?? spec.title, x, y + r + 13, 9.5, { part: path, names: `label ${path}` }), 60, 7), word(p, say(spec, value), x, y + r + 24, 9.5, { part: path, color: p.look.soft }));
+  // Close together, the lettering is a little smaller.
+  const [size, first, next] = most < 60 ? [8.5, 12, 21.5] : [9.5, 13, 24];
+  p.words.push(fitted(word(p, p.style.labels?.[path] ?? spec.title, x, y + r + first, size, { part: path, names: `label ${path}` }), most, 6.5), fitted(word(p, say(spec, value), x, y + r + next, size, { part: path, color: p.look.soft }), most, 6.5));
 }
 
 function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
@@ -383,14 +415,15 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   }
   if (app) {
     p.meters.push({ id: 'level', part: 'level', x: b.kind === 'app-in' ? 20 : 52, y: 42, w: 128, h: 36, upright: false });
-    heading(p, id, b.name, title, 16, 124, 168, 26);
+    heading(p, id, b.name, title, 16, 122, 168, 26);
     moreKey(p, m, 172, 21, 12);
     part(p, 'more', 'One more channel', [172, 21], [157, 7, 187, 35]);
     const x = b.kind === 'app-in' ? 20 : 52;
     part(p, 'level', 'Level', [x, 42], [x - 5, 37, x + 133, 83]);
-    part(p, 'name', 'Name', [16, 124], [12, 96, 188, 140]);
+    part(p, 'name', 'Name', [16, 122], [12, 94, 188, 138]);
     return;
   }
+  if (SCREENS[b.kind]) return effect(p, id, b, m, title);
   const knobs = (kind?.params ?? []).filter((q) => q.unit !== 'switch');
   const top = Math.ceil(knobs.length / 2);
   knobs.forEach((spec, i) => {
@@ -408,11 +441,64 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
     p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
     part(p, 'on', 'On and off', [166, 232], [146, 191, 186, 252]);
   }
-  if (b.kind !== 'eq') part(p, 'meter', b.kind === 'compressor' ? 'Gain reduction' : 'Open or shut', [18, 236], [13, 231, 135, 249]);
-  if (b.kind !== 'eq') p.meters.push({ id: b.kind === 'compressor' ? 'reduction' : 'gate', part: 'meter', x: 18, y: 236, w: 112, h: 8, upright: false, reduction: b.kind === 'compressor' });
   heading(p, id, b.name, title, 14, 214, 122, 25);
   part(p, 'name', 'Name', [14, 214], [11, 191, 137, 230]);
 }
+
+/** An effect with a screen: its picture above, small knobs in two rows, and the name beside the switch. It is as large as
+    a pedal without one, and its jacks are at the same height, so it fits where that was. */
+const PANE: Box = { x: 14, y: 14, w: 172, h: 80 };
+const [ROWS, SMALL, PITCH] = [[118, 176], 11, 42];
+function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
+  const params = m.kind(b.kind)?.params ?? [];
+  const on = params.find((q) => q.id === 'on');
+  // What follows the sound stands beside the picture.
+  const side = b.kind === 'compressor' ? 'reduction' : b.kind === 'noise-gate' ? 'gate' : null;
+  const box: Box = { x: PANE.x + 7, y: PANE.y + 6, w: PANE.w - 14 - (side ? 44 : 0), h: PANE.h - 21 };
+  const read = (param: string) => {
+    const spec = params.find((q) => q.id === param);
+    return spec ? valueOf(b, param, spec) : 1;
+  };
+  const screen = screenOf(b.kind, read, box, p.look.cable, m.status?.rate || undefined)!;
+  // The face is flat from above the screen to below the name.
+  p.round = 4.5;
+  p.panes = [{ part: 'screen', ...PANE }];
+  p.drawn = [...screen.marks, ...screen.rings].map((q) => ({ ...q, part: 'screen' }));
+  const say = (text: string, x: number, y: number) => p.words.push(word(p, text, x, y, 7.5, { part: 'screen', color: GLASS_INK }));
+  for (const { text, at } of screen.scale) say(text, box.x + at * box.w - (at === 1 ? 2 : 0), PANE.y + PANE.h - 7.5);
+  p.grips = gripsOf(screen, box, id, b, params, 'screen');
+  if (screen.dot) p.dot = { part: 'screen', ...box, floor: screen.floor ?? -60, place: screen.dot };
+  const middle = PANE.x + PANE.w - 23;
+  if (side === 'reduction') {
+    p.meters.push({ id: side, part: 'screen', x: middle - 13, y: box.y, w: 14, h: box.h, upright: true, reduction: true, step: 4.2 });
+    for (const down of [0, 12, 24]) say(down ? `−${down}` : '0', middle + 11, box.y + 3 + ((box.h - 6) * down) / 24);
+    say('dB', middle - 6, PANE.y + PANE.h - 7.5);
+  } else if (side === 'gate') {
+    p.meters.push({ id: side, part: 'screen', x: middle - 7, y: box.y + box.h / 2 - 12, w: 14, h: 14, upright: true });
+    say('Open', middle, box.y + box.h / 2 + 12);
+  }
+  part(p, 'screen', 'Screen', [PANE.x, PANE.y], [PANE.x - 5, PANE.y - 5, PANE.x + PANE.w + 5, PANE.y + PANE.h + 5]);
+
+  const knobs = params.filter((q) => q.unit !== 'switch');
+  const top = Math.ceil(knobs.length / 2);
+  const first = 100 - ((top - 1) / 2) * PITCH;
+  knobs.forEach((spec, i) => {
+    const x = first + (i < top ? i : i - top) * PITCH;
+    const y = ROWS[i < top ? 0 : 1]!;
+    knob(p, id, b, spec.id, spec, x, y, SMALL, PITCH - 2);
+    part(p, spec.id, p.style.labels?.[spec.id] ?? spec.title, [x, y], [x - PITCH / 2, y - 20, x + PITCH / 2, y + 35]);
+  });
+  if (on) {
+    p.controls.push({ id: 'on', part: 'on', type: 'foot', x: 166, y: 232, r: 18, length: 0, value: read('on') >= 0.5 ? 1 : 0 });
+    p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
+    part(p, 'on', 'On and off', [166, 232], [146, 191, 186, 252]);
+  }
+  heading(p, id, b.name, title, 14, 236, 122, 22);
+  // What kind it is, clear of the values above.
+  for (const w of p.words) if (w.part === 'name' && w.y < 220) w.y = 219;
+  part(p, 'name', 'Name', [14, 236], [11, 213, 137, 250]);
+}
+const GLASS_INK = rgb('#8b95a0');
 
 /** The 828: a row for each jack in use, with its name, the channels behind it and its level. */
 function rack(p: Piece, list: [string, Block][], m: Mirror): void {
