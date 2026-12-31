@@ -154,6 +154,29 @@ export function anglePlug(tint, wide = 1) {
   all.add(mesh(once('a1', () => lathe([[0, 0], [5, 0], [5, .8], [7.4, .9], [7.9, 1.6], [7.9, 13.2], [7.2, 14.6], [5.6, 15.1], [5.4, 14.7], [0, 14.7]], 48)), m.shell));
   arm.add(mesh(once('a2', () => lathe([[0, 0], [6.6, 0], [6.6, 9], [7.25, 10], [7.25, 13], [6.8, 13.4], [6.8, 14.2], [7.25, 14.6], [7.25, 19]], 44)), m.shell), end); all.ring = end.ring; return all;
 }
+/* The network connector, after Neutrik's etherCON: a square flange with a round mouth, and a plug with a square metal shell and a latch. */
+export function netSocket() {
+  const m = materials(), all = new THREE.Group();
+  all.add(mesh(slab(25, 25, 2.6, 3, .6, [roundHole(0, 0, 9.4)]), m.nickel), mesh(lathe([[9.4, 2.6], [9.4, 4.4], [8.4, 4.8], [7.9, 4.2], [7.9, -2]], 44), m.shell), mesh(slab(15.6, 15.6, .6, 7, .1), m.recess));
+  for (const [x, z] of [[-10, -10], [10, 10]]) all.add(mesh(lathe([[1.7, 2.6], [1.6, 3.3], [0, 3.5]].reverse(), 16), m.chrome, x, 0, z));
+  return all;
+}
+/* `up` is where the latch is: away from the bench. */
+const netShell = (m, long) => {
+  const all = new THREE.Group();
+  all.add(mesh(slab(17.5, 17.5, long, 3.6, 1), m.silver), mesh(slab(18.6, 18.6, 3, 4, .6), m.shell, 0, long - 7, 0));
+  all.add(mesh(new THREE.BoxGeometry(7, long * .55, 1.6), m.shell, 0, long * .36, -9.2), mesh(new THREE.BoxGeometry(5, 2, 1.4), m.chrome, 0, 4, -10)); return all;
+};
+export function netPlug(tint) {
+  const m = materials(), all = new THREE.Group(), end = relief(m, tint, 1); end.position.y = 26; end.scale.set(1.15, 1, 1.15);
+  all.add(netShell(m, 26), end, mesh(lathe([[0, -9], [7, -9], [7, 0]], 32), m.dark)); return all;
+}
+/** Right-angled: the same, on a square head. `side` is the way the cable goes, as with `anglePlug` turned that way. */
+export function netAnglePlug(tint, side) {
+  const m = materials(), all = new THREE.Group(), end = relief(m, tint, 1), arm = new THREE.Group(), shell = netShell(m, 19);
+  arm.rotation.z = -side * Math.PI / 2; arm.position.y = 9; end.position.y = 19; end.scale.set(1.15, 1, 1.15); arm.add(shell, end);
+  all.add(mesh(slab(17.5, 17.5, 17.6, 3.6, 1), m.silver), arm, mesh(lathe([[0, -9], [7, -9], [7, 0]], 32), m.dark)); return all;
+}
 /** Merges what stands still, so that it costs one draw for each material. */
 export function merged(group) {
   const by = new Map(); group.updateMatrixWorld(true); const back = group.matrixWorld.clone().invert();

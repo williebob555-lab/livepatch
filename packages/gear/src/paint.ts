@@ -12,6 +12,8 @@ export interface CableShape {
   color: Rgb;
   /** In front of the others, and brighter. */
   front?: boolean;
+  /** A network cable: thicker, with a light stripe along each side. */
+  net?: boolean;
 }
 export interface Mark {
   kind: 'ring' | 'bar';
@@ -25,6 +27,8 @@ export interface Mark {
   alpha?: number;
   /** Thickness of a ring. */
   line?: number;
+  /** Turned around its middle, clockwise and in radians. */
+  turn?: number;
 }
 /** Lettering at a place on the bench, `px` high on the screen. */
 export interface Text {
@@ -37,19 +41,20 @@ export interface Text {
   color: Rgb;
 }
 export const CABLE_WIDTH = 11;
+const NET_WIDTH = 17;
 
 const VIEW = `uniform vec4 view; uniform vec2 size;
 vec4 put(vec2 p){ vec2 q = (p - view.xy) * view.z / size * 2. - 1.; return vec4(q.x, -q.y, 0., 1.); }`;
 const MARK_V = `layout(location=0) in vec2 corner; layout(location=1) in vec4 box; layout(location=2) in vec4 form; layout(location=3) in vec4 color;
 ${VIEW} out vec2 at; flat out vec4 B, F, C; flat out float px;
-void main(){ vec2 h = box.zw * .5 + 3.; at = (corner * 2. - 1.) * h; B = box; F = form; C = color; px = 1. / view.z; gl_Position = put(box.xy + box.zw * .5 + at); }`;
+void main(){ vec2 h = box.zw * .5 + 3.; at = (corner * 2. - 1.) * h; B = box; F = form; C = color; px = 1. / view.z; float s = sin(form.w), c = cos(form.w); gl_Position = put(box.xy + box.zw * .5 + mat2(c, s, -s, c) * at); }`;
 const MARK_F = `in vec2 at; flat in vec4 B, F, C; flat in float px; out vec4 o;
 void main(){ vec2 q = abs(at) - B.zw * .5 + F.y; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - F.y; if (F.x > .5) d = abs(d) - max(F.z, px * .8);
   float a = clamp(.5 - d / px, 0., 1.) * C.a; o = vec4(C.rgb * a, a); }`;
 const CABLE_V = `layout(location=0) in vec4 pos; layout(location=1) in vec4 tone; layout(location=2) in vec4 more;
-${VIEW} uniform vec2 shift; uniform float grow; out vec3 V; flat out vec4 T; out vec2 N; flat out float px;
-void main(){ float w = max(more.z, 1.7 / view.z) * grow; V = vec3(more.x, more.y, w); T = tone; N = pos.zw; px = 1. / view.z; gl_Position = put(pos.xy + pos.zw * more.y * (w * .5 + px) + shift); }`;
-const CABLE_F = `in vec3 V; flat in vec4 T; in vec2 N; flat in float px; uniform float shade; out vec4 o;
+${VIEW} uniform vec2 shift; uniform float grow; out vec3 V; flat out vec4 T; out vec2 N; flat out float px, K;
+void main(){ K = more.w; float w = max(more.z, 1.7 / view.z) * grow; V = vec3(more.x, more.y, w); T = tone; N = pos.zw; px = 1. / view.z; gl_Position = put(pos.xy + pos.zw * more.y * (w * .5 + px) + shift); }`;
+const CABLE_F = `in vec3 V; flat in vec4 T; in vec2 N; flat in float px, K; uniform float shade; out vec4 o;
 const vec3 L = normalize(vec3(-.46, -.62, .64));
 void main(){ float r = V.z * .5, d = abs(V.y) * (r + px);
   if (shade > 0.) { float a = (1. - smoothstep(r * .15, r + px, d)) * shade; o = vec4(0., 0., 0., a); return; }
@@ -58,6 +63,8 @@ void main(){ float r = V.z * .5, d = abs(V.y) * (r + px);
   float every = 96., m = mod(V.x, every) - every * .5, k = abs(y) * r * 1.15, chevron = min(abs(m + k), abs(m + 6.4 + k)) - 1.4;
   vec3 ink = dot(T.rgb, vec3(.3, .6, .1)) > .8 ? vec3(.2, .22, .25) : vec3(1.);
   vec3 b = mix(T.rgb, ink, .92 * step(abs(y), .72) * clamp(.5 - chevron / px, 0., 1.));
+  // A network cable has a light stripe along each side, so that it can be told from the others from afar.
+  if (K > .5) b = mix(b, ink, .85 * clamp(.5 - (abs(abs(y) - .8) * r - 1.1) / px, 0., 1.));
   float s = pow(max(dot(n, normalize(L + vec3(0, 0, 1))), 0.), 30.); vec3 c = b * (.32 + .8 * max(dot(n, L), 0.) + T.a * .14) + .32 * s;
   float a = clamp(.5 + (r - d) / px, 0., 1.); o = vec4(c * a, a); }`;
 /** What cables pass behind: only the depth of it is drawn. */
@@ -141,7 +148,7 @@ class Letters {
 }
 const split = (text: string) => text.match(/\P{M}\p{M}*/gu) ?? [];
 
-type List = 'hide' | 'levels' | 'words' | 'cables' | 'front' | 'marks';
+type List = 'hide' | 'screens' | 'levels' | 'words' | 'cables' | 'front' | 'marks';
 export class Paint {
   private readonly lists = new Map<List, { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; step: number; count: number }>();
   private readonly programs: Record<'mark' | 'cable' | 'text' | 'hide', { program: WebGLProgram; at: Map<string, WebGLUniformLocation> }>;
@@ -204,7 +211,7 @@ export class Paint {
   }
   cables(name: 'cables' | 'front', list: CableShape[]): void {
     const data: number[] = [];
-    for (const { path, color, front } of list) {
+    for (const { path, color, front, net } of list) {
       let far = 0;
       const row = (i: number) => {
         const [x, y] = path[i]!;
@@ -213,7 +220,7 @@ export class Paint {
         const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
         if (i) far += Math.hypot(x - path[i - 1]![0], y - path[i - 1]![1]);
         const here = far;
-        return (side: number) => [x, y, -(b[1] - a[1]) / l, (b[0] - a[0]) / l, ...color, front ? 1 : 0, here, side, CABLE_WIDTH, 0];
+        return (side: number) => [x, y, -(b[1] - a[1]) / l, (b[0] - a[0]) / l, ...color, front ? 1 : 0, here, side, net ? NET_WIDTH : CABLE_WIDTH, net ? 1 : 0];
       };
       let last = row(0);
       for (let i = 1; i < path.length; i++) {
@@ -224,9 +231,9 @@ export class Paint {
     }
     this.fill(name, data, 3, false);
   }
-  marks(name: 'levels' | 'marks', list: Mark[]): void {
+  marks(name: 'screens' | 'levels' | 'marks', list: Mark[]): void {
     const data: number[] = [];
-    for (const m of list) data.push(m.x, m.y, m.w, m.h, m.kind === 'ring' ? 1 : 0, m.r ?? 0, m.line ?? 1, 0, ...m.color, m.alpha ?? 1);
+    for (const m of list) data.push(m.x, m.y, m.w, m.h, m.kind === 'ring' ? 1 : 0, m.r ?? 0, m.line ?? 1, m.turn ?? 0, ...m.color, m.alpha ?? 1);
     this.fill(name, data, 3, true);
   }
   words(list: Text[], ratio: number): void {
@@ -298,6 +305,7 @@ export class Paint {
       gl.bindVertexArray(list.vao);
       gl.drawArrays(gl.TRIANGLES, 0, list.count);
     };
+    boxes('screens', 'mark');
     boxes('levels', 'mark');
     boxes('words', 'text');
     gl.enable(gl.DEPTH_TEST);

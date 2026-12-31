@@ -97,6 +97,19 @@ generates its controls from it. Values travel in the parameter's own unit, and
 - **A cable carries any number of channels**, as many as its source has. Several
   cables into one jack are mixed. One channel into many goes to all of them, many
   into one are averaged, and otherwise channel goes to channel.
+- **Several channels in one Audio In or App Mic, and the network cable.** Both exist only
+  in the interface (`packages/bench/src/inputs.ts`). To the core every channel is an
+  `app-in` or `app-out` block, so each is a device with a name of its own, and
+  `look.unit` and `look.row` hold them together, as with the jacks of the 828. The `+`
+  on the block adds a channel. The network cable is one cable of the core for each
+  channel, marked with `look.net`: from an Audio In into a strip of the mixer, and from
+  a mix into an App Mic. They are drawn as one where both ends have a network jack
+  (`<block>:net`, and `<mixer>:net-out`, which the core does not know), and one by one
+  otherwise. So growing or combining blocks changes neither the sound nor the devices
+  that were there, and apps keep playing where they did. An App Mic without a mix gets
+  a new one with its name, and never the first mix by itself, which is the one for the
+  speakers. `look.was` is the strip or mix that a channel had in each mixer, so that
+  pulling the cable and plugging it in again puts every sound back in its place.
 - **Any parameter takes CV.** A cable may end at a jack or at a parameter
   (`{ block, param }`), and `amount` is how far it moves it. No parameter needs a
   jack to be controllable. How a cable reaches a knob on the screen is a question
@@ -244,6 +257,25 @@ While the core runs, nobody else has the sound cards (`cards.rs`, `put_back.rs`)
   given back within a second, and `Audio::hide` leaves its devices alone.
   `Event::Cards` and `Welcome.cards` list all cards and whether they are taken.
   Clients send the whole `Settings`: one without `leave` takes every card.
+
+## Screens of effects
+
+`packages/bench/src/screens.ts` draws what the EQ, Compressor and Noise Gate have on
+their screens, from plain values by parameter id, so the same picture can go into a
+pedal or a mixer. All follow one rule: a thin line for the sound as it comes in, a
+strong one for what comes out, and what the effect changes filled between them.
+Only a dot moves, from the levels of the cable that goes in and the effect's reading.
+A constant stream of moving bars was too much to look at in an earlier design.
+
+- The curves repeat the sums of `crates/lp-core/src/blocks`. Whoever changes one there
+  changes it here too, or the screen shows something else than what is heard.
+- What can be dragged on a screen are its `grips`. Each says where it is and which values
+  bring it to another place, so the line goes through the hand. `gripsOf` in `gear.ts` ties
+  them to the parameters of a block, and the bench does the rest. A grip may lie past the
+  edge of the picture, for values that it has no room for: a drag counts from there.
+- A new effect gets a screen with one entry in `SCREENS`.
+- An effect that rests has no reading (`NaN`). The dot is then on the thin line.
+- `packages/bench/tests/screens.js` tests them.
 
 ## Pressing faster than the core answers
 
