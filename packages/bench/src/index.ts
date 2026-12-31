@@ -1165,10 +1165,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const p = packPiece(mirror, 'new', 1, null);
     Object.assign(p, { x: middle.x - p.w / 2, y: middle.y - p.h / 2 });
     const jack = at ? packJack(p, null) : null;
-    // Not on something else, where it could not be seen.
-    if (!jack) while (list.some((q) => q.x < p.x + p.w && p.x < q.x + q.w && q.y < p.y + p.h && p.y < q.y + q.h)) p.y += GRID;
     if (mine) touch('gear', 'cables');
-    await plugModule(newId('w'), jack ? { jack } : { x: Math.round(p.x), y: Math.round(p.y) });
+    await plugModule(newId('w'), jack ? { jack } : bare(p));
+  }
+  /** Where a module lies when it is let go here: not on something else, nor on another module, where nobody could tell which is which. */
+  function bare({ id, x, y }: Piece): Point {
+    const at = { x: Math.round(x), y: Math.round(y) };
+    while (list.some((q) => q.id !== id && q.x < at.x + lying.w && at.x < q.x + q.w && q.y < at.y + lying.h && at.y < q.y + q.h)) at.y += GRID;
+    return at;
   }
   /** Plugs a module in, or lays it down. */
   async function plugModule(id: string, spot: Spot): Promise<void> {
@@ -1578,7 +1582,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         packPanel(h.piece.id);
       }
     } else if (h?.type === 'gear' && returning) removeAll([h.piece, ...h.rest.map((q) => q.piece)]);
-    else if (h?.type === 'gear' && isPack(h.piece)) void plugModule(h.piece.id, h.into ? { jack: h.into } : { x: Math.round(h.piece.x), y: Math.round(h.piece.y) });
+    else if (h?.type === 'gear' && isPack(h.piece)) void plugModule(h.piece.id, h.into ? { jack: h.into } : bare(h.piece));
     else if (h?.type === 'gear') void drop(h.piece, h.rest);
     else if (h?.type === 'cable') void plugIn(h);
     if (h?.type === 'value') void mirror.release();

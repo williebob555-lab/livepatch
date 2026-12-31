@@ -31,6 +31,7 @@ await key('Escape');await key('Control+z');ok('undo',(await air())[e].ch===7);aw
 const g=await S(()=>t.sockets.get('g:out').pack);await S(()=>t.mirror.edit([{edit:'removeCable',id:t.sockets.get('e:out').pack}]));await p.waitForTimeout(300);
 await drag(await at('e:in'),await jack('e:out',44));ok('turns around',(await air())[e]?.from==='e:out',JSON.stringify(await air()));
 await drag(await at('e:out'),await jack('g:out',44));ok('one module for each jack',(await air())[e]?.from===undefined&&(await air())[g].from==='g:out',JSON.stringify(await air()));
+ok('and lies clear of the one there',await S(e=>{t.survey();const q=t.list().find(q=>q.id===e);return !t.list().some(o=>o!==q&&o.x<q.x+q.w&&q.x<o.x+o.w&&o.y<q.y+q.h&&q.y<o.y+o.h)},e));
 const free=await pack(e);await drag(free,[free[0]-20,free[1]+160]);ok('lies where it is let go',await S(e=>'loose' in t.mirror.patch.cables[e].from&&t.mirror.patch.cables[e].from.loose.x!==0,e));
 await drag(await pack(e),await jack('e:in',44));ok('and goes into a jack again',(await air())[e]?.to==='e:in');
 // With its block.
