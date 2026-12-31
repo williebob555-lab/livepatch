@@ -236,7 +236,14 @@ export class Paint {
         for (const t of list) {
           if (t.px < 5) continue;
           const px = Math.max(5, Math.round(t.px * ratio));
-          const glyphs = split(t.text).map((letter) => this.letters.glyph(letter, px, t.font ?? 'plain'));
+          let glyphs: Glyph[];
+          try {
+            glyphs = split(t.text).map((letter) => this.letters.glyph(letter, px, t.font ?? 'plain'));
+          } catch (e) {
+            // On an empty page and still too large: better without this word than without a picture.
+            if ((e as Error).message === FULL && again) continue;
+            throw e;
+          }
           const w = glyphs.reduce((sum, g) => sum + g.go, 0);
           let x = t.align === 'left' ? 0 : t.align === 'right' ? -w : -w / 2;
           for (const g of glyphs) {
@@ -247,7 +254,7 @@ export class Paint {
         this.fill('words', data, 3, true);
         return;
       } catch (e) {
-        if ((e as Error).message !== FULL || again) throw e;
+        if ((e as Error).message !== FULL) throw e;
         this.letters.clear();
       }
     }

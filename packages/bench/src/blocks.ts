@@ -3,6 +3,8 @@ import type { Block, Device, Point as Place } from '@livepatch/protocol';
 import { newId, type Mirror } from './core.ts';
 import { channelsOf, isHardware, KINDS, mainDevice, type Look } from './gear.ts';
 import { portName } from './ports.ts';
+import { FIRST_SKIN } from './skins.ts';
+import { isUnit } from './unit.ts';
 
 /** A name that no block has yet, except the one with the id `self`. */
 export function unused(m: Mirror, title: string, self = ''): string {
@@ -31,6 +33,8 @@ export function nextJack(m: Mirror, kind: string, look: Look, device: string | u
 export function fresh(m: Mirror, kind: string, id: string): Block {
   const at = { x: 0, y: 0 };
   if (isHardware(kind)) return nextJack(m, kind, { unit: id, row: 0 }, undefined, at);
+  if (kind === 'group-in' || kind === 'group-out') return { kind, name: kind === 'group-in' ? 'In' : 'Out', at, look: {} };
+  if (isUnit(kind)) return { kind, name: unused(m, KINDS[kind]!.title), at, look: { skin: FIRST_SKIN } };
   const block: Block = { kind, name: unused(m, KINDS[kind]!.title), at };
   if (kind === 'app-in' || kind === 'app-out') block.config = { channels: 2 };
   if (kind === 'mixer') Object.assign(block, { strips: [1, 2].map(() => ({ id: newId('s'), name: '' })), mixes: [{ id: 'main', name: 'Main', channels: 2 }], params: { 'mix.main/solo': 1 } });
