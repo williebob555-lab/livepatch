@@ -46,7 +46,7 @@ impl Bench {
         let (mut graph, renderer) = Graph::new(rate);
         let compiled = compile(&patch, &kinds, &Names::default(), &mut Effects::default(), |_, endpoint| match endpoint {
             Endpoint::Hardware { channels, .. } => Some(channels[0]),
-            Endpoint::Own { .. } => None,
+            Endpoint::Own { .. } | Endpoint::App { .. } => None,
         });
         graph.set(compiled.wiring).unwrap();
         graph.set_metering(true);

@@ -79,6 +79,8 @@ pub enum Event {
     Lost(u32, Option<String>),
     /// A link that we made can carry sound now.
     Ready(u32),
+    /// PipeWire took a link that we made for the one that closes a circle.
+    Circle(u32),
     Running(bool),
     Failed(String),
     Disconnected(String),
@@ -213,6 +215,17 @@ impl Simulation {
         Found { lines: Vec::new(), cards }
     }
 
+    pub fn apps() -> Vec<Device> {
+        let app = |direction, socket| Device {
+            id: "Ableton Live 12 Suite".into(),
+            name: "Ableton Live 12 Suite".into(),
+            direction,
+            channels: (1..=8).map(|i| format!("{socket}_{i}")).collect(),
+            is_default: false,
+        };
+        vec![app(DeviceDirection::Input, "out"), app(DeviceDirection::Output, "in")]
+    }
+
     pub fn keyboards() -> Vec<Keyboard> {
         vec![Keyboard { id: "simulated.keystep".into(), name: "KeyStep".into() }]
     }
@@ -241,6 +254,8 @@ pub struct Want {
     pub first: usize,
     /// What people see, for a device of our own.
     pub title: String,
+    /// Gets its sound right from there, and not from our node.
+    pub direct: Option<Endpoint>,
 }
 
 struct Port {
@@ -273,6 +288,10 @@ struct Link {
     made: Made<pw::link::Link>,
     since: Instant,
     ready: bool,
+    /// It closed a circle when it was made.
+    circle: bool,
+    /// How often it was made anew because that circle was gone.
+    renewed: u8,
     _listener: pw::link::LinkListener,
 }
 
@@ -280,6 +299,8 @@ struct Link {
 pub struct Audio {
     nodes: BTreeMap<u32, PropertiesBox>,
     ports: BTreeMap<u32, Port>,
+    /// All links in the system, from and to which port.
+    wires: BTreeMap<u32, (u32, u32)>,
     /// The system's default devices, inputs and outputs: in use, and picked.
     now: [String; 2],
     chosen: [String; 2],
@@ -361,7 +382,7 @@ impl Audio {
         let registry_listener = registry
             .add_listener_local()
             .global(move |global| match global.type_ {
-                ObjectType::Node | ObjectType::Port | ObjectType::Metadata | ObjectType::Client => on_global(Event::Global(global.to_owned())),
+                ObjectType::Node | ObjectType::Port | ObjectType::Link | ObjectType::Metadata | ObjectType::Client => on_global(Event::Global(global.to_owned())),
                 _ => {}
             })
             .global_remove(move |id| on_gone(Event::Gone(id)))
@@ -369,6 +390,7 @@ impl Audio {
         let mut audio = Self {
             nodes: BTreeMap::new(),
             ports: BTreeMap::new(),
+            wires: BTreeMap::new(),
             now: Default::default(),
             chosen: Default::default(),
             real,
@@ -442,7 +464,9 @@ impl Audio {
                     hidden.remove(&id);
                 }
                 self.clock.take_if(|(of, ..)| *of == id);
-                return self.nodes.remove(&id).is_some() || self.ports.remove(&id).is_some();
+                // It may have been part of a circle that one of our links closed.
+                let circle = self.wires.remove(&id).is_some() && self.links.values().any(|link| link.circle);
+                return circle || self.nodes.remove(&id).is_some() || self.ports.remove(&id).is_some();
             }
             Event::Default { direction, chosen: true, name } => self.chosen[direction as usize] = name,
             Event::Default { direction, chosen: false, name } => self.now[direction as usize] = name,
@@ -472,6 +496,9 @@ impl Audio {
             }
             Event::Ready(number) => {
                 self.links.values_mut().filter(|l| l.made.number == number).for_each(|l| l.ready = true);
+            }
+            Event::Circle(number) => {
+                self.links.values_mut().filter(|l| l.made.number == number).for_each(|l| l.circle = true);
             }
             Event::Running(_) => {}
             Event::Failed(_) | Event::Disconnected(_) => return false,
@@ -544,6 +571,12 @@ impl Audio {
             return true;
         }
         let number = |key| props.get(key).and_then(|v| v.parse().ok());
+        if global.type_ == ObjectType::Link {
+            let (Some(from), Some(to)) = (number("link.output.port"), number("link.input.port")) else { return false };
+            self.wires.insert(id, (from, to));
+            // Ours say by themselves when they are ready.
+            return !self.links.contains_key(&(from, to));
+        }
         let Some(node) = number("node.id") else { return false };
         let midi = props.get("format.dsp").is_some_and(|f| f.contains("midi") || f.contains("UMP"));
         let port = Port {
@@ -592,12 +625,43 @@ impl Audio {
     /// is, so the class of the node decides. `port.monitor` does not: a virtual
     /// source has that on its real outputs.
     fn channels(&self, node: u32, direction: DeviceDirection) -> Vec<u32> {
-        let duplex = self.prop(node, "media.class") == "Audio/Duplex";
+        // Only a device for sound going out has its monitor for an output.
+        let class = self.prop(node, "media.class");
+        let duplex = class == "Audio/Duplex" || !class.starts_with("Audio/");
         let inwards = direction == DeviceDirection::Output;
         let fits = |p: &Port| p.node == node && !p.midi && p.inwards == inwards && !(duplex && p.monitor);
         let mut ports: Vec<_> = self.ports.iter().filter(|(_, p)| fits(p)).collect();
         ports.sort_by_key(|(_, port)| port.index);
         ports.into_iter().map(|(id, _)| *id).collect()
+    }
+
+    /// Apps that bring sockets of their own instead of picking a device, such as a
+    /// DAW with an ASIO or JACK driver. The session manager leaves those alone.
+    fn plugged_apps(&self) -> impl Iterator<Item = u32> + '_ {
+        let ours = self.filter.as_ref().and_then(Filter::node);
+        self.nodes.iter().filter_map(move |(&id, props)| {
+            let is = |key, value| props.get(key) == Some(value);
+            let device = props.get("media.class").is_some_and(|class| class.starts_with("Audio/"));
+            (is("media.role", "DSP") && is("media.category", "Duplex") && !device && Some(id) != ours).then_some(id)
+        })
+    }
+
+    /// Those apps, once for each direction that they have sockets in.
+    pub fn list_apps(&self) -> Vec<Device> {
+        let mut list: Vec<Device> = Vec::new();
+        for id in self.plugged_apps() {
+            for direction in [DeviceDirection::Input, DeviceDirection::Output] {
+                let channels: Vec<_> = self.channels(id, direction).iter().map(|p| self.ports[p].channel.clone()).collect();
+                let app = self.prop(id, "node.name");
+                if channels.is_empty() || list.iter().any(|had| had.id == app && had.direction == direction) {
+                    continue;
+                }
+                let name = ["node.description", "node.name"].map(|key| self.prop(id, key)).into_iter().find(|n| !n.is_empty());
+                list.push(Device { id: app.into(), name: name.unwrap_or_default().into(), direction, channels, is_default: false });
+            }
+        }
+        list.sort_by(|a, b| (a.direction, &a.name, &a.id).cmp(&(b.direction, &b.name, &b.id)));
+        list
     }
 
     /// Everything that keys can be played on, sorted by name.
@@ -696,6 +760,15 @@ impl Audio {
         [&self.now, &self.chosen].iter().any(|names| names[direction as usize].starts_with(OWN))
     }
 
+    /// The port behind a channel of an endpoint.
+    fn port_of(&self, endpoint: &Endpoint, place: usize) -> Option<u32> {
+        let channel = match endpoint {
+            Endpoint::Own { .. } => place,
+            Endpoint::Hardware { channels, .. } | Endpoint::App { channels, .. } => channels[place],
+        };
+        self.channels(self.find(endpoint)?, endpoint.direction()).get(channel).copied()
+    }
+
     fn find(&self, endpoint: &Endpoint) -> Option<u32> {
         match endpoint {
             // The newest: the one before may still be there, after a restart or
@@ -706,6 +779,10 @@ impl Audio {
                 let all = self.nodes.iter().filter(|(_, p)| p.get("node.name") == Some(&name));
                 all.max_by_key(|(id, _)| self.serial(**id)).map(|(id, _)| *id)
             }
+            // After a restart of the app the one before may be there for a moment.
+            Endpoint::App { app, .. } => {
+                self.plugged_apps().filter(|&id| self.prop(id, "node.name") == app).max_by_key(|&id| self.serial(id))
+            }
             Endpoint::Hardware { direction, device, .. } if device.is_empty() => self.default(*direction),
             // Silent when it is not there. A mix that is meant for one device
             // must not come out of whichever other one is left.
@@ -715,9 +792,20 @@ impl Audio {
         }
     }
 
-    /// Why a hardware endpoint can not work as it is set, if that is so.
+    /// Why an endpoint can not work as it is set, if that is so.
     pub fn complaint(&self, endpoint: &Endpoint) -> Option<String> {
-        let Endpoint::Hardware { direction, device, channels } = endpoint else { return None };
+        let (direction, device, channels) = match endpoint {
+            Endpoint::Own { .. } => return None,
+            Endpoint::Hardware { direction, device, channels } => (direction, device, channels),
+            Endpoint::App { direction, app, channels } => {
+                let Some(node) = self.find(endpoint) else { return Some(format!("{app} is not running, or its sound is off.")) };
+                let there = self.channels(node, *direction).len();
+                let most = channels.iter().max().map_or(0, |c| c + 1);
+                let what = if *direction == DeviceDirection::Input { "outputs" } else { "inputs" };
+                return (there > 0 && most > there)
+                    .then(|| format!("{app} has {there} {what}, and number {most} is asked for. Its sound driver's settings can give it more."));
+            }
+        };
         let Some(node) = self.find(endpoint) else {
             return Some(if device.is_empty() {
                 "There is no device.".into()
@@ -832,9 +920,13 @@ impl Audio {
         }
         let number = self.next_number;
         self.settle_devices();
-        self.settle_links();
-        self.retire();
         self.hide();
+        self.settle_links();
+        // Not while a link of ours is still being set up: that one would stay silent.
+        if self.ready() {
+            self.unplug_others();
+        }
+        self.retire();
         if self.next_number == number {
             // Nothing is missing, so nothing was refused the last time.
             self.refusals = 0;
@@ -863,11 +955,48 @@ impl Audio {
         let nodes = self.nodes.keys().copied().filter(|&id| node(id));
         let ports = self.ports.iter().filter(|(_, port)| node(port.node)).map(|(&id, _)| id);
         let hidden: BTreeSet<u32> = nodes.chain(ports).collect();
-        for (client, had) in self.apps.values_mut() {
-            let new: Vec<_> = hidden.difference(had).map(|&id| Permission::new(id, PermissionFlags::empty())).collect();
+        // PipeWire refuses a link to the node of an app that can not see the other
+        // end. So an app that a block is plugged into sees us.
+        let mut partners = BTreeSet::new();
+        for want in &self.wants {
+            if let Endpoint::App { .. } = &want.endpoint
+                && let Some(node) = self.find(&want.endpoint)
+            {
+                partners.extend(self.prop(node, "client.id").parse::<u32>());
+            }
+        }
+        // Without us in between, it has to see that one device as well.
+        let mut met: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for want in &self.wants {
+            let Some(from) = &want.direct else { continue };
+            let (app, device) = if let Endpoint::App { .. } = from { (from, &want.endpoint) } else { (&want.endpoint, from) };
+            if let (Some(app), Some(device)) = (self.find(app), self.find(device))
+                && let Ok(client) = self.prop(app, "client.id").parse()
+            {
+                met.entry(client).or_default().insert(device);
+            }
+        }
+        let is_of = |id: &u32, node: u32| *id == node || self.ports.get(id).is_some_and(|port| port.node == node);
+        for (id, (client, had)) in &mut self.apps {
+            let devices = met.get(id);
+            let seen = |thing: &u32| {
+                partners.contains(id) && ours.is_some_and(|ours| is_of(thing, ours))
+                    || devices.is_some_and(|devices| devices.iter().any(|&device| is_of(thing, device)))
+            };
+            let less: BTreeSet<u32>;
+            let hidden = if partners.contains(id) {
+                less = hidden.iter().copied().filter(|thing| !seen(thing)).collect();
+                &less
+            } else {
+                &hidden
+            };
+            let hide = hidden.difference(had).map(|&id| Permission::new(id, PermissionFlags::empty()));
+            // Without an exception of its own, the usual rights count again.
+            let show = had.difference(hidden).map(|&id| Permission::new(id, PermissionFlags::from_bits_retain(u32::MAX)));
+            let new: Vec<_> = hide.chain(show).collect();
             if !new.is_empty() {
                 client.update_permissions(&new);
-                had.extend(&hidden);
+                had.clone_from(hidden);
             }
         }
     }
@@ -1020,9 +1149,15 @@ impl Audio {
                 for place in 0..want.endpoint.channels() {
                     let channel = match &want.endpoint {
                         Endpoint::Own { .. } => place,
-                        Endpoint::Hardware { channels, .. } => channels[place],
+                        Endpoint::Hardware { channels, .. } | Endpoint::App { channels, .. } => channels[place],
                     };
                     let Some(&theirs) = theirs.get(channel) else { continue };
+                    if let Some(from) = &want.direct {
+                        // While the other end is away there is nothing to hear. A way
+                        // through us until then would double its first moments.
+                        wanted.extend(self.port_of(from, place.min(from.channels() - 1)).map(|port| (port, theirs)));
+                        continue;
+                    }
                     let link = match want.endpoint.direction() {
                         DeviceDirection::Input => ours_in.get(want.first + place).map(|&to| (theirs, to)),
                         DeviceDirection::Output => ours_out.get(want.first + place).map(|&from| (from, theirs)),
@@ -1037,6 +1172,7 @@ impl Audio {
             let fits = |p: &Port| self.keyboard(p).is_some_and(|k| if wish.is_empty() { p.physical || self.is_bridge(p) } else { k.id == *wish });
             wanted.extend(self.ports.iter().filter(|(_, p)| fits(p)).map(|(&from, _)| (from, to)));
         }
+        let renewed = if self.ready() { self.drop_stale() } else { BTreeMap::new() };
         for &link in &wanted {
             if !self.links.contains_key(&link) {
                 let of = vec![
@@ -1050,12 +1186,15 @@ impl Audio {
                         .object
                         .add_listener_local()
                         .info(move |info| {
+                            if info.props().and_then(|props| props.get("link.feedback")) == Some("true") {
+                                tell(Event::Circle(number));
+                            }
                             if matches!(info.state(), LinkState::Paused | LinkState::Active) {
                                 tell(Event::Ready(number));
                             }
                         })
                         .register();
-                    self.links.insert(link, Link { made, since: Instant::now(), ready: false, _listener: listener });
+                    self.links.insert(link, Link { made, since: Instant::now(), ready: false, circle: false, renewed: renewed.get(&link).copied().unwrap_or(0), _listener: listener });
                 }
             }
         }
@@ -1087,6 +1226,70 @@ impl Audio {
         self.fed = now;
     }
 
+    /// Where links go round, PipeWire lets the last one of them wait a cycle, and
+    /// computes its two ends the other way round. It never looks at that again. So
+    /// once the circle is open, that order can contradict links made later: every
+    /// node waits for another, and all sound stops for good. Such a link goes here,
+    /// and is made anew. Says how often that was done to each.
+    fn drop_stale(&mut self) -> BTreeMap<(u32, u32), u8> {
+        if !self.links.values().any(|link| link.circle) {
+            return BTreeMap::new();
+        }
+        let node = |port: u32| self.ports.get(&port).map(|port| port.node);
+        let mut next: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for &(from, to) in self.wires.values() {
+            let (Some(from), Some(to)) = (node(from), node(to)) else { return BTreeMap::new() };
+            next.entry(from).or_default().insert(to);
+        }
+        let mut stale = BTreeMap::new();
+        for (&ports, link) in self.links.iter_mut().filter(|(_, link)| link.circle) {
+            let (Some(from), Some(to)) = (self.ports.get(&ports.0), self.ports.get(&ports.1)) else { continue };
+            if leads(&next, to.node, from.node) {
+                link.renewed = 0;
+            } else if link.renewed < 3 {
+                // PipeWire can know of a circle a moment before we do, but not for ever.
+                stale.insert(ports, link.renewed + 1);
+            }
+        }
+        self.links.retain(|ports, _| !stale.contains_key(ports));
+        stale
+    }
+
+    /// An app with sockets of its own also connects itself to the system's default
+    /// device. Where a block has such a socket, that would be heard twice, so only
+    /// the block's cable stays. Other sockets keep what they are connected to, but
+    /// only hardware that they were given.
+    fn unplug_others(&self) {
+        let mut taken: BTreeSet<u32> = BTreeSet::new();
+        let mut apps = BTreeSet::new();
+        for want in &self.wants {
+            let Endpoint::App { direction, channels, .. } = &want.endpoint else { continue };
+            let Some(node) = self.find(&want.endpoint) else { continue };
+            apps.insert(node);
+            let ports = self.channels(node, *direction);
+            taken.extend(channels.iter().filter_map(|&channel| ports.get(channel)));
+        }
+        if taken.is_empty() {
+            return;
+        }
+        let hardware: BTreeSet<u32> = [DeviceDirection::Input, DeviceDirection::Output]
+            .into_iter()
+            .flat_map(|direction| self.hardware(direction))
+            .collect();
+        let node = |port: u32| self.ports.get(&port).map(|port| port.node);
+        for (&id, link) in &self.wires {
+            let unwanted = [(link.0, link.1), (link.1, link.0)].into_iter().any(|(app, device)| {
+                let Some(device) = node(device) else { return false };
+                let name = self.prop(device, "node.name");
+                taken.contains(&app) && (name.starts_with(OWN) || hardware.contains(&device))
+                    || node(app).is_some_and(|app| apps.contains(&app)) && hardware.contains(&device) && !self.is_left(name)
+            });
+            if unwanted && !self.links.contains_key(link) {
+                self.registry.destroy_global(id);
+            }
+        }
+    }
+
     fn make<T: ProxyT + ObjectOf>(&mut self, factory: &str, of: Vec<(&'static str, String)>) -> Option<Made<T>> {
         let mut props = PropertiesBox::new();
         for (key, value) in &of {
@@ -1104,6 +1307,20 @@ impl Audio {
             .register();
         Some(Made { number, of, _listener: listener, object })
     }
+}
+
+/// Whether one can get from here to there along these links.
+fn leads(next: &BTreeMap<u32, BTreeSet<u32>>, from: u32, to: u32) -> bool {
+    let (mut seen, mut open) = (BTreeSet::new(), vec![from]);
+    while let Some(at) = open.pop() {
+        if at == to {
+            return true;
+        }
+        if seen.insert(at) {
+            open.extend(next.get(&at).into_iter().flatten());
+        }
+    }
+    false
 }
 
 /// Connects for a moment, to undo what a core left behind. `each` gets everything

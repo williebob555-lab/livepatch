@@ -194,7 +194,7 @@ def files():
     check('all of them are kept', len([f for f in os.listdir(STATE) if f.endswith(('unreadable', 'before'))]), 6)
     open(settings, 'w').write('{"rate": 1, "quantum": 1}')
     core = Core()
-    check('settings that would stop all sound', core.welcome['settings'], {'rate': None, 'quantum': None})
+    check('settings that would stop all sound', core.welcome['settings'], {'rate': None, 'quantum': None, 'leave': []})
     core.edit(block('keep', 'eq', 'Keep'))
     # Saving is not possible while there is a folder in the way.
     os.mkdir(f'{STATE}/patch.new')

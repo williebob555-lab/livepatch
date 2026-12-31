@@ -79,6 +79,8 @@ pub enum Answer {
         devices: Vec<Device>,
         cards: Vec<Card>,
         #[serde(default)]
+        apps: Vec<Device>,
+        #[serde(default)]
         shortcuts: Vec<Shortcut>,
         #[serde(default)]
         keyboards: Vec<Keyboard>,
@@ -146,6 +148,10 @@ pub enum Event {
     Devices { devices: Vec<Device> },
     /// The sound cards that are there, sorted by name.
     Cards { cards: Vec<Card> },
+    /// Running apps with sockets of their own, such as a DAW with an ASIO or JACK
+    /// driver. An `input` is what the app plays. The id goes into `app` in the
+    /// config of an app block, and which sockets into `appChannels`.
+    Apps { apps: Vec<Device> },
     /// Which keys recall a scene in every app.
     Shortcuts { shortcuts: Vec<Shortcut> },
     /// Everything that sends MIDI, sorted by name.

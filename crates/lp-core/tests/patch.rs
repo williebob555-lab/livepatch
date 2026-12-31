@@ -501,6 +501,44 @@ fn hardware_to_hardware_runs_by_itself() {
     assert!(compiled.wiring.nodes.values().any(|n| matches!(n.what, What::Playback { channels: 2, .. })));
 }
 
+/// One end of a cable that goes past us, as the core would connect it.
+fn past(patch: &Patch) -> Vec<lp_core::compile::Endpoint> {
+    compiled(patch).direct.into_values().collect()
+}
+
+#[test]
+fn a_block_can_be_an_app_and_go_straight_to_hardware() {
+    use lp_core::compile::Endpoint;
+    let kinds = kinds();
+    let mut patch = Patch::default();
+    let set = |id: &str, key: &str, value| Edit::SetConfig { id: id.into(), key: key.into(), value };
+    let through = |id, from: &str, to: &str| cable(id, jack(from, "out"), Target::Jack(jack(to, "in")));
+    apply(&mut patch, &kinds, &[
+        add("in", "hardware-in", "In"),
+        add("to", "app-out", "To Live"),
+        add("pedal", "pedal", "Pedal"),
+        set("to", "app", json!("Live")),
+        set("to", "appChannels", json!([3, 4])),
+        through("1", "in", "to"),
+    ]).unwrap();
+    let ends: Vec<_> = compiled(&patch).endpoints.into_values().map(|(_, end)| end).collect();
+    let app = Endpoint::App { direction: DeviceDirection::Output, app: "Live".into(), channels: vec![2, 3] };
+    assert!(ends.contains(&app), "{ends:?}");
+    assert!(!ends.iter().any(|end| matches!(end, Endpoint::Own { .. })), "no device of ours is made for it");
+    assert!(past(&patch).is_empty(), "through us, unless it is asked for");
+
+    apply(&mut patch, &kinds, &[set("to", "direct", json!(true))]).unwrap();
+    assert!(matches!(past(&patch)[..], [Endpoint::Hardware { direction: DeviceDirection::Input, .. }]));
+    // Anything in between or beside it needs us.
+    apply(&mut patch, &kinds, &[through("2", "pedal", "to")]).unwrap();
+    assert!(past(&patch).is_empty(), "two cables are mixed here");
+    apply(&mut patch, &kinds, &[Edit::RemoveCable { id: "1".into() }, through("3", "in", "pedal")]).unwrap();
+    assert!(past(&patch).is_empty(), "a pedal sounds here");
+    // Without the app it is a device again.
+    apply(&mut patch, &kinds, &[set("to", "app", json!(null))]).unwrap();
+    assert!(compiled(&patch).endpoints.into_values().any(|(_, end)| matches!(end, Endpoint::Own { .. })));
+}
+
 #[test]
 fn a_renamed_device_stays_the_same_to_apps() {
     let app = |name: &str| serde_json::from_value(serde_json::json!({ "kind": "app-in", "name": name })).unwrap();

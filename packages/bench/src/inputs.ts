@@ -7,7 +7,7 @@ import type { Block, Cable, Edit } from '@livepatch/protocol';
 import type { Room } from './block-settings.ts';
 import { unused } from './blocks.ts';
 import { newId, type Mirror } from './core.ts';
-import { fitted, KINDS, lookOf, socket, titleOf, unitOf, word, type Look, type Piece } from './gear.ts';
+import { appChannelsOf, appOf, fitted, KINDS, lookOf, socket, titleOf, unitOf, word, type Look, type Piece } from './gear.ts';
 import { MOST_MIXES } from './mixer.ts';
 
 export type Some = [string, Block][];
@@ -110,6 +110,14 @@ export function pull(m: Mirror, cables: string[]): Edit[] {
   return [...cables.map((id): Edit => ({ edit: 'removeCable', id })), ...[...was].map(([id, now]): Edit => ({ edit: 'setLook', id, look: { ...lookOf(m.patch.blocks[id]!), was: now } }))];
 }
 
+/** Where a channel is plugged into an app such as Ableton, the next one goes into the sockets after it. */
+function nextOf(b: Block): Record<string, unknown> {
+  const app = appOf(b);
+  if (!app) return {};
+  const now = appChannelsOf(b);
+  const last = Math.max(...now);
+  return { app, appChannels: now.map((_, i) => last + 1 + i), direct: true };
+}
 /** One more channel, which also goes wherever the network cable goes, if there is room. Null when the block is full. */
 export function oneMore(m: Mirror, unit: string, room: Room): Edit[] | null {
   const all = channelsIn(m, unit);
@@ -117,7 +125,7 @@ export function oneMore(m: Mirror, unit: string, room: Room): Edit[] | null {
   if (!last || all.length >= MOST_INPUTS) return null;
   const id = newId('b');
   const { was: _, ...look } = lookOf(last);
-  const next: Block = { kind: last.kind, name: unused(m, KINDS[last.kind]!.title), at: last.at, config: { channels: 2 }, look: { ...look, unit, row: (lookOf(last).row ?? 0) + 1 }, ...(last.within ? { within: last.within } : {}) };
+  const next: Block = { kind: last.kind, name: unused(m, KINDS[last.kind]!.title), at: last.at, config: { channels: 2, ...nextOf(last) }, look: { ...look, unit, row: (lookOf(last).row ?? 0) + 1 }, ...(last.within ? { within: last.within } : {}) };
   const more: Some = [...all, [id, next]];
   const move = room(unit, more);
   if (move[0]?.edit === 'moveBlock') next.at = move[0].at;
