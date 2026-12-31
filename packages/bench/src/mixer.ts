@@ -9,7 +9,7 @@ import { screenOf } from './screens.ts';
 import { changed, fold, foldedIn, offered, put, shortOf } from './modules.ts';
 import { TRAVEL_SECONDS } from './motors.ts';
 import { MOST_SCENES, recall, safeIn, scenesOf, stands, store, swap } from './scenes.ts';
-import { fitted, KINDS, lookOf, say, socket, valueOf, word, type Piece } from './gear.ts';
+import { fitted, gripsOf, KINDS, lookOf, say, socket, valueOf, word, type Piece } from './gear.ts';
 
 /** The faders show one mix at a time, and take its colour. */
 const MIXES = ['#ffb020', '#46b4ff', '#ff74d4', '#54e08c', '#b592ff', '#ff7d5c', '#3fdcd0', '#d3dd45'].map(rgb);
@@ -92,7 +92,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
   const [STRONG, SOFT] = [inkOn(face), softOn(face)];
   const coat = rgb(colors?.['controls'] ?? BLACK);
   p.coats = [{ id: 'body', title: 'Frame', usual: LOOKS[KINDS['mixer']!.look].body }, { id: 'panel', title: 'Panel', usual: PANEL }, { id: 'controls', title: 'Caps and knobs', usual: BLACK }];
-  Object.assign(p, { panel, coat, form: 'console', w: main + MAIN + CHEEK, h: DEPTH + more, panes: [], drawn: [], plates: [] });
+  Object.assign(p, { panel, coat, form: 'console', w: main + MAIN + CHEEK, h: DEPTH + more, panes: [], drawn: [], grips: [], plates: [] });
   const find = (list: Param[] | undefined, name: string) => list?.find((q) => q.id === name);
 
   const kindOf = (name: string) => m.kind(name);
@@ -249,7 +249,10 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     };
     const box = { x: main + 20, y: top + 19, w: 92, h: high - 34 };
     const screen = screenOf(lane.kind, read, box, dress(LOOKS[KINDS[lane.kind]!.look].body, true).cable, m.status?.rate || undefined);
-    if (screen) p.drawn!.push(...screen.marks);
+    if (screen) {
+      p.drawn!.push(...screen.marks, ...screen.rings);
+      p.grips!.push(...gripsOf(screen, box, id, b, lane.specs, 'screen', `strip.${seen.id}/mod.${lane.id}/`));
+    }
     for (const { text, at } of screen?.scale ?? []) p.words.push(word(p, text, box.x + at * box.w - (at === 1 ? 2 : 0), top + high - 7.5, 7.5, { color: MARK }));
     lane.knobs.forEach((q, k) => {
       const value = valueOf(b, `strip.${seen.id}/mod.${lane.id}/${q.id}`, q);
