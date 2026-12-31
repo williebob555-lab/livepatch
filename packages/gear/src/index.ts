@@ -14,6 +14,7 @@ export * from './looks.ts';
 export * from './outline.ts';
 export * from './paint.ts';
 export { FADER, Stage, type View } from './stage.ts';
+export { TURN } from './shapes.ts';
 export { PACK } from './pack.ts';
 export { UNIT } from './unit.ts';
 export { Glass, Page, type Pane } from './glass.ts';
