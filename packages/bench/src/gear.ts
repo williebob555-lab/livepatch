@@ -380,10 +380,10 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   }
   if (app) {
     p.meters.push({ id: 'level', part: 'level', x: b.kind === 'app-in' ? 20 : 52, y: 42, w: 128, h: 36, upright: false });
-    heading(p, id, b.name, title, 16, 124, 168, 26);
+    heading(p, id, b.name, title, 16, 122, 168, 26);
     const x = b.kind === 'app-in' ? 20 : 52;
     part(p, 'level', 'Level', [x, 42], [x - 5, 37, x + 133, 83]);
-    part(p, 'name', 'Name', [16, 124], [12, 96, 188, 140]);
+    part(p, 'name', 'Name', [16, 122], [12, 94, 188, 138]);
     return;
   }
   if (SCREENS[b.kind]) return effect(p, id, b, m, title);
@@ -423,6 +423,8 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
     return spec ? valueOf(b, param, spec) : 1;
   };
   const screen = screenOf(b.kind, read, box, p.look.cable, m.status?.rate || undefined)!;
+  // The face is flat from above the screen to below the name.
+  p.round = 4.5;
   p.panes = [{ part: 'screen', ...PANE }];
   p.drawn = screen.marks.map((q) => ({ ...q, part: 'screen' }));
   const say = (text: string, x: number, y: number) => p.words.push(word(p, text, x, y, 7.5, { part: 'screen', color: GLASS_INK }));
@@ -453,8 +455,10 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
     p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
     part(p, 'on', 'On and off', [166, 232], [146, 191, 186, 252]);
   }
-  heading(p, id, b.name, title, 14, 238, 122, 22);
-  part(p, 'name', 'Name', [14, 238], [11, 215, 137, 250]);
+  heading(p, id, b.name, title, 14, 236, 122, 22);
+  // What kind it is, clear of the values above.
+  for (const w of p.words) if (w.part === 'name' && w.y < 220) w.y = 219;
+  part(p, 'name', 'Name', [14, 236], [11, 213, 137, 250]);
 }
 const GLASS_INK = rgb('#8b95a0');
 
