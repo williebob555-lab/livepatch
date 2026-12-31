@@ -1,6 +1,6 @@
 # The new LivePatch: architecture
 
-_Last verified: 2026-12-28._
+_Last verified: 2026-12-31._
 
 LivePatch is being rebuilt as a native part of the Linux audio system. This file
 fixes the structure and the boundaries, so that the parts can be built side by
@@ -58,6 +58,14 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
 2. `edit` applies a list of edits, all or none, and answers with the edits that
    take them back. That is the whole undo system: keep the answers. While a knob
    is turned, send an edit per frame and keep only the first undo.
+   `recallScene` makes such a list itself, from the scenes that the interface
+   stored in the mixer's config, so that a scene can be recalled with no window
+   open. `livepatch-core --scene [mixer] <scene>` sends it, for a keyboard
+   shortcut. `scene` is an id, the number of a key from 1, `next` or `previous`.
+   In launchers up to 0.2.3 every call of `livepatch-core` counts as a start, and
+   the second one makes them give up a version on trial. The launcher is not
+   part of an update. A command that has to work with those ends in
+   `--put-back`, which they do not count, and the core ignores it there.
 3. `levels` is answered with one binary frame. Ask again after drawing it. A
    slow window skips frames, and a hidden one that stops asking costs nothing.
    The numbers are the cables, then the meters (strips and mixes), then the
