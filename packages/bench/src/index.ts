@@ -541,7 +541,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       paint.cables('cables', rest);
       paint.cables('front', front);
     }
-    if (dirty.gear || dirty.words) paint.words(words(), ratio);
+    if (dirty.gear || dirty.words) {
+      paint.words(words(), ratio);
+      paint.marks('screens', screens());
+    }
     if (dirty.gear || dirty.marks || dirty.cables) paint.marks('marks', marks());
     if (dirty.marks && !peeking) tellPicked();
     if (dirty.gear) fallen = true;
@@ -567,6 +570,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         .filter((t) => !covered(p, p.x + t.x, p.y + t.y) && inView(p.x + t.x, p.y + t.y, t.size))
         .map((t) => ({ text: t.text, x: p.x + t.x, y: p.y + t.y - up(p, t.x, t.y), px: t.size * view.scale, font: t.font, align: t.align, color: t.color })),
     );
+  }
+  function screens(): Mark[] {
+    return list.flatMap((p) => {
+      const [first] = p.panes ?? [];
+      if (!p.drawn || !first) return [];
+      const raised = up(p, first.x + first.w / 2, first.y + first.h / 2);
+      return p.drawn.filter((q) => !covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)).map((q) => ({ ...q, x: p.x + q.x, y: p.y + q.y - raised }));
+    });
   }
   function marks(): Mark[] {
     const all: Mark[] = [];
@@ -625,7 +636,11 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   function rows(p: Piece, m: Meter): number[] {
     if (m.reduction) return [Math.min(1, (mirror.reading(p.kind === 'mixer' ? `${p.blocks[0]} ${m.id}` : p.blocks[0]!) || 0) / 24)];
-    if (m.id === 'gate') return [mirror.reading(p.blocks[0]!) > 0.5 ? 1 : 0];
+    if (m.id === 'gate') {
+      // One that rests lets everything through.
+      const open = mirror.reading(p.blocks[0]!);
+      return [Number.isNaN(open) ? +(mirror.levels.length > 0) : +(open > 0.5)];
+    }
     let peaks: number[] = [];
     if (p.kind === 'mixer') peaks = mirror.peaks(`${p.blocks[0]} ${m.id}`);
     else {
@@ -643,6 +658,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   let fallen = false;
   /** How long a peak stays, and the lamp that says it was too loud, in milliseconds. */
   const [HOLD, CLIP] = [1500, 3000];
+  /** How much of its way a dot on a screen falls in a second. */
+  const FALL = 1.8;
   function levels(): void {
     const fresh: Mark[] = [];
     const time = performance.now();
@@ -662,7 +679,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         all.forEach((value, i) => {
           const key = `${p.id} ${m.id} ${i}`;
           const before = shown.get(key);
-          const level = Math.max(value, (before?.level ?? 0) - 0.03);
+          const level = m.id === 'gate' ? value : Math.max(value, (before?.level ?? 0) - 0.03);
           const count = Math.round(level * n);
           let [peak, since] = [before?.peak ?? 0, before?.since ?? 0];
           if (count >= peak || time - since > HOLD) [peak, since] = [count, time];
@@ -677,7 +694,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
             const step = long / n;
             const share = (k + 1) / n;
             const color = m.reduction ? '#ff9a2e' : m.scale ? (share > standing(m, -3) + 0.01 ? '#ff8a2a' : share > standing(m, -12) + 0.01 ? '#ffc93c' : '#3ddc84') : share > 0.99 && m.id !== 'gate' ? '#ff4a3a' : share > 0.8 && m.id !== 'gate' ? '#ffc93c' : '#3ddc84';
-            const along = m.upright || m.reduction ? long - (k + 1) * step + 0.8 : k * step + 0.8;
+            const along = m.upright !== !!m.reduction ? long - (k + 1) * step + 0.8 : k * step + 0.8;
             const [x, y, w, h] = m.upright ? [across, along, thick, step - 1.6] : [along, across, step - 1.6, thick];
             if (!covered(p, p.x + m.x + x, p.y + m.y + y)) fresh.push({ kind: 'bar', x: p.x + m.x + x, y: p.y + m.y + y - (m.scale ? up(p, m.x + x, m.y + y + h / 2) : raised), w, h, r: 1, color: rgb(on ? color : '#2a3036') });
           }
@@ -695,6 +712,25 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           if (!covered(p, p.x + x, p.y + y)) fresh.push({ kind: 'bar', x: p.x + x, y: p.y + y - up(p, x, y), w, h, r: 1.5, color: rgb(clipped ? '#ff3b2f' : '#4a1d1c') });
         }
       }
+    }
+    // The dot on a screen: how loud the sound comes in, and how loud it goes out.
+    for (const p of list) {
+      if (!p.dot) continue;
+      const { x, y, w, h, floor: least, place } = p.dot;
+      const key = `${p.id} dot`;
+      const before = shown.get(key);
+      const inlet = `${p.blocks[0]}:in`;
+      const loudest = Math.max(0, ...[...wires].flatMap(([id, wire]) => ('jack' in wire.to && wire.to.jack === inlet ? mirror.peaks(id) : [])));
+      const level = Math.max(Math.min(1, 1 - (20 * Math.log10(Math.max(loudest, 1e-6))) / least), (before?.level ?? 0) - (FALL * (time - (before?.since ?? time))) / 1000, 0);
+      const [left, high] = level > 0 ? place(least * (1 - level), mirror.reading(p.blocks[0]!)) : [0, 0];
+      const [count, peak] = [Math.round(left * w * 2), Math.round(high * h * 2)];
+      if (before?.lamps !== count || before.peak !== peak) changed = true;
+      live.add(key);
+      shown.set(key, { lamps: count, level, peak, since: time, clipped: 0 });
+      const [cx, cy] = [p.x + x + count / 2, p.y + y + h - peak / 2];
+      if (!count || covered(p, cx, cy)) continue;
+      const raised = up(p, x + w / 2, y + h / 2);
+      for (const [r, color] of [[4.6, '#0b0e11'], [3.4, '#ffffff']] as const) fresh.push({ kind: 'bar', x: cx - r, y: cy - r - raised, w: 2 * r, h: 2 * r, r, color: rgb(color) });
     }
     for (const key of shown.keys()) if (!live.has(key)) shown.delete(key);
     // When the sound has stopped, the lamps still fall, and held ones go out.

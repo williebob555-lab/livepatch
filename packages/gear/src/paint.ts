@@ -25,6 +25,8 @@ export interface Mark {
   alpha?: number;
   /** Thickness of a ring. */
   line?: number;
+  /** Turned around its middle, clockwise and in radians. */
+  turn?: number;
 }
 /** Lettering at a place on the bench, `px` high on the screen. */
 export interface Text {
@@ -42,7 +44,7 @@ const VIEW = `uniform vec4 view; uniform vec2 size;
 vec4 put(vec2 p){ vec2 q = (p - view.xy) * view.z / size * 2. - 1.; return vec4(q.x, -q.y, 0., 1.); }`;
 const MARK_V = `layout(location=0) in vec2 corner; layout(location=1) in vec4 box; layout(location=2) in vec4 form; layout(location=3) in vec4 color;
 ${VIEW} out vec2 at; flat out vec4 B, F, C; flat out float px;
-void main(){ vec2 h = box.zw * .5 + 3.; at = (corner * 2. - 1.) * h; B = box; F = form; C = color; px = 1. / view.z; gl_Position = put(box.xy + box.zw * .5 + at); }`;
+void main(){ vec2 h = box.zw * .5 + 3.; at = (corner * 2. - 1.) * h; B = box; F = form; C = color; px = 1. / view.z; float s = sin(form.w), c = cos(form.w); gl_Position = put(box.xy + box.zw * .5 + mat2(c, s, -s, c) * at); }`;
 const MARK_F = `in vec2 at; flat in vec4 B, F, C; flat in float px; out vec4 o;
 void main(){ vec2 q = abs(at) - B.zw * .5 + F.y; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - F.y; if (F.x > .5) d = abs(d) - max(F.z, px * .8);
   float a = clamp(.5 - d / px, 0., 1.) * C.a; o = vec4(C.rgb * a, a); }`;
@@ -141,7 +143,7 @@ class Letters {
 }
 const split = (text: string) => text.match(/\P{M}\p{M}*/gu) ?? [];
 
-type List = 'hide' | 'levels' | 'words' | 'cables' | 'front' | 'marks';
+type List = 'hide' | 'screens' | 'levels' | 'words' | 'cables' | 'front' | 'marks';
 export class Paint {
   private readonly lists = new Map<List, { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; step: number; count: number }>();
   private readonly programs: Record<'mark' | 'cable' | 'text' | 'hide', { program: WebGLProgram; at: Map<string, WebGLUniformLocation> }>;
@@ -224,9 +226,9 @@ export class Paint {
     }
     this.fill(name, data, 3, false);
   }
-  marks(name: 'levels' | 'marks', list: Mark[]): void {
+  marks(name: 'screens' | 'levels' | 'marks', list: Mark[]): void {
     const data: number[] = [];
-    for (const m of list) data.push(m.x, m.y, m.w, m.h, m.kind === 'ring' ? 1 : 0, m.r ?? 0, m.line ?? 1, 0, ...m.color, m.alpha ?? 1);
+    for (const m of list) data.push(m.x, m.y, m.w, m.h, m.kind === 'ring' ? 1 : 0, m.r ?? 0, m.line ?? 1, m.turn ?? 0, ...m.color, m.alpha ?? 1);
     this.fill(name, data, 3, true);
   }
   words(list: Text[], ratio: number): void {
@@ -298,6 +300,7 @@ export class Paint {
       gl.bindVertexArray(list.vao);
       gl.drawArrays(gl.TRIANGLES, 0, list.count);
     };
+    boxes('screens', 'mark');
     boxes('levels', 'mark');
     boxes('words', 'text');
     gl.enable(gl.DEPTH_TEST);

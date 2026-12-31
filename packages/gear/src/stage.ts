@@ -473,7 +473,13 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
   } else {
     still.add(solid(shapes.slab(w - 5, h - 5, top - 4, 3, 1), m.body, w / 2, 0, h / 2), solid(shapes.slab(w, h, 4, 3, 1), skin, w / 2, top - 4, h / 2));
   }
-  for (const q of g.meters) still.add(solid(shapes.slab((q.w + 8) * MM, (q.h + 8) * MM, 0.7, 1.4, 0.3), m.gloss, (q.x + q.w / 2) * MM, top - 0.1, (q.y + q.h / 2) * MM));
+  // A screen lies deep in a frame that stands up from the case.
+  for (const q of g.panes ?? []) {
+    const [pw, ph, x, y] = [q.w * MM, q.h * MM, (q.x + q.w / 2) * MM, (q.y + q.h / 2) * MM];
+    still.add(solid(shapes.slab(pw + 1, ph + 1, 0.4, 1, 0.1), m.gloss, x, top - 0.1, y), solid(shapes.slab(pw + 5, ph + 5, 2.6, 2.6, 0.9, [shapes.hole(0, 0, pw + 1.8, ph + 1.8, 1.8)] as never[], 3), m.dark, x, top - 0.1, y));
+  }
+  const framed = (q: { x: number; y: number }) => g.panes?.some((f) => q.x >= f.x && q.y >= f.y && q.x < f.x + f.w && q.y < f.y + f.h);
+  for (const q of g.meters) if (!framed(q)) still.add(solid(shapes.slab((q.w + 8) * MM, (q.h + 8) * MM, 0.7, 1.4, 0.3), m.gloss, (q.x + q.w / 2) * MM, top - 0.1, (q.y + q.h / 2) * MM));
   all.add(...shapes.merged(still).children.slice());
 
   const pen0 = (pen: CanvasRenderingContext2D) => {

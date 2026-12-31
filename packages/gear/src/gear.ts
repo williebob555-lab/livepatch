@@ -2,6 +2,7 @@
 import type { Material, Object3D } from 'three';
 import { MM, type Look, type Rgb } from './looks.ts';
 import type { Line } from './outline.ts';
+import type { Mark } from './paint.ts';
 
 export interface Control {
   /** Unique within its gear. */
@@ -102,7 +103,9 @@ export interface Gear {
   /** Colour of knobs and fader caps. Without it they are black. */
   coat?: Rgb;
   /** Glass that has more behind it than one meter. */
-  panes?: { x: number; y: number; w: number; h: number }[];
+  panes?: { part?: string; x: number; y: number; w: number; h: number }[];
+  /** What is drawn behind that glass and does not move with the sound. */
+  drawn?: (Mark & { part?: string })[];
   /** Parts of the form that nobody turns, such as a coloured plate below a name. */
   plates?: { model: string; x: number; y: number; color: Rgb }[];
   /** A glass with a workspace behind it. */

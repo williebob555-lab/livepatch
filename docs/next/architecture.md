@@ -245,6 +245,21 @@ While the core runs, nobody else has the sound cards (`cards.rs`, `put_back.rs`)
   `Event::Cards` and `Welcome.cards` list all cards and whether they are taken.
   Clients send the whole `Settings`: one without `leave` takes every card.
 
+## Screens of effects
+
+`packages/bench/src/screens.ts` draws what the EQ, Compressor and Noise Gate have on
+their screens, from plain values by parameter id, so the same picture can go into a
+pedal or a mixer. All follow one rule: a thin line for the sound as it comes in, a
+strong one for what comes out, and what the effect changes filled between them.
+Only a dot moves, from the levels of the cable that goes in and the effect's reading.
+A constant stream of moving bars was too much to look at in an earlier design.
+
+- The curves repeat the sums of `crates/lp-core/src/blocks`. Whoever changes one there
+  changes it here too, or the screen shows something else than what is heard.
+- A new effect gets a screen with one entry in `SCREENS`.
+- An effect that rests has no reading (`NaN`). The dot is then on the thin line.
+- `packages/bench/tests/screens.js` tests them.
+
 ## Pressing faster than the core answers
 
 A switch turns to the opposite of what it shows, so the window has to show a press
