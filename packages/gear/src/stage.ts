@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Gear, Plug } from './gear.ts';
-import { formOf, FORMS, JACK, seatOf } from './gear.ts';
+import { formOf, FORMS, JACK, ROUND, seatOf } from './gear.ts';
 import { coated } from './console.ts';
 import { inkOn, MM, rgb, type Look, type Rgb } from './looks.ts';
 import * as shapes from './shapes.ts';
@@ -249,7 +249,7 @@ export class Stage {
   }
 
   private body(g: Gear): THREE.Group {
-    const key = JSON.stringify([g.form, g.look, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
+    const key = JSON.stringify([g.form, g.round, g.look, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
     const old = this.bodies.get(g.id);
     if (old?.key === key) return old.group;
     if (old) this.drop(old.group);
@@ -461,7 +461,7 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
   } else if (g.form === 'pedal') {
     // Folded aluminium: straight sides, and long round edges above and below.
     const a = h / 2;
-    const r = 11;
+    const r = g.round ?? ROUND;
     const side = new THREE.Shape();
     side.moveTo(-a + 1.5, 3);
     side.lineTo(-a, 6);

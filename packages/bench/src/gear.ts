@@ -6,7 +6,7 @@ import type { Mirror } from './core.ts';
 import { nameOfScene } from './scenes.ts';
 import { buildMixer, mixerSettings } from './mixer.ts';
 import { POD_GO } from './pod-go.ts';
-import { SCREENS, screenOf, type Box, type Screen } from './screens.ts';
+import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { buildModule } from './synth.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
@@ -138,8 +138,34 @@ export interface Piece extends Gear {
   lean?: { near: Area; to: number };
   /** The dot on its screen that goes with the sound, and the picture it moves in. */
   dot?: Box & { part: string; floor: number; place: NonNullable<Screen['dot']> };
+  /** The places on its screens that a hand can take. */
+  grips?: Hold[];
   /** Where the face lies in the body. */
   face: { x: number; y: number };
+}
+/** A grip on the screen of a piece, with the picture that it is on. */
+export interface Hold extends Box {
+  id: string;
+  part: string;
+  grip: Grip;
+  /** What it sets, and what those parameters are now. */
+  edits(x: number, y: number): Edit[];
+  now(): Edit[];
+}
+/** What a hand can take on a picture in this `box`. `path` comes before the names of its parameters, as in `strip.a/mod.b/`. */
+export function gripsOf(screen: Screen, box: Box, block: string, b: Block, params: Param[], part: string, path = ''): Hold[] {
+  const all = (values: Record<string, number>): Edit[] => Object.entries(values).flatMap(([param, value]) => {
+    const spec = params.find((q) => q.id === param);
+    return spec ? [{ edit: 'setParam', id: block, param: path + param, value: Math.max(spec.min, Math.min(spec.max, value)) }] : [];
+  });
+  return screen.grips.map((grip) => ({
+    ...box, part, grip, id: path + grip.id,
+    edits: (x, y) => all(grip.set(x, y)),
+    now: () => all(Object.fromEntries(Object.keys(grip.set(...grip.at)).flatMap((param) => {
+      const spec = params.find((q) => q.id === param);
+      return spec ? [[param, valueOf(b, path + param, spec)]] : [];
+    }))),
+  }));
 }
 export interface End {
   x: number;
@@ -330,7 +356,7 @@ function finish(p: Piece): void {
   const line = trace(shape, body.w, body.h);
   Object.assign(p, { w: body.w, h: body.h, face: { x: body.x, y: body.y } });
   if (style.shape) p.outline = line;
-  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.dot ? [p.dot] : [])];
+  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.dot ? [p.dot] : []), ...(p.grips ?? [])];
   for (const q of all()) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
   p.rules = p.rules.map(([a, b, c, d]) => [a + body.x, b + body.y, c + body.x, d + body.y]);
   // Jacks first, because the lettering of the others must stay clear of them.
@@ -389,10 +415,10 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   }
   if (app) {
     p.meters.push({ id: 'level', part: 'level', x: b.kind === 'app-in' ? 20 : 52, y: 42, w: 128, h: 36, upright: false });
-    heading(p, id, b.name, title, 16, 124, 168, 26);
+    heading(p, id, b.name, title, 16, 122, 168, 26);
     const x = b.kind === 'app-in' ? 20 : 52;
     part(p, 'level', 'Level', [x, 42], [x - 5, 37, x + 133, 83]);
-    part(p, 'name', 'Name', [16, 124], [12, 96, 188, 140]);
+    part(p, 'name', 'Name', [16, 122], [12, 94, 188, 138]);
     return;
   }
   if (SCREENS[b.kind]) return effect(p, id, b, m, title);
@@ -432,10 +458,13 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
     return spec ? valueOf(b, param, spec) : 1;
   };
   const screen = screenOf(b.kind, read, box, p.look.cable, m.status?.rate || undefined)!;
+  // The face is flat from above the screen to below the name.
+  p.round = 4.5;
   p.panes = [{ part: 'screen', ...PANE }];
-  p.drawn = screen.marks.map((q) => ({ ...q, part: 'screen' }));
+  p.drawn = [...screen.marks, ...screen.rings].map((q) => ({ ...q, part: 'screen' }));
   const say = (text: string, x: number, y: number) => p.words.push(word(p, text, x, y, 7.5, { part: 'screen', color: GLASS_INK }));
   for (const { text, at } of screen.scale) say(text, box.x + at * box.w - (at === 1 ? 2 : 0), PANE.y + PANE.h - 7.5);
+  p.grips = gripsOf(screen, box, id, b, params, 'screen');
   if (screen.dot) p.dot = { part: 'screen', ...box, floor: screen.floor ?? -60, place: screen.dot };
   const middle = PANE.x + PANE.w - 23;
   if (side === 'reduction') {
@@ -462,8 +491,10 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
     p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
     part(p, 'on', 'On and off', [166, 232], [146, 191, 186, 252]);
   }
-  heading(p, id, b.name, title, 14, 238, 122, 22);
-  part(p, 'name', 'Name', [14, 238], [11, 215, 137, 250]);
+  heading(p, id, b.name, title, 14, 236, 122, 22);
+  // What kind it is, clear of the values above.
+  for (const w of p.words) if (w.part === 'name' && w.y < 220) w.y = 219;
+  part(p, 'name', 'Name', [14, 236], [11, 213, 137, 250]);
 }
 const GLASS_INK = rgb('#8b95a0');
 
