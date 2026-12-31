@@ -12,6 +12,7 @@ use crate::remote::SECONDS;
 use crate::shortcuts::{self, Action, Shortcuts, Told};
 use crate::files;
 use crate::scenes;
+use crate::tray::{self, Tray};
 use lp_graph::{Graph, GraphError};
 use lp_protocol::*;
 use pipewire::main_loop::MainLoopRc;
@@ -24,6 +25,7 @@ pub enum Message {
     Audio(audio::Event),
     Client(FromClient),
     Shortcut(shortcuts::Told),
+    Tray(tray::Chosen),
     /// The system wants the core to end.
     End,
 }
@@ -103,16 +105,20 @@ pub struct Service {
     offered: Vec<Action>,
     /// The key of each action that has a shortcut.
     keys: BTreeMap<String, String>,
+    tray: Option<Tray>,
+    /// The menu follows a little later: a fader that moves changes the patch all the time.
+    show_scenes: Due,
 }
 
 /// While sound runs, the status is looked at this often.
 const LOOK: Duration = Duration::from_millis(500);
 /// A device arrives as dozens of events. Half of them would make half a device.
 const ARRIVAL: Duration = Duration::from_millis(20);
+const SHOW: Duration = Duration::from_millis(100);
 const FADE_POLL: Duration = Duration::from_millis(3);
 
 impl Service {
-    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell, cards: Option<Cards>, shortcuts: Option<Shortcuts>) -> Self {
+    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell, cards: Option<Cards>, shortcuts: Option<Shortcuts>, tray: Option<Tray>) -> Self {
         let simulation = std::env::var_os("LIVEPATCH_SIMULATE").map(|_| Simulation::default());
         let (graph, renderer) = Graph::new(48_000);
         let (sound, meter) = Sound::new(renderer);
@@ -153,6 +159,8 @@ impl Service {
             shortcuts,
             offered: Vec::new(),
             keys: BTreeMap::new(),
+            tray,
+            show_scenes: Due::default(),
             stop_metering: Due::default(),
         };
         service.read_files();
@@ -161,6 +169,7 @@ impl Service {
         }
         service.connect.within(Duration::ZERO);
         service.offer_shortcuts();
+        service.show_scenes.within(Duration::ZERO);
         service
     }
 
@@ -186,7 +195,12 @@ impl Service {
             self.write_files();
             self.look();
         }
-        let all = [&self.connect, &self.poll, &self.settle, &self.stop_metering, &self.save];
+        if self.show_scenes.take()
+            && let Some(tray) = &mut self.tray
+        {
+            tray.show(scenes::mixers(&self.patch, &self.kinds, &self.recalled));
+        }
+        let all = [&self.connect, &self.poll, &self.settle, &self.stop_metering, &self.save, &self.show_scenes];
         all.into_iter().filter_map(|due| due.0).min()
     }
 
@@ -207,10 +221,9 @@ impl Service {
             Message::Shortcut(Told::Pressed(action)) => {
                 let Some(id) = scenes::for_keys(&self.patch).map(|(id, _)| id.clone()) else { return };
                 let scene = action.strip_prefix("scene-").unwrap_or(&action);
-                if let Err(why) = self.recall_scene(&id, scene, Some(SECONDS)) {
-                    eprintln!("{}", why.message);
-                }
+                self.recall_here(&id, scene);
             }
+            Message::Tray(tray::Chosen { mixer, scene }) => self.recall_here(&mixer, &scene),
             Message::End => self.end(),
         }
     }
@@ -375,6 +388,7 @@ impl Service {
         }
         self.revision += 1;
         self.save.within(Duration::from_secs(1));
+        self.show_scenes.within(SHOW);
         let revision = self.revision;
         let patch = (!edits.iter().all(Edit::is_small)).then(|| self.patch.clone());
         let seconds = seconds.filter(|_| !edits.iter().any(changes_structure));
@@ -401,6 +415,15 @@ impl Service {
         Ok(answer)
     }
 
+    /// For somebody who sees no answer.
+    fn recall_here(&mut self, id: &str, scene: &str) {
+        if let Err(why) = self.recall_scene(id, scene, Some(SECONDS)) {
+            eprintln!("{}", why.message);
+        }
+        // Another scene can be on now without an edit, when two are the same.
+        self.show_scenes.within(SHOW);
+    }
+
     fn load(&mut self, patch: Patch) -> Result<Answer, Problem> {
         let (patch, left_out) = document::fit(patch, &self.kinds)?;
         // Blocks of another patch are other blocks, also with the same ids.
@@ -408,6 +431,7 @@ impl Service {
         self.recalled.clear();
         self.revision += 1;
         self.save.within(Duration::from_secs(1));
+        self.show_scenes.within(SHOW);
         let revision = self.revision;
         let patch = self.patch.clone();
         self.broadcast(Event::Loaded { revision, patch });
