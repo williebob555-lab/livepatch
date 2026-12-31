@@ -6,6 +6,14 @@ export const GRID = 20;
 export const PLUG = 98;
 /** The same for a right-angled plug: out of the jack, and then along the cable. */
 export const ANGLE = { out: 16, along: 81 };
+/** Plugs that share a jack: flat heads on each other, each with a jack in its back. `out` is from the jack to the middle
+    of the heads, `along` from there to where a cable begins, `short` the same in a face, and `high` how much each adds, in
+    millimetres. */
+export const STACK = { out: 27, along: 81, short: 32, high: 15.2 };
+/** The Y where a cable branches off another, or joins it: from its middle to where that cable begins, and to
+    where the one that it is on goes in and comes out, how far it turns
+    away, and how much smaller it is between thin cables. */
+export const TEE = { leg: 42, body: 33, turn: 0.62, thin: 0.66 };
 
 export type Rgb = [number, number, number];
 export interface Look {

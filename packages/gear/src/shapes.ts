@@ -154,6 +154,27 @@ export function anglePlug(tint, wide = 1) {
   all.add(mesh(once('a1', () => lathe([[0, 0], [5, 0], [5, .8], [7.4, .9], [7.9, 1.6], [7.9, 13.2], [7.2, 14.6], [5.6, 15.1], [5.4, 14.7], [0, 14.7]], 48)), m.shell));
   arm.add(mesh(once('a2', () => lathe([[0, 0], [6.6, 0], [6.6, 9], [7.25, 10], [7.25, 13], [6.8, 13.4], [6.8, 14.2], [7.25, 14.6], [7.25, 19]], 44)), m.shell), end); all.ring = end.ring; return all;
 }
+/** One of several in a jack: the same head, with a jack in its back for the next. `short` is the one for a face, where jacks are close. */
+export function stackPlug(tint, wide = 1, short = false) {
+  const m = materials(), all = new THREE.Group(), end = relief(m, tint, wide), arm = new THREE.Group(); arm.rotation.x = Math.PI / 2; arm.position.y = 7.5; end.position.y = short ? 8.4 : 19; all.add(arm);
+  if (short) end.scale.set(.8, .92, .8);
+  all.add(mesh(once('k1', () => lathe([[0, 0], [8.4, 0], [8.8, .5], [8.8, 13], [8.2, 14], [6.6, 14.4], [6.6, 13.6], [4.6, 13.6]], 52)), m.shell), mesh(once('k2', () => lathe([[6.5, 13.4], [6.5, 14.7], [6, 15.1], [3.9, 15.1], [3.5, 14.6], [3.5, 6]], 44)), m.nickel), mesh(once('k3', () => lathe([[3.6, 9], [0, 9]], 32)), m.recess));
+  // A seam in the cable's colour goes all around, so that one sees from above which head is whose.
+  all.add(mesh(once('k4', () => lathe([[8.8, 9.6], [9.05, 10], [9.05, 11.8], [8.8, 12.2]], 52)), end.ring));
+  arm.add(mesh(once(short ? 'k6' : 'k5', () => lathe(short ? [[0, 0], [5.8, 0], [5.8, 8.4]] : [[0, 0], [6.6, 0], [6.6, 9], [7.25, 10], [7.25, 13], [6.8, 13.4], [6.8, 14.2], [7.25, 14.6], [7.25, 19]], 44)), m.shell), end); return all;
+}
+/** From a jack in the side of a block to the lowest of these heads, along y. */
+export function stackNeck(long) {
+  const m = materials(), all = new THREE.Group(); all.add(contact(m, 2), mesh(once('kn', () => lathe([[0, 0], [5, 0], [5, .9], [6.2, 1], [6.4, 1.6], [6.4, long]], 40)), m.shell)); return all;
+}
+/** A moulded Y on a cable that lies along z. The other cable leaves to +x, turned by `angle`, `leg` millimetres from the middle. */
+export function tee(tint, angle, leg, side) {
+  const m = materials(), all = new THREE.Group(), color = m.plastic(tint), soft = new THREE.MeshStandardMaterial({ color: '#23272c', roughness: .55 });
+  const body = mesh(once('y1', () => lathe([[2.9, -17], [3.7, -16.6], [4, -12], [5.6, -8], [6, -5], [6, 7], [5.6, 10], [4, 13], [3.7, 16.6], [2.9, 17]], 40)), soft); body.rotation.x = Math.PI / 2;
+  const arm = new THREE.Group(); arm.rotation.set(Math.PI / 2, 0, -side * angle);
+  arm.add(mesh(once(`y2${leg}`, () => lathe([[5.4, 0], [5.3, 9], [4.2, leg - 7], [3.8, leg - .4], [2.9, leg]], 40)), soft), mesh(once('y3', () => lathe([[5.1, 0], [5.4, .3], [5.4, 2.3], [5, 2.6]], 40)), color, 0, 10.5, 0));
+  all.add(body, arm); return all;
+}
 /* The network connector, after Neutrik's etherCON: a square flange with a round mouth, and a plug with a square metal shell and a latch. */
 export function netSocket() {
   const m = materials(), all = new THREE.Group();
