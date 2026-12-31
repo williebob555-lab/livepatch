@@ -90,7 +90,9 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
 
 **The catalog is the only place with ranges, units and defaults.** The interface
 generates its controls from it. Values travel in the parameter's own unit, and
-`toTravel` / `fromTravel` turn them into the position of a knob.
+`toTravel` / `fromTravel` turn them into the position of a knob. Whatever goes both ways
+from 0 catches there while it is dragged (`packages/bench/src/detent.ts`). That follows from
+the range in the catalog, so a new block gets it by itself. The sound does not know of it.
 
 ## The patch
 

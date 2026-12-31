@@ -21,6 +21,8 @@ export interface Grip {
   line?: boolean;
   /** The picture has a knot there already. */
   drawn?: boolean;
+  /** How high it is where what it sets is 0, if that goes both ways. It catches there. */
+  zero?(x: number): number;
   /** What to set, so that it comes to this place. Always the same parameters, also those that stay. */
   set(x: number, y: number): Record<string, number>;
 }
@@ -159,13 +161,15 @@ const eq: Draw = (read, box, color, rate) => {
     const v = solve((v) => gainAt(bandsOf((q) => (q === param ? v : (more[q] ?? read(q)))), at, rate), (y - 0.5) * 2 * MOST, -15, 15);
     return Math.abs(v) < 0.15 ? 0 : v;
   };
+  const flat = (param: string, at: number) => 0.5 + gainAt(bandsOf((q) => (q === param ? 0 : read(q))), at, rate) / MOST / 2;
+  const midAt = (x: number) => Math.max(100, Math.min(8000, hertz(x)));
   const grips: Grip[] = [
-    { id: 'mid', at: [along(read('midFreq')), after(along(read('midFreq')))], way: 'both', drawn: true, set: (x, y) => {
-      const midFreq = Math.max(100, Math.min(8000, hertz(x)));
+    { id: 'mid', at: [along(read('midFreq')), after(along(read('midFreq')))], way: 'both', drawn: true, zero: (x) => flat('mid', midAt(x)), set: (x, y) => {
+      const midFreq = midAt(x);
       return { midFreq, mid: gain('mid', midFreq, y, { midFreq }) };
     } },
-    { id: 'low', at: [along(80), after(along(80))], way: 'up', drawn: true, set: (_, y) => ({ low: gain('low', 80, y) }) },
-    { id: 'high', at: [along(12_000), after(along(12_000))], way: 'up', drawn: true, set: (_, y) => ({ high: gain('high', 12_000, y) }) },
+    { id: 'low', at: [along(80), after(along(80))], way: 'up', drawn: true, zero: () => flat('low', 80), set: (_, y) => ({ low: gain('low', 80, y) }) },
+    { id: 'high', at: [along(12_000), after(along(12_000))], way: 'up', drawn: true, zero: () => flat('high', 12_000), set: (_, y) => ({ high: gain('high', 12_000, y) }) },
     // While it is off it waits at the left edge.
     { id: 'lowCut', at: cut > LOWEST ? [along(cut), after(along(cut))] : [0, clamp(after(0))], way: 'across', drawn: cut > LOWEST, set: (x) => ({ lowCut: Math.min(400, hertz(x)) }) },
   ];

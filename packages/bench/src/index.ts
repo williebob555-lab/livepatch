@@ -7,6 +7,7 @@ import { fresh, nextJack, unused } from './blocks.ts';
 import { behind as beyond, channelsOnAir, isPack, nextChannel, packPiece, put as plugPack, WIRELESS, wirelessPanel } from './wireless.ts';
 import { condition, Mirror, newId } from './core.ts';
 import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
+import { caught, freed, notch, twoWay } from './detent.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
 import { hasRows, isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Hold, type Piece } from './gear.ts';
 import { carry as overNetwork, channelsIn, combine, isApp, MOST_INPUTS, pull, single, strands, trunkOf, type Some } from './inputs.ts';
@@ -46,9 +47,10 @@ type Hand =
   | { type: 'gear'; piece: Piece; off: Point; rest: { piece: Piece; by: Point }[]; into?: string | null }
   /** Draws a box around what is to be picked, besides what was picked `before`. */
   | { type: 'box'; from: Point; to: Point; before: Set<string> }
-  | { type: 'value'; piece: string; action: Extract<Action, { does: 'param' }>; control: string; travel: number; long: number; last: Point; was: Edit[] }
-  /** A place on a screen. `x` and `y` are where it would be without an end to its way, as in `Grip.at`. */
-  | { type: 'grip'; piece: string; held: Hold; x: number; y: number; last: Point; was: Edit[] }
+  | { type: 'value'; piece: string; action: Extract<Action, { does: 'param' }>; control: string; travel: number; reach: number; long: number; last: Point; was: Edit[] }
+  /** A place on a screen. `x` and `y` are where it would be without an end to its way, as in `Grip.at`. `reach` is the
+      height of the hand, which differs from `y` close to 0. */
+  | { type: 'grip'; piece: string; held: Hold; x: number; y: number; reach: number; last: Point; was: Edit[] }
   | { type: 'cable'; id: string; wire: Wire; side: Side; at: Point; fresh: boolean; target: string | null }
   | { type: 'press'; go(): void };
 type Under =
@@ -1376,7 +1378,27 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     return at.x === p.x && at.y === p.y ? [] : p.blocks.map((id) => ({ edit: 'moveBlock', id, at }));
   };
   /** The parameter of a control, and what is tied to the same one, at this place of its travel. */
-  const turned = (a: Extract<Action, { does: 'param' }>, travel: number): Edit[] => [a, ...(a.also ?? [])].map((q) => ({ edit: 'setParam', id: q.block, param: q.param, value: fromTravel(q.spec, travel) }));
+  const turned = (a: Extract<Action, { does: 'param' }>, travel: number): Edit[] => [a, ...(a.also ?? [])].map((q) => ({ edit: 'setParam', id: q.block, param: q.param, value: rounded(fromTravel(q.spec, travel)) }));
+  /** The sums of a curve miss 0 by a hair, and then the control would not count as untouched. */
+  const rounded = (value: number) => (Math.abs(value) < 1e-9 ? 0 : value);
+  /** One step of a hand. Close to `zero` the control stays there for a moment, but not for a slow hand with Shift, which
+      gets every value as it is. */
+  function slid(h: { reach: number; travel: number }, by: number, slow: boolean, zero: number | null, pixels: number, ends: boolean): { reach: number; travel: number } {
+    const inside = (v: number) => (ends ? Math.max(0, Math.min(1, v)) : v);
+    const wide = notch(pixels);
+    if (zero === null) {
+      const travel = inside(h.travel + by * (slow ? SLOW : 1));
+      return { reach: travel, travel };
+    }
+    if (slow) {
+      const travel = inside(h.travel + by * SLOW);
+      return { reach: freed(travel, zero, wide), travel };
+    }
+    const reach = inside(h.reach + by);
+    return { reach, travel: caught(reach, zero, wide) };
+  }
+  const SLOW = 0.15;
+  const longOf = (h: { long: number }) => (h.long ? h.long * view.scale : 160);
   /** Puts another skin on a custom block. */
   function dressUp(p: Piece, skin: Skin): void {
     const block = wear(mirror, p.id, skin);
@@ -1611,7 +1633,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     else if (u.on === 'grip') {
       const held = holdOf(u);
-      if (held) hand = { type: 'grip', piece: u.piece.id, held, x: held.grip.at[0], y: held.grip.at[1], last: mouse, was: held.now() };
+      if (held) hand = { type: 'grip', piece: u.piece.id, held, x: held.grip.at[0], y: held.grip.at[1], reach: held.grip.zero ? freed(held.grip.at[1], held.grip.zero(held.grip.at[0]), notch(held.h * view.scale)) : held.grip.at[1], last: mouse, was: held.now() };
     } else if (u.on === 'control') {
       const c = control(u);
       const action = u.piece.actions.get(u.id);
@@ -1621,7 +1643,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         // A hand stops a motor, and has the control where it is then.
         const caught = !!c.motor && Math.abs(c.value - toTravel(action.spec, was)) > 1e-4;
         const travel = caught ? c.value : toTravel(action.spec, was);
-        hand = { type: 'value', piece: u.piece.id, action, control: u.id, travel, long: c.type === 'fader' ? c.length : c.type === 'pedal' ? c.length * 0.7 : 0, last: mouse, was: before };
+        const long = c.type === 'fader' ? c.length : c.type === 'pedal' ? c.length * 0.7 : 0;
+        const reach = twoWay(action.spec) ? freed(travel, toTravel(action.spec, 0), notch(longOf({ long }))) : travel;
+        hand = { type: 'value', piece: u.piece.id, action, control: u.id, travel, reach, long, last: mouse, was: before };
         if (caught) mirror.hold([{ edit: 'setParam', id: action.block, param: action.param, value: fromTravel(action.spec, travel) }]);
       } else hand = { type: 'press', go: () => act(u.piece, u.id) };
     }
@@ -1681,17 +1705,17 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       touch('gear', 'cables');
     } else if (hand.type === 'value') {
       const { action, last } = hand;
-      const way = (last.y - mouse.y) / (hand.long ? hand.long * view.scale : 160);
+      const long = longOf(hand);
       hand.last = mouse;
-      hand.travel += way * (e.shiftKey ? 0.15 : 1);
       // A fader stays with the pointer, also past its end. A knob turns back at once.
-      if (!hand.long) hand.travel = Math.max(0, Math.min(1, hand.travel));
+      Object.assign(hand, slid(hand, (last.y - mouse.y) / long, e.shiftKey, twoWay(action.spec) ? toTravel(action.spec, 0) : null, long, !hand.long));
       mirror.hold(turned(action, hand.travel));
     } else if (hand.type === 'grip') {
       const { held, last } = hand;
-      const slow = e.shiftKey ? 0.15 : 1;
-      hand.x += ((mouse.x - last.x) / view.scale / held.w) * slow;
-      hand.y -= ((mouse.y - last.y) / view.scale / held.h) * slow;
+      const long = held.h * view.scale;
+      hand.x += ((mouse.x - last.x) / view.scale / held.w) * (e.shiftKey ? SLOW : 1);
+      const { reach, travel } = slid({ reach: hand.reach, travel: hand.y }, (last.y - mouse.y) / long, e.shiftKey, held.grip.zero?.(hand.x) ?? null, long, false);
+      Object.assign(hand, { reach, y: travel });
       hand.last = mouse;
       mirror.hold(held.edits(hand.x, hand.y));
     } else if (hand.type === 'cable') {
