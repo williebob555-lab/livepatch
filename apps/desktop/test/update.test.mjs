@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import update from '../dist/update.cjs';
 
-const { check, fetchRelease, github, look, newer, tidy, waiting } = update;
+const { check, explain, fetchRelease, forgive, github, hasFailed, look, newer, tidy, waiting } = update;
 // A real one: the proof that GitHub built the package @sigstore/verify 3.0.0 on npm.
 const proof = JSON.parse(readFileSync(new URL('proof.json', import.meta.url), 'utf8'));
 const builder = 'https://github.com/sigstore/sigstore-js/.github/workflows/release.yml@refs/heads/main';
@@ -80,4 +80,30 @@ test('keeps the version before the one that runs', async () => {
   await tidy(folder, '0.2.10');
   assert.deepEqual(readdirSync(join(folder, 'versions')).sort(), ['0.2.10', '0.2.11', '0.2.9']);
   assert.ok(!existsSync(join(folder, 'versions/0.2.8')));
+});
+
+test('a look ends when the network goes silent', async () => {
+  // Answers as a network does: never, or with a piece and then never again.
+  const silent = (_, { signal }) => new Promise((_, fail) => signal.addEventListener('abort', () => fail(signal.reason)));
+  await assert.rejects(look(github, '0.2.1', silent, 50), (error) => /reach GitHub/.test(explain(error)));
+  const stuck = async (_, { signal }) => new Response(new ReadableStream({
+    start(out) {
+      out.enqueue(new Uint8Array(3));
+      signal.addEventListener('abort', () => out.error(signal.reason));
+    },
+  }));
+  const folder = mkdtempSync(join(tmpdir(), 'lp-data-'));
+  const { archive, proof: said } = { archive: { size: 9, browser_download_url: 'a' }, proof: { browser_download_url: 'a.json' } };
+  await assert.rejects(fetchRelease({ version: '0.2.2', notes: '', archive, proof: said }, folder, github, stuck, () => {}, async () => {}, 50), /stopped answering/);
+  assert.deepEqual(readdirSync(join(folder, 'versions')), []);
+});
+
+test('a version that failed can get another try', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'lp-data-'));
+  for (const what of ['versions/0.2.2', 'failed', 'tried/0.2.2']) mkdirSync(join(folder, what), { recursive: true });
+  writeFileSync(join(folder, 'failed/0.2.2'), '');
+  assert.equal(await waiting(folder, '0.2.1'), undefined);
+  await forgive(folder, '0.2.2');
+  assert.ok(!hasFailed(folder, '0.2.2') && !existsSync(join(folder, 'tried/0.2.2')));
+  assert.equal(await waiting(folder, '0.2.1'), '0.2.2');
 });

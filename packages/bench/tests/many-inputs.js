@@ -22,7 +22,7 @@ await undo();ok('one undo brings back all four',JSON.stringify((await patch()).b
 await p.keyboard.press('Control+y');await wait(900);await S(()=>t.fit());await wait(300);
 
 // The one that was not in the mixer comes along when the cable is plugged in again.
-const net=`${rack.id}:net`;await drag(await jack(net,-20),await jack('m:net'));q=await patch();
+const net=`${rack.id}:net`;{const to=await jack('m:net');await drag(await jack('m:net',20),to)}q=await patch();
 ok('a new strip for the one that had none',q.blocks.m.strips.length===4&&!!into(q,'m').d&&(await wires()).length===1,JSON.stringify(into(q,'m')));
 await S(()=>t.fit());await wait(300);const n=q.blocks.m.strips.length;await p.mouse.click(...await ctl(rack.id,'more'));await wait(1200);q=await patch();l=await list();const five=l.find(q=>q.id===rack.id);
 ok('+ adds a channel with a strip',five.blocks.length===5&&q.blocks.m.strips.length===n+1&&Object.keys(into(q,'m')).length===5&&(await wires()).length===1);

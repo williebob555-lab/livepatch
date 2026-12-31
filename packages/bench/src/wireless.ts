@@ -1,7 +1,7 @@
 /* Wireless modules. In the core one is a cable with `wireless`, its channel: plugged into an output it sends, into an
    input it receives, and all that are on one channel are connected, whatever custom block they are in. Here each is a
    small piece of gear, that stands on its jack or lies on the bench. */
-import { PACK, rgb, type Rgb } from '@livepatch/gear';
+import { CAP, PACK, rgb, type Rgb } from '@livepatch/gear';
 import type { Block, Cable, Edit, Jack, Loose } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
@@ -43,15 +43,15 @@ export function nextChannel(m: Mirror, way: 'sends' | 'gets' | null, self = ''):
   const waiting = way && all.find((c) => on(c, way === 'sends' ? 'gets' : 'sends') && !on(c, way));
   return waiting || all.find((c) => !others.some((q) => q.channel === c)) || 1;
 }
-/** Plugs a module in, pulls it out, or makes a new one. It keeps its channel once somebody chose it, or shares it. */
-export function put(m: Mirror, id: string, to: Jack | Loose, output: boolean): Edit[] {
+/** Plugs a module in, pulls it out, or makes a new one. It keeps its channel once somebody chose it, or shares it, or when it was only just `pulled`. */
+export function put(m: Mirror, id: string, to: Jack | Loose, output: boolean, pulled = false): Edit[] {
   const old = m.patch.cables[id];
   const way = 'port' in to ? (output ? 'sends' : 'gets') : null;
   // The end that is not in the jack has no place of its own.
   const free: Loose = { loose: { x: 0, y: 0 } };
   const ends = way === 'sends' ? { from: to, to: free } : { from: way ? free : (to as Loose), to };
   const shared = old && modules(m).some((q) => q.id !== id && q.channel === old.wireless);
-  if (old && (isSet(old) || shared || plugOf(old) || !way)) return [{ edit: 'replug', id, ...ends }];
+  if (old && (pulled || isSet(old) || shared || plugOf(old) || !way)) return [{ edit: 'replug', id, ...ends }];
   return [...(old ? [{ edit: 'removeCable', id } as const] : []), { edit: 'addCable', id, cable: { ...ends, wireless: nextChannel(m, way, id) } }];
 }
 export function setChannel(m: Mirror, id: string, channel: number): Edit[] {
@@ -63,27 +63,35 @@ export function setChannel(m: Mirror, id: string, channel: number): Edit[] {
 }
 
 /** Where it stands on a jack that faces this way. */
-export function onJack({ x, y, dx, dy }: End): { x: number; y: number } {
+export function onJack({ x, y, dx, dy, front }: End): { x: number; y: number } {
+  if (front) return { x: x - CAP.size / 2, y: y - CAP.size / 2 };
   const [w, h] = dx ? [PACK.long, PACK.wide] : [PACK.wide, PACK.long];
   return { x: x + (dx > 0 ? PACK.gap : dx ? -PACK.gap - w : -w / 2), y: y + (dy > 0 ? PACK.gap : dy ? -PACK.gap - h : -h / 2) };
 }
 /** Beyond a module on a jack there is another jack, for a cable. */
 export const behind = <E extends End>(e: E): E => ({ ...e, x: e.x + e.dx * (PACK.gap + PACK.long), y: e.y + e.dy * (PACK.gap + PACK.long) });
 
-export function buildPack(p: Piece, channel: number, way: 'sends' | 'gets' | null = null, dx = 1, dy = 0): void {
+export function buildPack(p: Piece, channel: number, way: 'sends' | 'gets' | null = null, dx = 1, dy = 0, channels = 2): void {
   const { long, wide, glass } = PACK;
   const color = colorOf(channel);
-  Object.assign(p, { form: 'pack', w: dx ? long : wide, h: dx ? wide : long, pack: { dx, dy, way, color } });
+  if (way && !dx && !dy) {
+    const { size } = CAP;
+    Object.assign(p, { form: 'cap', w: size, h: size, pack: { dx, dy, way, color, wide: channels } });
+    p.words.push(word(p, String(channel), size / 2, size / 2, channel > 9 ? 9 : 11.5, { font: 'heavy', middle: true, color }));
+    return;
+  }
+  Object.assign(p, { form: 'pack', w: dx ? long : wide, h: dx ? wide : long, pack: { dx, dy, way, color, wide: channels } });
   /** From a distance to its jack to a place on it. */
   const at = (far: number): [number, number] => (dx ? [dx > 0 ? far : long - far, wide / 2] : [wide / 2, dy > 0 ? far : long - far]);
-  const [x, y] = at(glass[0] + 19);
-  p.words.push(word(p, String(channel), x, y - 4, 17, { font: 'heavy', color }), word(p, way === 'sends' ? 'SENDS' : way ? 'GETS' : 'FREE', x, y + 9, 6.5, { color: [0.85, 0.88, 0.92] }));
+  // In the middle of the glass. The arrow beside it says which way the sound goes.
+  const [x, y] = at((glass[0] + glass[1]) / 2);
+  p.words.push(word(p, String(channel), x, y, channel > 9 ? 15 : 17, { font: 'heavy', middle: true, color }));
   const [mx, my] = at(glass[1] - 7);
   p.meters.push(dx ? { id: 'air', x: mx - 3, y: my - 12, w: 6, h: 24, upright: true, step: 6 } : { id: 'air', x: mx - 12, y: my - 3, w: 24, h: 6, upright: false, step: 6 });
 }
 /** The module as a piece of gear. Without an `end` to stand on it lies there by itself. */
-export function packPiece(m: Mirror, id: string, channel: number, on: { end: End; output: boolean } | null, lies = { x: 0, y: 0 }): Piece {
-  const block: Block = { kind: WIRELESS, name: 'Wireless', at: on ? onJack(on.end) : lies, config: { channel, ...(on ? { way: on.output ? 'sends' : 'gets', dx: on.end.dx, dy: on.end.dy } : {}) } };
+export function packPiece(m: Mirror, id: string, channel: number, on: { end: End; output: boolean; wide?: number } | null, lies = { x: 0, y: 0 }): Piece {
+  const block: Block = { kind: WIRELESS, name: 'Wireless', at: on ? onJack(on.end) : lies, config: { channel, ...(on ? { way: on.output ? 'sends' : 'gets', dx: on.end.dx, dy: on.end.dy, wide: m.wide.get(id) ?? on.wide ?? 1 } : {}) } };
   return { ...piece(m, id, [[id, block]]), blocks: [], names: new Map() };
 }
 

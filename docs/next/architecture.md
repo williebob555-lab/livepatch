@@ -144,16 +144,25 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
 - **Hardware controls.** `bindings` ties a knob or a key of a MIDI device to a
   parameter, with the values at both ends.
 - **A cable may have a loose end** that lies somewhere on the canvas. It carries
-  nothing on, but shows what is in it.
+  nothing on, but shows what is in it. The interface makes a cable's end loose
+  the moment its plug leaves the jack (`Mirror.lift`), so the sound stops there
+  and not when the plug is put down. `finish` joins that with what follows into
+  one undo, and `putBack` ends it without a trace. A new cable that reaches no
+  jack is not kept. What is in a jack is what a press there takes; Shift, or the
+  plug's menu, begins another cable. Up to 0.2.12 the name beside a jack began
+  one on every press, and the metal of a loose plug could not be taken.
+  `packages/bench/tests/plugs.js` tests this.
 - **A wireless module is a cable with a channel** (`wireless`, 1 to 32) and at
   most one end in a jack: `from` a jack it sends, `to` a jack it gets. Its other
   end is loose, and says where the module lies while it is in no jack. For each
   channel with somebody on both sides the compiler adds one node that passes
   everything on (`wireless N`), so any number may send and get, on any level of
-  custom blocks. Sound only: MIDI jacks refuse one. The catalog says how many
+  custom blocks. Sound and control signals pass unchanged; MIDI jacks refuse one. The catalog says how many
   channels the core knows (`wireless`), and an interface that finds 0 there, from
   an older core, offers no modules. The interface's part is `bench/src/wireless.ts`
-  and draws each module as a piece of its own without blocks.
+  and draws each module as a piece of its own without blocks. On a jack in a
+  face it is a round cap (`CAP`), so that it covers no neighbour. Its plug has the
+  bands and rings of its jack's width, as the plugs of cables have.
 - **CV limits.** `lowest` and `highest` on a cable are the values, in the
   parameter's own unit, that it may not move the parameter beyond.
 - **Wide mixes.** A mix has 1 to 64 channels. `routes` in a strip says to which of
@@ -339,8 +348,19 @@ hand once. Later ones come by themselves and need no password, because they go t
 - `apps/desktop/update.ts` looks at the releases when the window opens and every
   six hours, takes only `linux-v…` ones, checks signature, builder and SHA-256
   before it unpacks anything, and never goes to an older version.
+  It gives up after 30 seconds of silence, because a look that never ends blocks
+  all later ones, and looks again 20 seconds after the computer wakes up.
+- A look that somebody asked for also tries a version again that failed here before.
 - Nothing that runs is touched. The new version starts with the next start of the
   core, at login or by the button.
+- **The core never waits for another unit when it ends.** Its unit comes after
+  `wireplumber.service`, so systemd holds back a restart of WirePlumber until the
+  core has stopped. Waiting for that restart (`put_back`) blocked both until
+  systemd aborted the core, twice 45 seconds on Fedora, with no sound and no
+  window. It happened when a card had been unplugged since the login. Hence
+  `--no-block`.
+- The window tries for 5 seconds to be the only one, because one that was just
+  closed takes a second to go.
 - `/usr/bin/livepatch-core` and `livepatch-window` are both `crates/lp-start`. It
   starts the newest version, and gives one up for good if the core ends twice
   within five seconds, if it does not answer after the button, or if the window

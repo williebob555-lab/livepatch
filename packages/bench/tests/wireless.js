@@ -15,7 +15,7 @@ await plug('g:out');await plug('e:in');await plug('e:out');await plug('m:strip.b
 let a=Object.values(await air());const by=j=>a.find(q=>q.from===j||q.to===j);
 ok('an output sends and an input gets',by('g:out')?.from&&by('e:in')?.to&&by('e:out')?.from&&by('m:strip.b/in')?.to,JSON.stringify(a));
 ok('partners find each other',by('g:out').ch===by('e:in').ch&&by('e:out').ch===by('m:strip.b/in').ch&&by('g:out').ch!==by('e:out').ch,JSON.stringify(a));
-ok('the cable stays, behind the module',await S(()=>{const c=t.mirror.patch.cables['1'];t.survey();const s=t.sockets.get('g:out');return !!c&&t.end('1','from').x===s.piece.x+s.socket.x+88}));
+ok('the cable stays, behind the module',await S(()=>{const c=t.mirror.patch.cables['1'];t.survey();const s=t.sockets.get('g:out');return !!c&&t.end('1','from').x===s.piece.x+s.socket.x+110}));
 ok('the strip is named after who sends',await S(()=>t.list().find(q=>q.id==='m').words.some(w=>w.text==='Offshoot')));
 let peak=[0,0];for(let i=0;i<60&&!(peak[0]>0&&peak[1]>0);i++){await p.waitForTimeout(150);peak=await S(b=>{const id=j=>t.sockets.get(j).pack;return [Math.max(0,...t.mirror.peaks(id('e:in'))),Math.max(0,...t.mirror.peaks(id('m:strip.b/in')))].map((v,i)=>Math.max(v,b[i]))},peak)}
 ok('sound arrives',peak[0]>0&&peak[1]>0,peak.join());
@@ -26,7 +26,7 @@ if(process.env.SHOT)await p.screenshot({path:process.env.SHOT.replace('.png','-p
 await p.click('.lp-air button:text-is("7")');await p.waitForTimeout(300);const e=await S(()=>t.sockets.get('e:in').pack);
 ok('another channel',(await air())[e].ch===7&&await p.locator('.lp-air button[aria-pressed=true]').textContent()==='7');
 await p.click('.lp-mates button:has-text("Guitar")');await p.waitForTimeout(300);ok('sync with another one',(await air())[e].ch===by('g:out').ch);
-await key('Escape');await key('Control+z');ok('undo',(await air())[e].ch===7);await key('Control+Shift+z');
+await key('Escape');await key('Control+z');await until(async()=>(await air())[e].ch===7);ok('undo',(await air())[e].ch===7);await key('Control+Shift+z');
 // Dragged from an input to an output it turns around.
 const g=await S(()=>t.sockets.get('g:out').pack);await S(()=>t.mirror.edit([{edit:'removeCable',id:t.sockets.get('e:out').pack}]));await p.waitForTimeout(300);
 await drag(await at('e:in'),await jack('e:out',44));ok('turns around',(await air())[e]?.from==='e:out',JSON.stringify(await air()));
