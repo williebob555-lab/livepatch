@@ -8,6 +8,8 @@ export class Mirror {
   patch: Patch = { format: 'livepatch', version: 0, blocks: {}, cables: {} };
   catalog: Catalog = { kinds: [] };
   devices: Device[] = [];
+  /** Running apps with sockets of their own, such as Ableton. Empty with a core that can't plug into them yet. */
+  apps: Device[] = [];
   /** The sound cards. Empty with a core that can't share them out yet. */
   cards: Card[] = [];
   status: Status | null = null;
@@ -44,7 +46,7 @@ export class Mirror {
       try {
         const w = await this.core.request({ command: 'hello', protocol: PROTOCOL });
         if (w.answer !== 'welcome') return;
-        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, cards: w.cards ?? [], status: w.status, settings: w.settings, revision: w.revision });
+        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, apps: w.apps ?? [], cards: w.cards ?? [], status: w.status, settings: w.settings, revision: w.revision });
         this.undos = [];
         this.redos = [];
         this.arrange(w.layout);
@@ -79,6 +81,9 @@ export class Mirror {
       this.changed('patch');
     } else if (e.event === 'devices') {
       this.devices = e.devices;
+      this.changed('patch');
+    } else if (e.event === 'apps') {
+      this.apps = e.apps;
       this.changed('patch');
     } else if (e.event === 'cards') {
       this.cards = e.cards;

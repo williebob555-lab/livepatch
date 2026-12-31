@@ -78,7 +78,7 @@ impl Desk {
     fn wire(&mut self) -> lp_graph::Layout {
         let compiled = compile(&self.patch, &self.kinds, &Names::default(), &mut self.effects, |_, endpoint| match endpoint {
             Endpoint::Hardware { channels, .. } => Some(channels[0]),
-            Endpoint::Own { .. } => None,
+            Endpoint::Own { .. } | Endpoint::App { .. } => None,
         });
         self.graph.set(compiled.wiring).unwrap()
     }

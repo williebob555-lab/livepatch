@@ -1,7 +1,7 @@
 /* What each block looks like. Everything about its controls comes from the core's catalog. */
 import { dress, edge, formOf, FADER, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Rgb, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
 import { toTravel, type Block, type Device, type Edit, type Param, type Source, type Target } from '@livepatch/protocol';
-import type { Room } from './block-settings.ts';
+import { appSettings, type Room } from './block-settings.ts';
 import type { Mirror } from './core.ts';
 import { buildMixer, mixerSettings } from './mixer.ts';
 
@@ -18,8 +18,8 @@ export interface Kind {
   settings?(m: Mirror, id: string, room: Room): () => HTMLElement[];
 }
 export const KINDS: Record<string, Kind> = {
-  'app-in': { title: 'Audio In', about: 'Sound from an app', look: 'green', group: 'Apps', also: 'application music game browser virtual output playback' },
-  'app-out': { title: 'App Mic', about: 'A microphone for an app', look: 'purple', group: 'Apps', also: 'application discord record microphone virtual input stream' },
+  'app-in': { title: 'Audio In', about: 'Sound from an app', look: 'green', group: 'Apps', also: 'application music game browser virtual output playback ableton daw', settings: (m, id) => appSettings(m, id) },
+  'app-out': { title: 'App Mic', about: 'A microphone for an app', look: 'purple', group: 'Apps', also: 'application discord record microphone virtual input stream ableton daw', settings: (m, id) => appSettings(m, id) },
   'hardware-in': { title: '828 In', about: 'Inputs of the 828', look: 'rack', group: 'Hardware', also: 'motu microphone line device interface' },
   'hardware-out': { title: '828 Out', about: 'Outputs of the 828', look: 'rack', group: 'Hardware', also: 'motu speakers headphones monitor television device interface' },
   mixer: { title: 'Mixer', about: 'Levels, pan, mute and solo', look: 'crimson', group: 'Mixing', also: 'console fader channel sum', build: (...all) => buildMixer(...all), settings: (...all) => mixerSettings(...all) },
@@ -171,12 +171,17 @@ export const deviceOf = (b: Block, devices: Device[]) => {
 };
 export const channelsOf = (b: Block) => (b.config?.['channels'] as number[] | undefined) ?? [1, 2];
 
+/** The app that an Audio In or an App Mic is plugged straight into, and at which of its channels. Without one
+    the block is a device that any app can pick. */
+export const appOf = (b: Block) => (b.config?.['app'] as string | undefined) || null;
+export const appChannelsOf = (b: Block) => (b.config?.['appChannels'] as number[] | undefined) ?? [1, 2];
+
 /** The channels of a jack, where they are known. An effect and a strip have as many as what is plugged in. */
 export function wideOf(m: Mirror, jack: string): number | undefined {
   const [id, port] = [jack.slice(0, jack.indexOf(':')), jack.slice(jack.indexOf(':') + 1)];
   const b = m.patch.blocks[id];
   if (!b) return undefined;
-  if (b.kind === 'app-in' || b.kind === 'app-out') return (b.config?.['channels'] as number | undefined) ?? 2;
+  if (b.kind === 'app-in' || b.kind === 'app-out') return appOf(b) ? appChannelsOf(b).length : (b.config?.['channels'] as number | undefined) ?? 2;
   if (b.kind === 'hardware-in' || b.kind === 'hardware-out') return channelsOf(b).length || undefined;
   const mix = b.mixes?.find((q) => port === `mix.${q.id}/out`);
   if (mix) return mix.channels;

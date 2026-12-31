@@ -51,6 +51,7 @@ struct Place {
     endpoint: Endpoint,
     first: usize,
     title: String,
+    direct: Option<Endpoint>,
 }
 
 pub struct Service {
@@ -73,6 +74,7 @@ pub struct Service {
     audio: Option<Audio>,
     running: bool,
     devices: Vec<Device>,
+    apps: Vec<Device>,
     status: Status,
     windows: HashMap<u64, Window>,
     folder: Option<PathBuf>,
@@ -124,6 +126,7 @@ impl Service {
             audio: None,
             running: false,
             devices: Vec::new(),
+            apps: Vec::new(),
             status: Status::default(),
             windows: HashMap::new(),
             folder,
@@ -267,6 +270,7 @@ impl Service {
             settings: self.settings.clone(),
             devices: self.devices.clone(),
             cards: self.found.cards.clone(),
+            apps: self.apps.clone(),
             status: self.status.clone(),
             layout: self.layout.clone(),
         })
@@ -373,7 +377,7 @@ impl Service {
                 return Some(place.first);
             }
             let first = gap(&places, endpoint)?;
-            places.insert(node.into(), Place { endpoint: endpoint.clone(), first, title: String::new() });
+            places.insert(node.into(), Place { endpoint: endpoint.clone(), first, title: String::new(), direct: None });
             Some(first)
         });
         let channels = self.graph.set(compiled.wiring.clone()).map_err(|error| match error {
@@ -386,6 +390,9 @@ impl Service {
             if let Some(place) = self.places.get_mut(node) {
                 place.title.clone_from(title);
             }
+        }
+        for (node, place) in &mut self.places {
+            place.direct = compiled.direct.get(node).cloned();
         }
         self.names = names;
         self.patch = patch;
@@ -528,6 +535,7 @@ impl Service {
             endpoint: place.endpoint.clone(),
             first: place.first,
             title: place.title.clone(),
+            direct: place.direct.clone(),
         };
         let wants = self.places.values().chain(self.leaving.values()).map(want).collect();
         if let Err(error) = audio.want(wants, self.compiled.awake) {
@@ -568,7 +576,10 @@ impl Service {
             }
         }
         match &self.audio {
-            None if self.simulation.is_some() => self.devices = Simulation::devices(),
+            None if self.simulation.is_some() => {
+                self.devices = Simulation::devices();
+                self.apps = Simulation::apps();
+            }
             None => problems.push(problem(ProblemCode::NoAudio, "There is no connection to PipeWire.")),
             Some(audio) => {
                 for (block, endpoint) in self.compiled.endpoints.values() {
@@ -580,10 +591,14 @@ impl Service {
                     self.real = audio.real.clone();
                     self.save.within(Duration::from_secs(1));
                 }
-                let devices = audio.list();
+                let (devices, apps) = (audio.list(), audio.list_apps());
                 if devices != self.devices {
                     self.devices = devices.clone();
                     self.broadcast(Event::Devices { devices });
+                }
+                if apps != self.apps {
+                    self.apps = apps.clone();
+                    self.broadcast(Event::Apps { apps });
                 }
             }
         }

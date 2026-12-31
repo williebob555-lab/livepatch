@@ -61,6 +61,7 @@ pub enum Answer {
         settings: Settings,
         devices: Vec<Device>,
         cards: Vec<Card>,
+        apps: Vec<Device>,
         status: Status,
         layout: LevelsLayout,
     },
@@ -125,6 +126,10 @@ pub enum Event {
     Devices { devices: Vec<Device> },
     /// The sound cards that are there, sorted by name.
     Cards { cards: Vec<Card> },
+    /// Running apps with sockets of their own, such as a DAW with an ASIO or JACK
+    /// driver. An `input` is what the app plays. The id goes into `app` in the
+    /// config of an app block, and which sockets into `appChannels`.
+    Apps { apps: Vec<Device> },
     Status { status: Status },
     /// What the numbers in the next frames of levels mean.
     Layout { layout: LevelsLayout },

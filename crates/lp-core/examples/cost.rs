@@ -54,7 +54,7 @@ fn cost(kinds: &Kinds, channels: usize, mixes: usize, modules: &[&str]) -> f64 {
     let (mut graph, mut renderer) = Graph::new(RATE);
     let compiled = compile(&patch, kinds, &Names::default(), &mut Effects::default(), |_, endpoint| match endpoint {
         Endpoint::Hardware { channels, .. } => Some(channels[0]),
-        Endpoint::Own { .. } => None,
+        Endpoint::Own { .. } | Endpoint::App { .. } => None,
     });
     graph.set(compiled.wiring).unwrap();
     let mut random = 1u32;

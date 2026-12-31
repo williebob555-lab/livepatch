@@ -3,7 +3,7 @@ import type { Block, Device, Edit } from '@livepatch/protocol';
 import { jackName, nextJack, unused } from './blocks.ts';
 import { el } from './chrome.ts';
 import { newId, type Mirror } from './core.ts';
-import { channelsOf, deviceOf, isHardware, KINDS, lookOf, unitOf } from './gear.ts';
+import { appChannelsOf, appOf, channelsOf, deviceOf, isHardware, KINDS, lookOf, unitOf } from './gear.ts';
 import { portName } from './ports.ts';
 
 export interface Settings {
@@ -118,7 +118,6 @@ const hardware = (m: Mirror, unit: string, kind: string, room: Room, jack?: stri
 export function channels(m: Mirror, id: string, b: Block, device: Device | undefined, input: boolean): HTMLElement {
   const names = device?.channels ?? [];
   const now = channelsOf(b);
-  const wide = now.length > 1;
   const choose = (list: number[]) => {
     const edits: Edit[] = [{ edit: 'setConfig', id, key: 'channels', value: list }];
     // A name that only says the channels goes along with them.
@@ -126,6 +125,11 @@ export function channels(m: Mirror, id: string, b: Block, device: Device | undef
     if (/^(In|Out) \d+(\+\d+)?( \d+)?$/.test(b.name) || (b.name.startsWith(usual) && /^( \d+)?$/.test(b.name.slice(usual.length)))) edits.push({ edit: 'renameBlock', id, name: unused(m, jackName(device, input, list), id) });
     void m.edit(edits);
   };
+  return picker(names, now, choose, (those) => portName(device, those), 'This device is not connected.');
+}
+/** Buttons for mono or stereo, and for each channel or pair. */
+function picker(names: string[], now: number[], choose: (list: number[]) => void, called: (those: number[]) => string | null | undefined, none: string): HTMLElement {
+  const wide = now.length > 1;
   const mode = (text: string, stereo: boolean) => {
     const button = el('button', { textContent: text, ariaPressed: String(wide === stereo) });
     button.onclick = () => {
@@ -135,14 +139,43 @@ export function channels(m: Mirror, id: string, b: Block, device: Device | undef
     };
     return button;
   };
-  const named = !!portName(device, [1]);
+  const named = !!called([1]);
   const list = el('div', { className: `lp-list${named ? ' lp-named' : ''}` });
   for (let c = 1; c <= names.length; c += wide ? 2 : 1) {
     const those = wide && c < names.length ? [c, c + 1] : [c];
-    const name = portName(device, those);
+    const name = called(those);
     const button = el('button', { ariaPressed: String(now[0] === c) }, ...(name ? [el('span', { textContent: name })] : []), el(name ? 'small' : 'span', { textContent: those.join('+') }));
     button.onclick = () => choose(those);
     list.append(button);
   }
-  return el('div', { className: 'lp-channels' }, el('div', { className: 'lp-row' }, mode('Mono', false), mode('Stereo', true)), names.length ? list : el('small', { textContent: 'This device is not connected.' }));
+  return el('div', { className: 'lp-channels' }, el('div', { className: 'lp-row' }, mode('Mono', false), mode('Stereo', true)), names.length ? list : el('small', { textContent: none }));
+}
+
+/** Which app an Audio In or an App Mic is for: any that picks it as its device, or one with sockets of its own, such
+    as Ableton. That one is plugged in by LivePatch, because its sound driver does not list our devices. */
+export function appSettings(m: Mirror, id: string): () => HTMLElement[] {
+  return () => {
+    const b = m.patch.blocks[id];
+    if (!b) return [];
+    const input = b.kind === 'app-in';
+    const set = (key: string, value: unknown): Edit => ({ edit: 'setConfig', id, key, value });
+    const own = appOf(b);
+    const apps = m.apps.filter((a) => a.direction === (input ? 'input' : 'output'));
+    const app = apps.find((a) => a.id === own);
+    const pick = el('select', { ariaLabel: input ? 'Sound from' : 'Sound to' }, el('option', { value: '', textContent: 'Any app that picks it' }), ...apps.map((a) => el('option', { value: a.id, textContent: `${a.name} (${a.channels.length})` })));
+    if (own && !app) pick.append(el('option', { value: own, textContent: `${own}, not running` }));
+    pick.value = own ?? '';
+    pick.onchange = () => void m.edit(pick.value ? [set('app', pick.value), ...(own ? [] : [set('direct', true)])] : ['app', 'appChannels', 'direct'].map((key) => set(key, null)));
+    const which = el('label', {}, input ? 'Sound from' : 'Sound to', pick);
+    if (!own) return [which, el('small', { textContent: 'Ableton and other studio apps are listed here while they run with their sound on.' })];
+    const direct = el('input', { type: 'checkbox', checked: b.config?.['direct'] === true });
+    direct.onchange = () => void m.edit([set('direct', direct.checked || null)]);
+    const side = input ? 'outputs' : 'inputs';
+    return [
+      which,
+      picker(app?.channels ?? [], appChannelsOf(b), (list) => void m.edit([set('appChannels', list)]), () => null, 'Its channels are listed here while it runs with its sound on.'),
+      ...(app ? [el('small', { textContent: `It has ${app.channels.length} ${side}. For more, raise their number in the settings of its sound driver, then pick the driver in the app again.` })] : []),
+      el('label', { className: 'lp-check', title: 'Works while one cable joins this block to one hardware jack, with nothing in between' }, direct, 'Straight to hardware, for the least delay'),
+    ];
+  };
 }
