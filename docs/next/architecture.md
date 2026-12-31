@@ -142,7 +142,14 @@ generates its controls from it. Values travel in the parameter's own unit, and
 - **Hardware controls.** `bindings` ties a knob or a key of a MIDI device to a
   parameter, with the values at both ends.
 - **A cable may have a loose end** that lies somewhere on the canvas. It carries
-  nothing on, but shows what is in it.
+  nothing on, but shows what is in it. The interface makes a cable's end loose
+  the moment its plug leaves the jack (`Mirror.lift`), so the sound stops there
+  and not when the plug is put down. `finish` joins that with what follows into
+  one undo, and `putBack` ends it without a trace. A new cable that reaches no
+  jack is not kept. What is in a jack is what a press there takes; Shift, or the
+  plug's menu, begins another cable. Up to 0.2.12 the name beside a jack began
+  one on every press, and the metal of a loose plug could not be taken.
+  `packages/bench/tests/plugs.js` tests this.
 - **A wireless module is a cable with a channel** (`wireless`, 1 to 32) and at
   most one end in a jack: `from` a jack it sends, `to` a jack it gets. Its other
   end is loose, and says where the module lies while it is in no jack. For each
@@ -152,7 +159,8 @@ generates its controls from it. Values travel in the parameter's own unit, and
   channels the core knows (`wireless`), and an interface that finds 0 there, from
   an older core, offers no modules. The interface's part is `bench/src/wireless.ts`
   and draws each module as a piece of its own without blocks. On a jack in a
-  face it is a round cap (`CAP`), so that it covers no neighbour.
+  face it is a round cap (`CAP`), so that it covers no neighbour. Its plug has the
+  bands and rings of its jack's width, as the plugs of cables have.
 - **CV limits.** `lowest` and `highest` on a cable are the values, in the
   parameter's own unit, that it may not move the parameter beyond.
 - **Wide mixes.** A mix has 1 to 64 channels. `routes` in a strip says to which of

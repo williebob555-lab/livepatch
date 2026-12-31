@@ -7,7 +7,7 @@ const cables=()=>S(()=>Object.values(t.mirror.patch.cables).map(c=>`${c.from.blo
 const pull=async(a,b,beside=0)=>{const [s,e]=[await q.jack(a,0),await q.jack(b,0)];s[0]+=beside*await S(()=>t.view.scale);await q.drag(s,e)};
 const all=(await cables()).length;await pull('l:sine','o:fm');let c=await cables();ok('a free output plugs into a free input',c.includes('l.sine>o.fm')&&c.length===all+1);
 await pull('o:pulse','f:in');c=await cables();ok('two cables in one input',c.includes('o.pulse>f.in')&&c.includes('o.saw>f.in'));
-await pull('e:out','o:pwm',12);c=await cables();ok('beside a plug begins another cable',c.includes('e.out>o.pwm')&&c.includes('e.out>v.cv'));
+await q.p.keyboard.down('Shift');await pull('e:out','o:pwm');await q.p.keyboard.up('Shift');c=await cables();ok('Shift begins another cable at a jack in use',c.includes('e.out>o.pwm')&&c.includes('e.out>v.cv'));
 await pull('o:fm','l:reset');c=await cables();ok('a plug moves to another jack',c.includes('l.sine>l.reset')&&!c.includes('l.sine>o.fm'));
 const drawn=()=>S(()=>{t.survey();return JSON.stringify(t.list().find(q=>q.id==='f').drawn)});const before=await drawn(),k=await q.ctl('f','cutoff');await q.drag(k,[k[0],k[1]-60]);
 ok('a knob turns and its curve follows',await S(()=>t.mirror.patch.blocks.f.params.cutoff>600)&&await drawn()!==before);

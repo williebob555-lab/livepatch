@@ -24,7 +24,8 @@ await p.click('text=+ Add block');await p.click('.lp-add button:has-text("Portal
 q=await pt();ok('added inside',Object.values(q.blocks).filter(b=>b.within==='u').length===4&&Object.values(q.blocks).some(b=>b.name==='Main L'&&b.within==='u'),Object.values(q.blocks).map(b=>b.name+':'+b.within).join());
 const comp=Object.entries(q.blocks).find(([,b])=>b.kind==='compressor')[0];const inp=Object.entries(q.blocks).find(([,b])=>b.name==='In')[0];
 await S(()=>t.fit());await p.waitForTimeout(200);await drag(await jack(inp+':out'),await jack(comp+':in',14));q=await pt();ok('wired inside',Object.values(q.cables).some(c=>c.from.block===inp&&c.to.block===comp));
-let e=await jack(comp+':out');await drag(e,[e[0]+90,e[1]+140]);q=await pt();ok('loose end lies inside',Object.values(q.cables).some(c=>c.to.loose&&c.to.within==='u'),JSON.stringify(Object.values(q.cables).at(-1)));
+let e=await jack(comp+':in',20);await drag(e,[e[0]-40,e[1]+160]);q=await pt();ok('loose end lies inside',Object.values(q.cables).some(c=>c.to.loose&&c.to.within==='u'),JSON.stringify(Object.values(q.cables).at(-1)));
+await key('Control+z');
 // put a knob on the unit from inside
 let k=await ctl(comp,'threshold');await p.mouse.click(...k,{button:'right'});await p.click('text=Put on Night Shift');await p.click('.lp-ties button:has-text("Pedal")');await p.waitForTimeout(300);
 k=await ctl(comp,'on');await p.mouse.click(...k,{button:'right'});await p.click('text=Put on Night Shift');await p.click('.lp-ties button:has-text("Footswitch 1")');await p.waitForTimeout(300);

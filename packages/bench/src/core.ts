@@ -1,6 +1,8 @@
 import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Keyboard, type Shortcut, type Status } from '@livepatch/protocol';
 import { TRAVEL_SECONDS } from './motors.ts';
 
+/** What takes back the pull, once the core has done it. Null when it did not. */
+export type Lifted = Promise<Edit[] | null>;
 export const newId = (letter: string) => letter + Math.random().toString(36).slice(2, 9);
 
 /** A copy of the core's patch. Values and places change here at once, and in the core a moment later. */
@@ -113,6 +115,28 @@ export class Mirror {
     this.undos.push(undo);
     this.redos = [];
     return true;
+  }
+  /** Pulls something out of its jack, or a cable off, while it is still in the hand. The sound changes at once; `finish` or `putBack` ends it. */
+  lift(edits: Edit[]): Lifted {
+    return this.send(edits);
+  }
+  /** Ends what `lift` began with these edits. One undo takes back both. */
+  async finish(lifted: Lifted | null | undefined, edits: Edit[]): Promise<boolean> {
+    const before = await lifted;
+    if (!before) return this.edit(edits);
+    const undo = edits.length ? await this.send(edits) : [];
+    if (!undo) {
+      await this.send(before);
+      return false;
+    }
+    this.undos.push([...undo, ...before]);
+    this.redos = [];
+    return true;
+  }
+  /** Back into the jack it came from, as if nothing had been. */
+  async putBack(lifted: Lifted | null | undefined): Promise<void> {
+    const before = await lifted;
+    if (before) await this.send(before);
   }
   /** Switches that were pressed and are not in the core yet. Somebody can press faster than it answers. */
   private readonly pressed = new Map<string, number>();
