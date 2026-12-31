@@ -121,11 +121,11 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   switch goes into its parameter, but its plug does not stay there: it stands on a
   small tab before the lower edge of the gear, with the parameter's name beside it
   (`tabs`). In 0.2.15 it stood beside the control, and covered the names, scales and
-  controls around it. So nothing of CV may lie on a face, except how far it can take
-  a control and the dot where it is now (`Mirror.moved`, from the levels), and these
-  stay in the gap before a knob's scale, in a fader's slot, or on a switch's own edge.
-  Both keep a width of a few pixels at any zoom and a dark edge, and grow over the
-  control and not over its scale (`reachMarks`).
+  controls around it. So nothing of CV may lie on a face, except the ghost (`ghost`):
+  a see-through second pointer or fader cap in the colour of the cable, where the CV
+  has the value now (`Mirror.moved`, from the levels), over a faint line for how far
+  it can go. The solid control stays where the hand set it. The lines of a ghost keep
+  a width of a few pixels at any zoom. A switch is lit while CV has it on.
   In the code the jack is called `<block>:=<param>`, and exists only as long as
   something is plugged in. The control keeps the value set by hand. The pointer on a
   plug rings its control, and on a control it lights its cables. A new cable gets an
