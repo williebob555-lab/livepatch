@@ -223,6 +223,14 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             patch.cables.insert(id.clone(), new);
             vec![undo]
         }
+        Edit::SetWireless { id, channel } => {
+            let old = patch.cables.get(id).ok_or_else(|| no_such("cable", id))?;
+            let Some(before) = old.wireless else { return Err(invalid("A cable has no channel.")) };
+            let new = Cable { wireless: Some(*channel), ..old.clone() };
+            check_wireless(&new)?;
+            patch.cables.insert(id.clone(), new);
+            vec![Edit::SetWireless { id: id.clone(), channel: before }]
+        }
         Edit::AddBinding { id, binding } => {
             if patch.bindings.contains_key(id) {
                 return Err(taken("binding", id));
@@ -591,6 +599,7 @@ fn check_cable(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Result<(), Proble
     };
     check_amount(cable.amount)?;
     check_limits(patch, kinds, cable)?;
+    check_wireless(cable)?;
     let from = cable.from.jack().map(|jack| find(jack, Direction::Out)).transpose()?;
     let to = match &cable.to {
         Target::Jack(jack) => Some(find(jack, Direction::In)?),
@@ -601,6 +610,9 @@ fn check_cable(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Result<(), Proble
         }
         Target::Loose(_) => None,
     };
+    if cable.wireless.is_some() && from.or(to) == Some(Signal::Midi) {
+        return Err(invalid("A wireless module does not take MIDI."));
+    }
     let ends = [(Some(&cable.from), None), (None, Some(&cable.to))];
     for loose in ends.into_iter().filter_map(|end| match end {
         (Some(Source::Loose(loose)), _) | (_, Some(Target::Loose(loose))) => Some(loose),
@@ -618,6 +630,20 @@ fn check_cable(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Result<(), Proble
         }
     }
     Ok(())
+}
+
+fn check_wireless(cable: &Cable) -> Result<(), Problem> {
+    match cable.wireless {
+        None => Ok(()),
+        Some(channel) if !(1..=Cable::WIRELESS).contains(&channel) => {
+            Err(invalid(format!("The wireless channels go from 1 to {}.", Cable::WIRELESS)))
+        }
+        Some(_) if matches!(cable.to, Target::Param { .. }) => Err(invalid("A wireless module goes into a jack.")),
+        Some(_) if cable.from.jack().is_some() && cable.to.block().is_some() => {
+            Err(invalid("A wireless module is plugged into one jack."))
+        }
+        Some(_) => Ok(()),
+    }
 }
 
 fn check_limits(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Result<(), Problem> {

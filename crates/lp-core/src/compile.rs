@@ -169,32 +169,44 @@ pub fn compile(
         let what = What::Effect(effect(&main, &|| code.effect(&block.strips, &block.mixes)));
         wiring.nodes.insert(main, Node { what, params });
     }
+    // Each wireless channel with a sender and a receiver is a node: all of the
+    // former go into it, and all of the latter get what comes out.
+    let on_air = |sends: bool| -> BTreeSet<u32> {
+        let at = patch.cables.values().filter(|c| if sends { c.from.jack().is_some() } else { c.to.block().is_some() });
+        at.filter_map(|c| c.wireless).collect()
+    };
+    let air: BTreeSet<u32> = on_air(true).intersection(&on_air(false)).copied().collect();
+    for channel in &air {
+        let what = What::Effect(through.clone());
+        wiring.nodes.insert(air_node(*channel), Node { what, params: vec![] });
+    }
     for (id, cable) in &patch.cables {
+        let heard = cable.wireless.filter(|channel| air.contains(channel)).map(air_node);
+        if let (Some(air), Target::Jack(jack)) = (&heard, &cable.to) {
+            if let Some(to) = input(patch, kinds, &nodes_of, jack) {
+                wiring.edges.insert(cable_edge(id), Edge { from: (air.clone(), 0), to, may_lag: true });
+            }
+            continue;
+        }
         let Some(jack) = cable.from.jack().map(|jack| inner(patch, jack)) else { continue };
         let Some(from) = nodes_of.get(jack.0) else { continue };
         let Some((output, signal)) = port(patch, kinds, jack.0, jack.1) else { continue };
         let of_strip = path(jack.1).strip.and_then(|strip| behind_modules.get(&(jack.0, strip)));
         let from = (of_strip.unwrap_or(from).clone(), output);
         let to = match &cable.to {
-            Target::Loose(_) => {
-                // It leads nowhere, but shows what is in it.
-                if signal != Signal::Midi {
-                    wiring.taps.insert(cable_edge(id), from);
-                }
-                continue;
-            }
-            Target::Jack(jack) => {
-                let (block, text) = inner(patch, jack);
-                let place = path(text);
-                let Some(to) = nodes_of.get(block) else { continue };
-                match (port(patch, kinds, block, text), place.strip) {
-                    (None, _) => continue,
-                    (Some((input, Signal::Midi)), _) => End::Midi(to.clone(), input),
-                    (_, Some(strip)) if is_first(patch, kinds, block, place.name) => {
-                        End::Input(strip_node(block, &patch.blocks[block], strip), 0)
+            Target::Loose(_) => match heard {
+                Some(air) if signal != Signal::Midi => End::Input(air, 0),
+                _ => {
+                    // It leads nowhere, but shows what is in it.
+                    if signal != Signal::Midi {
+                        wiring.taps.insert(cable_edge(id), from);
                     }
-                    (Some((input, _)), _) => End::Input(to.clone(), input),
+                    continue;
                 }
+            },
+            Target::Jack(jack) => {
+                let Some(to) = input(patch, kinds, &nodes_of, jack) else { continue };
+                to
             }
             Target::Param { block, param } => {
                 let Some((node, index)) = param_place(patch, kinds, block, param) else { continue };
@@ -206,6 +218,20 @@ pub fn compile(
     effects.used.retain(|key, _| in_use.contains(key));
     let awake = awake(&wiring, &endpoints, &sources);
     Compiled { wiring, endpoints, titles, keyboards, awake }
+}
+
+/// Where a cable into this jack ends in the wiring.
+fn input(patch: &Patch, kinds: &Kinds, nodes_of: &HashMap<&str, String>, jack: &Jack) -> Option<End> {
+    let (block, text) = inner(patch, jack);
+    let place = path(text);
+    let to = nodes_of.get(block)?;
+    Some(match (port(patch, kinds, block, text)?, place.strip) {
+        ((input, Signal::Midi), _) => End::Midi(to.clone(), input),
+        (_, Some(strip)) if is_first(patch, kinds, block, place.name) => {
+            End::Input(strip_node(block, &patch.blocks[block], strip), 0)
+        }
+        ((input, _), _) => End::Input(to.clone(), input),
+    })
 }
 
 /// The block and port that a jack really is. That of a group is a block in it.
@@ -240,6 +266,12 @@ pub fn sway(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Sway {
 /// What a cable is called in the wiring.
 pub fn cable_edge(cable: &str) -> String {
     format!("cable {cable}")
+}
+
+/// What a wireless channel is called in the wiring. No block's node is called
+/// like this, because no kind is a number.
+fn air_node(channel: u32) -> String {
+    format!("wireless {channel}")
 }
 
 /// What the level of a strip or a mix is called in the wiring.

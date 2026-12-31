@@ -11,6 +11,7 @@ import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.t
 import { SKINS, skinOf } from './skins.ts';
 import { buildModule, keyboardSettings } from './synth.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
+import { buildPack, channelsOnAir, WIRELESS } from './wireless.ts';
 
 SKINS.set(POD_GO.id, POD_GO);
 
@@ -32,6 +33,7 @@ export const KINDS: Record<string, Kind> = {
   'hardware-in': { title: '828 In', about: 'Inputs of the 828', look: 'rack', group: 'Hardware', also: 'motu microphone line device interface' },
   'hardware-out': { title: '828 Out', about: 'Outputs of the 828', look: 'rack', group: 'Hardware', also: 'motu speakers headphones monitor television device interface' },
   mixer: { title: 'Mixer', about: 'Levels, pan, mute and solo', look: 'crimson', group: 'Mixing', also: 'console fader channel sum', build: (...all) => buildMixer(...all), settings: (...all) => mixerSettings(...all) },
+  wireless: { title: 'Wireless', about: 'Goes into any jack, and joins others on its channel', look: 'black', group: 'Mixing', also: 'module wifi radio transmitter receiver send return bus aux channel sync jack', build: (p, _, b) => buildPack(p, (b.config?.['channel'] as number | undefined) ?? 1, b.config?.['way'] as 'sends' | 'gets' | undefined, b.config?.['dx'] as number | undefined, b.config?.['dy'] as number | undefined) },
   eq: { title: 'EQ', about: 'Low cut, low, mid and high', look: 'orange', group: 'Effects', also: 'equalizer tone filter bass treble' },
   compressor: { title: 'Compressor', about: 'Evens out loud and quiet', look: 'blue', group: 'Effects', also: 'dynamics loudness squash' },
   'noise-gate': { title: 'Noise Gate', about: 'Silence between the words', look: 'red', group: 'Effects', also: 'dynamics noise silence expander' },
@@ -45,6 +47,8 @@ export const KINDS: Record<string, Kind> = {
   'group-in': { title: 'Portal In', about: 'Inside a custom block: one of its jacks', look: 'rack', group: 'Custom', also: 'group input jack effects return', build: (p, id, b, m) => buildPortal(p, id, b, m, saying(p)) },
   'group-out': { title: 'Portal Out', about: 'Inside a custom block: one of its jacks', look: 'rack', group: 'Custom', also: 'group output jack effects send main', build: (p, id, b, m) => buildPortal(p, id, b, m, saying(p)) },
 };
+/** Whether this core has such blocks. A wireless module is none to the core, but it is taken from the same list. */
+export const knows = (m: Mirror, kind: string) => (kind === WIRELESS ? channelsOnAir(m) > 0 : !!m.kind(kind));
 export const isHardware = (kind: string) => kind === 'hardware-in' || kind === 'hardware-out';
 /** The 828 on the bench is one block of the core for each of its jacks, and an Audio In or App Mic one for each channel. `unit` holds them together. */
 export const hasRows = (kind: string) => isHardware(kind) || isApp(kind);

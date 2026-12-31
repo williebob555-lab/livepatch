@@ -2,7 +2,7 @@
 
 use crate::blocks;
 use lp_graph::Effect;
-use lp_protocol::{Catalog, Direction, Kind, Mix, Port, Signal, Strip};
+use lp_protocol::{Cable, Catalog, Direction, Kind, Mix, Port, Signal, Strip};
 use std::sync::Arc;
 
 pub const APP_IN: &str = "app-in";
@@ -76,7 +76,7 @@ impl Kinds {
             plain(id, title, Some((inside, signal)), false)
         }));
         kinds.extend(effects.iter().map(|(kind, _)| kind.clone()));
-        Self { effects, catalog: Catalog { kinds } }
+        Self { effects, catalog: Catalog { kinds, wireless: Cable::WIRELESS } }
     }
 
     pub fn catalog(&self) -> &Catalog {
