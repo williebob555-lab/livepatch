@@ -75,6 +75,8 @@ impl Playing {
     }
 
     fn hear(&mut self, [status, first, second]: [u8; 3], glides: bool) {
+        // Also from a sender that breaks the rules: `down` has room for 128 keys.
+        let (first, second) = (first & 0x7F, second & 0x7F);
         match status & 0xF0 {
             0x90 if second > 0 => {
                 let sounds = self.count > 0 || self.held;
