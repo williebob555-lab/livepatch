@@ -287,7 +287,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     if (s) p.words.push(word(p, `${decibels(s, valueOf(b, path, s))} dB`, main + 49, 259 + more, 8.5, { color: INK }));
   }
   p.names.set('name', { block: id });
-  p.words.push(fitted(word(p, b.name, CHEEK + 12, 482 + more, 17, { color: p.look.ink, font: 'heavy', align: 'left', names: 'name' }), p.w - 80, 12));
+  p.words.push(fitted(word(p, b.name, CHEEK + 12, 484 + more, 16, { color: p.look.ink, font: 'heavy', align: 'left', names: 'name' }), p.w - 80, 12));
 }
 /** What the menu offers on a control of a mixer, besides what every control has. */
 export function mixerMenu(m: Mirror, id: string, b: Block, control: string): { text: string; go(): void }[] {
