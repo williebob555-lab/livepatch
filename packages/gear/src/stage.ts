@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Gear, Plug } from './gear.ts';
-import { formOf, FORMS, JACK, seatOf } from './gear.ts';
+import { formOf, FORMS, JACK, ROUND, seatOf } from './gear.ts';
 import { coated } from './console.ts';
 import { inkOn, MM, rgb, type Look, type Rgb } from './looks.ts';
 import * as shapes from './shapes.ts';
@@ -141,6 +141,7 @@ export class Stage {
   private readonly own = new Map<string, Lot>();
   /** By the bands on them, and then by the way they turn. */
   private readonly plugged: Record<-1 | 0 | 1, Lot>[];
+  private readonly net: { socket: Lot; plugs: Record<-1 | 0 | 1, Lot> };
   private changed = true;
   private drawn = '';
   private kept = '';
@@ -180,13 +181,15 @@ export class Stage {
       return new Lot(turned(one, 'x', Math.PI / 2), 400, true);
     };
     this.plugged = [1, 2, 3].map((wide) => ({ [-1]: angled(-1, wide), 0: new Lot(turned(shapes.straightPlug('#ffffff', wide), 'x', Math.PI / 2), 400, true), 1: angled(1, wide) }));
+    const network = (one: THREE.Object3D) => new Lot(turned(one, 'x', Math.PI / 2), 40, true);
+    this.net = { socket: new Lot(turned(shapes.netSocket(), 'z', -Math.PI / 2), 80), plugs: { [-1]: network(shapes.netAnglePlug('#ffffff', -1)), 0: network(shapes.netPlug('#ffffff')), 1: network(shapes.netAnglePlug('#ffffff', 1)) } };
     for (const [form, { parts }] of FORMS) for (const [name, q] of Object.entries(parts ?? {})) this.own.set(`${form} ${name}`, new Lot(q.make(), q.most, q.tinted));
-    for (const lot of [...Object.values(this.controls), ...this.own.values(), ...this.plugged.flatMap((q) => Object.values(q))]) this.scene.add(lot.group);
+    for (const lot of [...Object.values(this.controls), ...this.own.values(), ...this.plugged.flatMap((q) => Object.values(q)), this.net.socket, ...Object.values(this.net.plugs)]) this.scene.add(lot.group);
   }
 
   /** What is `lifted` is in the hand, and hangs above the others. */
   gear(list: Gear[], lifted: ReadonlySet<string> = new Set()): void {
-    const lots = [...Object.values(this.controls), ...this.own.values()];
+    const lots = [...Object.values(this.controls), ...this.own.values(), this.net.socket];
     for (const lot of lots) lot.begin();
     const seen = new Set<string>();
     for (const g of list) {
@@ -220,7 +223,7 @@ export class Stage {
           if (c.value) this.controls.lamp.add(at(c.x, c.y - 42));
         }
       }
-      for (const s of g.sockets) this.controls.socket.add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
+      for (const s of g.sockets) (s.net ? this.net.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
     }
     for (const [id, { group }] of this.bodies) {
       if (seen.has(id)) continue;
@@ -235,15 +238,15 @@ export class Stage {
     const key = JSON.stringify(list);
     if (key === this.plugs_) return;
     this.plugs_ = key;
-    const lots = this.plugged.flatMap((q) => Object.values(q));
+    const lots = [...this.plugged.flatMap((q) => Object.values(q)), ...Object.values(this.net.plugs)];
     for (const lot of lots) lot.begin();
-    for (const p of list) this.plugged[bands(p.wide) - 1]![p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
+    for (const p of list) (p.net ? this.net.plugs : this.plugged[bands(p.wide) - 1]!)[p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
     for (const lot of lots) lot.end();
     this.changed = true;
   }
 
   private body(g: Gear): THREE.Group {
-    const key = JSON.stringify([g.form, g.look, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
+    const key = JSON.stringify([g.form, g.round, g.look, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
     const old = this.bodies.get(g.id);
     if (old?.key === key) return old.group;
     if (old) this.drop(old.group);
@@ -455,7 +458,7 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
   } else if (g.form === 'pedal') {
     // Folded aluminium: straight sides, and long round edges above and below.
     const a = h / 2;
-    const r = 11;
+    const r = g.round ?? ROUND;
     const side = new THREE.Shape();
     side.moveTo(-a + 1.5, 3);
     side.lineTo(-a, 6);
@@ -473,7 +476,13 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
   } else {
     still.add(solid(shapes.slab(w - 5, h - 5, top - 4, 3, 1), m.body, w / 2, 0, h / 2), solid(shapes.slab(w, h, 4, 3, 1), skin, w / 2, top - 4, h / 2));
   }
-  for (const q of g.meters) still.add(solid(shapes.slab((q.w + 8) * MM, (q.h + 8) * MM, 0.7, 1.4, 0.3), m.gloss, (q.x + q.w / 2) * MM, top - 0.1, (q.y + q.h / 2) * MM));
+  // A screen lies deep in a frame that stands up from the case.
+  for (const q of g.panes ?? []) {
+    const [pw, ph, x, y] = [q.w * MM, q.h * MM, (q.x + q.w / 2) * MM, (q.y + q.h / 2) * MM];
+    still.add(solid(shapes.slab(pw + 1, ph + 1, 0.4, 1, 0.1), m.gloss, x, top - 0.1, y), solid(shapes.slab(pw + 5, ph + 5, 2.6, 2.6, 0.9, [shapes.hole(0, 0, pw + 1.8, ph + 1.8, 1.8)] as never[], 3), m.dark, x, top - 0.1, y));
+  }
+  const framed = (q: { x: number; y: number }) => g.panes?.some((f) => q.x >= f.x && q.y >= f.y && q.x < f.x + f.w && q.y < f.y + f.h);
+  for (const q of g.meters) if (!framed(q)) still.add(solid(shapes.slab((q.w + 8) * MM, (q.h + 8) * MM, 0.7, 1.4, 0.3), m.gloss, (q.x + q.w / 2) * MM, top - 0.1, (q.y + q.h / 2) * MM));
   all.add(...shapes.merged(still).children.slice());
 
   const pen0 = (pen: CanvasRenderingContext2D) => {

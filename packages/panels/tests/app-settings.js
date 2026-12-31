@@ -30,4 +30,16 @@ ok('one that is closed stays chosen',/not running/.test(await p.$eval(pick,s=>s.
 await p.evaluate(()=>lp.bench.mirror.event({event:'apps',apps:lp.bench.mirror.kept}));await p.evaluate(id=>open_(id),id)}
 await p.selectOption(pick,'');
 ok('and back to any app',await becomes(id,c=>J(c)==='{}'),J(await config(id)))}
+/* Several channels in one block, each with its own app. */
+await p.evaluate(()=>open_('t1'));
+await p.selectOption('#try [aria-label="Sound from"]',{index:1});await becomes('t1',c=>c.direct===true);
+await p.click('#try [aria-label="One more: Channels"]');
+const two=()=>p.evaluate(()=>Object.entries(lp.bench.mirror.patch.blocks).find(([id,b])=>id!=='t1'&&b.look?.unit==='t1')?.[0]);
+let other;for(let i=0;i<40&&!(other=await two());i++)await p.waitForTimeout(100);
+ok('the next channel takes the next sockets',J((await config(other)).appChannels)==='[3,4]',J(await config(other)));
+ok('each shows its own',J(await p.$$eval('#try .lp-which',l=>l.map(b=>b.textContent)))==='["1+2","3+4"]');
+await p.click('#try .lp-which >> nth=1');
+await p.click('#try .lp-list button:has-text("7+8")');
+ok('and changes alone',await becomes(other,c=>J(c.appChannels)==='[7,8]')&&!(await config('t1')).appChannels);
+await p.locator('#try').screenshot({path:'/tmp/app-channels.png'});
 await end()})();

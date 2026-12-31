@@ -1,6 +1,7 @@
 /* What can be set about a block besides its controls. The jacks of the 828 are here, and other kinds bring their own. */
 import type { Block, Device, Edit } from '@livepatch/protocol';
 import { jackName, nextJack, unused } from './blocks.ts';
+import { channelsIn, oneMore } from './inputs.ts';
 import { el } from './chrome.ts';
 import { newId, type Mirror } from './core.ts';
 import { appChannelsOf, appOf, channelsOf, deviceOf, isHardware, KINDS, lookOf, unitOf } from './gear.ts';
@@ -66,10 +67,10 @@ function line(name: string, hint: string, called: string, rename: (name: string)
   return el('div', { className: 'lp-line' }, field, ...more, out);
 }
 /** How many there are, with less and more. */
-function count(title: string, n: number, less: (() => void) | null, more: () => void): HTMLElement {
-  const [minus, plus] = [el('button', { textContent: '−', ariaLabel: `One less: ${title}`, disabled: !less }), el('button', { textContent: '+', ariaLabel: `One more: ${title}` })];
+function count(title: string, n: number, less: (() => void) | null, more: (() => void) | null): HTMLElement {
+  const [minus, plus] = [el('button', { textContent: '−', ariaLabel: `One less: ${title}`, disabled: !less }), el('button', { textContent: '+', ariaLabel: `One more: ${title}`, disabled: !more })];
   minus.onclick = () => less?.();
-  plus.onclick = more;
+  plus.onclick = () => more?.();
   return el('div', { className: 'lp-count' }, el('span', { textContent: title }), minus, el('output', { textContent: String(n) }), plus);
 }
 
@@ -114,6 +115,37 @@ const hardware = (m: Mirror, unit: string, kind: string, room: Room, jack?: stri
   return show;
 };
 
+/** The channels of an Audio In or an App Mic: each is a device with this name for apps. */
+export function inputSettings(m: Mirror, id: string, room: Room): () => HTMLElement[] {
+  const unit = unitOf(id, m.patch.blocks[id]!);
+  /** The channel whose app is being chosen. */
+  let chosen: string | null = null;
+  const show = (): HTMLElement[] => {
+    const all = channelsIn(m, unit);
+    const last = all[all.length - 1];
+    if (!last) return [];
+    const remove = (one: string) => void m.edit([{ edit: 'removeBlock', id: one }]);
+    const more = oneMore(m, unit, room);
+    return [
+      count('Channels', all.length, all.length > 1 ? () => remove(last[0]) : null, more && (() => void m.edit(oneMore(m, unit, room) ?? []))),
+      ...all.flatMap(([one, b]) => {
+        const rename = (name: string) => name && void m.edit([{ edit: 'renameBlock', id: one, name }]);
+        if (all.length === 1) return [line(b.name, b.name, b.name, rename, null), ...appSettings(m, one, b)];
+        const own = appOf(b);
+        const which = el('button', { className: 'lp-which', textContent: own ? appChannelsOf(b).join('+') : 'Any', title: own ?? 'Any app that picks it', ariaLabel: `App of ${b.name}`, ariaExpanded: String(chosen === one) });
+        which.onclick = () => {
+          chosen = chosen === one ? null : one;
+          fill(which.closest('.lp-set')!, show());
+        };
+        const row = line(b.name, b.name, b.name, rename, () => remove(one), which);
+        return chosen === one ? [row, el('div', { className: 'lp-app' }, ...appSettings(m, one, b))] : [row];
+      }),
+      el('small', { textContent: last[1].kind === 'app-in' ? 'Apps can play into each channel by its name.' : 'Apps can pick each one as a microphone by its name.' }),
+    ];
+  };
+  return show;
+}
+
 /** Mono or stereo, and which channels of the device. */
 export function channels(m: Mirror, id: string, b: Block, device: Device | undefined, input: boolean): HTMLElement {
   const names = device?.channels ?? [];
@@ -153,29 +185,25 @@ function picker(names: string[], now: number[], choose: (list: number[]) => void
 
 /** Which app an Audio In or an App Mic is for: any that picks it as its device, or one with sockets of its own, such
     as Ableton. That one is plugged in by LivePatch, because its sound driver does not list our devices. */
-export function appSettings(m: Mirror, id: string): () => HTMLElement[] {
-  return () => {
-    const b = m.patch.blocks[id];
-    if (!b) return [];
-    const input = b.kind === 'app-in';
-    const set = (key: string, value: unknown): Edit => ({ edit: 'setConfig', id, key, value });
-    const own = appOf(b);
-    const apps = m.apps.filter((a) => a.direction === (input ? 'input' : 'output'));
-    const app = apps.find((a) => a.id === own);
-    const pick = el('select', { ariaLabel: input ? 'Sound from' : 'Sound to' }, el('option', { value: '', textContent: 'Any app that picks it' }), ...apps.map((a) => el('option', { value: a.id, textContent: `${a.name} (${a.channels.length})` })));
-    if (own && !app) pick.append(el('option', { value: own, textContent: `${own}, not running` }));
-    pick.value = own ?? '';
-    pick.onchange = () => void m.edit(pick.value ? [set('app', pick.value), ...(own ? [] : [set('direct', true)])] : ['app', 'appChannels', 'direct'].map((key) => set(key, null)));
-    const which = el('label', {}, input ? 'Sound from' : 'Sound to', pick);
-    if (!own) return [which, el('small', { textContent: 'Ableton and other studio apps are listed here while they run with their sound on.' })];
-    const direct = el('input', { type: 'checkbox', checked: b.config?.['direct'] === true });
-    direct.onchange = () => void m.edit([set('direct', direct.checked || null)]);
-    const side = input ? 'outputs' : 'inputs';
-    return [
-      which,
-      picker(app?.channels ?? [], appChannelsOf(b), (list) => void m.edit([set('appChannels', list)]), () => null, 'Its channels are listed here while it runs with its sound on.'),
-      ...(app ? [el('small', { textContent: `It has ${app.channels.length} ${side}. For more, raise their number in the settings of its sound driver, then pick the driver in the app again.` })] : []),
-      el('label', { className: 'lp-check', title: 'Works while one cable joins this block to one hardware jack, with nothing in between' }, direct, 'Straight to hardware, for the least delay'),
-    ];
-  };
+function appSettings(m: Mirror, id: string, b: Block): HTMLElement[] {
+  const input = b.kind === 'app-in';
+  const set = (key: string, value: unknown): Edit => ({ edit: 'setConfig', id, key, value });
+  const own = appOf(b);
+  const apps = m.apps.filter((a) => a.direction === (input ? 'input' : 'output'));
+  const app = apps.find((a) => a.id === own);
+  const pick = el('select', { ariaLabel: input ? 'Sound from' : 'Sound to' }, el('option', { value: '', textContent: 'Any app that picks it' }), ...apps.map((a) => el('option', { value: a.id, textContent: `${a.name} (${a.channels.length})` })));
+  if (own && !app) pick.append(el('option', { value: own, textContent: `${own}, not running` }));
+  pick.value = own ?? '';
+  pick.onchange = () => void m.edit(pick.value ? [set('app', pick.value), ...(own ? [] : [set('direct', true)])] : ['app', 'appChannels', 'direct'].map((key) => set(key, null)));
+  const which = el('label', {}, input ? 'Sound from' : 'Sound to', pick);
+  if (!own) return [which, el('small', { textContent: 'Ableton and other studio apps are listed here while they run with their sound on.' })];
+  const direct = el('input', { type: 'checkbox', checked: b.config?.['direct'] === true });
+  direct.onchange = () => void m.edit([set('direct', direct.checked || null)]);
+  const side = input ? 'outputs' : 'inputs';
+  return [
+    which,
+    picker(app?.channels ?? [], appChannelsOf(b), (list) => void m.edit([set('appChannels', list)]), () => null, 'Its channels are listed here while it runs with its sound on.'),
+    ...(app ? [el('small', { textContent: `It has ${app.channels.length} ${side}. For more, raise their number in the settings of its sound driver, then pick the driver in the app again.` })] : []),
+    el('label', { className: 'lp-check', title: 'Works while one cable joins this block to one hardware jack, with nothing in between' }, direct, 'Straight to hardware, for the least delay'),
+  ];
 }

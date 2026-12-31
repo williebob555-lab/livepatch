@@ -23,6 +23,8 @@ const LIP = 16;
 const BRIDGE = 124;
 const SURFACE = 274;
 const REST = 470;
+/** How round the front of the hand rest is. The name stands behind that. */
+const EDGE = 6;
 const STEP = 3;
 
 /** The face seen from the side: how far from the back in units, and how high in millimetres. Modules make the surface
@@ -36,7 +38,7 @@ const faceOf = (more: number): [number, number][] => [
   [SURFACE + more, 28],
   [REST + more - STEP, 25],
   [REST + more, 33],
-  [DEPTH + more, 28],
+  [DEPTH + more, 33],
 ];
 /** How much longer a console is than one without modules. */
 const moreOf = (g: { h: number }) => g.h - DEPTH;
@@ -147,17 +149,17 @@ function build(g: Gear): THREE.Mesh[] {
   for (let i = 0; i < count; i++) strip(CHEEK + STRIP * i, STRIP, false);
   strip(end, MAIN, true);
 
-  // The rest for the hands: round, and over the whole width.
+  // The rest for the hands, over the whole width: flat on top, where the name is printed, with a round edge in front of it.
   const hands: [number, number][] = [[rest, 5], [rest, 30]];
-  for (let i = 0; i <= 8; i++) hands.push([rest + 6 - 6 * Math.cos((i / 8) * (Math.PI / 2)), 30 + 3 * Math.sin((i / 8) * (Math.PI / 2))]);
-  for (let i = 0; i <= 10; i++) hands.push([depth - 16 + 16 * Math.sin((i / 10) * (Math.PI / 2)), 10 + 23 * Math.cos((i / 10) * (Math.PI / 2))]);
+  for (let i = 0; i <= 8; i++) hands.push([rest + 4 - 4 * Math.cos((i / 8) * (Math.PI / 2)), 30 + 3 * Math.sin((i / 8) * (Math.PI / 2))]);
+  for (let i = 0; i <= 10; i++) hands.push([depth - EDGE + EDGE * Math.sin((i / 10) * (Math.PI / 2)), 33 - EDGE + EDGE * Math.cos((i / 10) * (Math.PI / 2))]);
   hands.push([depth, 5]);
   still.add(mesh(slice(hands, (g.w - 2 * CHEEK) * MM + 1, 0.2), FRAME, CHEEK * MM - 0.5));
 
   // The cheeks stand above the face all along, and follow it in one line.
   // Even steps, or a long one would bulge.
   const long = Array.from({ length: Math.floor(more / 100) }, (_, i, all = Math.floor(more / 100) + 1): [number, number] => [BRIDGE + 40 + ((surface - BRIDGE - 50) * (i + 1)) / all, 57 - (10 * (i + 1)) / all]);
-  const top = new THREE.SplineCurve([[-3, 78], [2, 86], [LIP + 8, 87], [BRIDGE - 20, 73], [BRIDGE + 40, 57], ...long, [surface - 10, 47], [surface + 80, 41], [rest - 20, 37.5], [depth - 14, 34.5], [depth, 27], [depth + 4, 14]].map(([y, high]) => new THREE.Vector2(y, high)));
+  const top = new THREE.SplineCurve([[-3, 78], [2, 86], [LIP + 8, 87], [BRIDGE - 20, 73], [BRIDGE + 40, 57], ...long, [surface - 10, 47], [surface + 80, 41], [rest - 20, 37.5], [depth - 9, 35.5], [depth, 31], [depth + 4, 16]].map(([y, high]) => new THREE.Vector2(y, high)));
   const cheek: [number, number][] = [[-1, 3], [-3, 6], ...top.getPoints(90 + 10 * long.length).map((q): [number, number] => [q.x, q.y]), [depth + 3, 3]];
   for (const x of [0, g.w - CHEEK]) still.add(mesh(slice(cheek, CHEEK * MM, 1.6), FRAME, x * MM));
 

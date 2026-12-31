@@ -24,6 +24,7 @@ export const STYLE = `
 .lp-line { display: flex; gap: 6px; }
 .lp-line > input { flex: 1; min-width: 0; }
 .lp-which { min-width: 52px; }
+.lp-app { display: grid; gap: 8px; }
 .lp-set .lp-check { display: flex; gap: 8px; align-items: center; }
 .lp-set .lp-check > input { width: auto; flex: none; }
 .lp-count { display: flex; gap: 8px; align-items: center; }
