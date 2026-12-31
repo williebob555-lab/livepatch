@@ -5,8 +5,10 @@
 use crate::document::{find_param, path, problem};
 use crate::kinds::Kinds;
 use crate::shortcuts::Action;
+use crate::tray;
 use lp_protocol::*;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 
 /// The scenes with the place of their key, counted from 0. Whatever is not one is left out.
 fn stored(block: &Block) -> Vec<(usize, &Map<String, Value>)> {
@@ -31,14 +33,42 @@ pub fn for_keys(patch: &Patch) -> Option<(&BlockId, &Block)> {
 pub fn actions(patch: &Patch) -> Vec<Action> {
     let Some((_, block)) = for_keys(patch) else { return Vec::new() };
     let scenes = stored(block).into_iter().map(|(key, scene)| {
-        let name = scene.get("name").and_then(Value::as_str).unwrap_or_default();
         let usual = format!("Scene {}", key + 1);
-        let title = if name.is_empty() || name == usual { usual } else { format!("{usual}: {name}") };
+        let name = name(key, scene);
+        let title = if name == usual { usual } else { format!("{usual}: {name}") };
         Action { id: format!("scene-{}", key + 1), title, usual: format!("Meta+Ctrl+{}", key + 1) }
     });
     let steps = [("next", "Next scene", "Meta+Ctrl+PgDown"), ("previous", "Previous scene", "Meta+Ctrl+PgUp")];
     let steps = steps.map(|(id, title, usual)| Action { id: id.into(), title: title.into(), usual: usual.into() });
     scenes.chain(steps).collect()
+}
+
+fn name(key: usize, scene: &Map<String, Value>) -> String {
+    let name = scene.get("name").and_then(Value::as_str).filter(|name| !name.is_empty());
+    name.map_or_else(|| format!("Scene {}", key + 1), String::from)
+}
+
+/// Every mixer that has scenes, for the menu of the tray icon.
+pub fn mixers(patch: &Patch, kinds: &Kinds, recalled: &HashMap<BlockId, usize>) -> Vec<tray::Mixer> {
+    let mixers = patch.blocks.iter().filter(|(_, block)| has_scenes(block)).map(|(id, block)| {
+        let scenes = stored(block);
+        let on = current(id, block, kinds, &scenes, recalled.get(id).copied());
+        let scenes = scenes.iter().map(|&(key, scene)| tray::Scene {
+            id: scene.get("id").and_then(Value::as_str).map_or_else(|| (key + 1).to_string(), String::from),
+            name: name(key, scene),
+            on: on == Some(key),
+        });
+        tray::Mixer { id: id.clone(), name: block.name.clone(), scenes: scenes.collect() }
+    });
+    mixers.collect()
+}
+
+/// The place of the scene that the mixer stands exactly in. Of several that are the
+/// same it is the one that was recalled last.
+fn current(id: &str, block: &Block, kinds: &Kinds, scenes: &[(usize, &Map<String, Value>)], last: Option<usize>) -> Option<usize> {
+    let stands = |scene: &&(usize, &Map<String, Value>)| changes(id, block, kinds, scene.1).is_empty();
+    let by_last = scenes.iter().find(|(key, _)| Some(*key) == last).filter(stands);
+    by_last.or_else(|| scenes.iter().find(stands)).map(|(key, _)| *key)
 }
 
 /// What a scene changes. It leaves alone what it does not mention, solo, and the
@@ -82,11 +112,7 @@ pub fn recall(
     let number = |at: usize| scenes.iter().find(|(key, _)| *key == at);
     // The mixer still counts as in the last scene when a fader has been moved since,
     // unless it stands exactly as in another one.
-    let current = || {
-        let stands = |scene: &&(usize, &Map<String, Value>)| changes(id, block, kinds, scene.1).is_empty();
-        let by_last = last.and_then(number).filter(stands);
-        by_last.or_else(|| scenes.iter().find(stands)).map(|(key, _)| *key).or(last)
-    };
+    let current = || current(id, block, kinds, &scenes, last).or(last);
     let found = match wanted {
         _ if scenes.iter().any(|(_, s)| s.get("id").is_some_and(|id| id == wanted)) => {
             scenes.iter().find(|(_, s)| s.get("id").is_some_and(|id| id == wanted))
