@@ -37,6 +37,8 @@ export interface Socket {
   dx: number;
   dy: number;
   output: boolean;
+  /** A small jack in the face, as on Eurorack. Then `dx` and `dy` are 0, and its plug stands up. */
+  front?: boolean;
   /** Above the bench, in millimetres, if not the usual `JACK`. */
   high?: number;
   /** Lettering at a jack in the back, the colour of what goes through it, and whether nothing uses it yet. */
@@ -119,6 +121,8 @@ export interface Plug {
   color: Rgb;
   /** 0 is straight. A right-angled one has its cable to the left (1) or the right (-1), seen along the plug. */
   turn: -1 | 0 | 1;
+  /** It stands in a jack in a face, and `high` is how high that face is. */
+  front?: boolean;
   /** Channels. One coloured band for mono, two for stereo, three for more. */
   wide: number;
   /** Above the bench, in millimetres. */
@@ -142,8 +146,10 @@ export interface Form {
       `most` is how many there can be on the bench. What it calls `moving` is what a hand moves. */
   parts?: Record<string, { make(): Object3D & { moving?: Object3D }; most: number; tinted: boolean }>;
 }
+/** How high the panel of a synth module lies. */
+export const MODULE = 26;
 /** The kinds of cases there are. Others can be added. */
-export const FORMS = new Map<string, Form>([['pedal', { high: 34 }], ['rack', { high: 30 }]]);
+export const FORMS = new Map<string, Form>([['pedal', { high: 34 }], ['rack', { high: 30 }], ['module', { high: MODULE }]]);
 export const formOf = (g: Gear): Form => FORMS.get(g.form) ?? { high: 30 };
 export function seatOf(g: Gear, x: number, y: number): Seat {
   const form = formOf(g);

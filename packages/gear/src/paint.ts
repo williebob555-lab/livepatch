@@ -12,6 +12,8 @@ export interface CableShape {
   color: Rgb;
   /** In front of the others, and brighter. */
   front?: boolean;
+  /** Between small jacks: 3.5 mm plugs have thinner cables. */
+  thin?: boolean;
 }
 export interface Mark {
   kind: 'ring' | 'bar';
@@ -39,6 +41,7 @@ export interface Text {
   color: Rgb;
 }
 export const CABLE_WIDTH = 11;
+export const THIN_CABLE = 6.5;
 
 const VIEW = `uniform vec4 view; uniform vec2 size;
 vec4 put(vec2 p){ vec2 q = (p - view.xy) * view.z / size * 2. - 1.; return vec4(q.x, -q.y, 0., 1.); }`;
@@ -143,7 +146,7 @@ class Letters {
 }
 const split = (text: string) => text.match(/\P{M}\p{M}*/gu) ?? [];
 
-type List = 'hide' | 'screens' | 'levels' | 'words' | 'cables' | 'front' | 'marks';
+type List = 'hide' | 'screens' | 'levels' | 'words' | 'cables' | 'over' | 'front' | 'marks';
 export class Paint {
   private readonly lists = new Map<List, { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; step: number; count: number }>();
   private readonly programs: Record<'mark' | 'cable' | 'text' | 'hide', { program: WebGLProgram; at: Map<string, WebGLUniformLocation> }>;
@@ -204,9 +207,9 @@ export class Paint {
     }
     this.fill('hide', data, 1, false);
   }
-  cables(name: 'cables' | 'front', list: CableShape[]): void {
+  cables(name: 'cables' | 'over' | 'front', list: CableShape[]): void {
     const data: number[] = [];
-    for (const { path, color, front } of list) {
+    for (const { path, color, front, thin } of list) {
       let far = 0;
       const row = (i: number) => {
         const [x, y] = path[i]!;
@@ -215,7 +218,7 @@ export class Paint {
         const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
         if (i) far += Math.hypot(x - path[i - 1]![0], y - path[i - 1]![1]);
         const here = far;
-        return (side: number) => [x, y, -(b[1] - a[1]) / l, (b[0] - a[0]) / l, ...color, front ? 1 : 0, here, side, CABLE_WIDTH, 0];
+        return (side: number) => [x, y, -(b[1] - a[1]) / l, (b[0] - a[0]) / l, ...color, front ? 1 : 0, here, side, thin ? THIN_CABLE : CABLE_WIDTH, 0];
       };
       let last = row(0);
       for (let i = 1; i < path.length; i++) {
@@ -327,6 +330,9 @@ export class Paint {
     strips('cables', 0, [0, 0], 1);
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(true);
+    // Those from jacks in a face hang over the gear.
+    strips('over', 0.4, [3, 5], 1.5);
+    strips('over', 0, [0, 0], 1);
     strips('front', 0.45, [6, ground], 1.5);
     strips('front', 0, [0, 0], 1.06);
     boxes('marks', 'mark');

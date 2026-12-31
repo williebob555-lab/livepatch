@@ -260,6 +260,27 @@ A constant stream of moving bars was too much to look at in an earlier design.
 - An effect that rests has no reading (`NaN`). The dot is then on the thin line.
 - `packages/bench/tests/screens.js` tests them.
 
+## Modules of a synthesizer
+
+MIDI In, Oscillator, Filter, Envelope, VCA and LFO (`crates/lp-core/src/blocks`, shared
+parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
+
+- **Volts:** a sample of 1.0 is 10 V. Pitch is one volt per octave (0.1), with 0 V at
+  middle C. A gate is open above 1 V. Oscillators and LFOs swing by 5 V to both
+  sides, an envelope goes from 0 to 10 V.
+- **Size:** 10 units of the bench are 1 HP, and every module is 260 high (a
+  real one of 3U is 253). Modules may touch each other, other gear may not.
+- **Rack:** a module that lands near others falls in with their grid: rows of 260, steps
+  of 1 HP, no gap of one step. An outline shows where it will stand. Ctrl while moving,
+  or the switch in Settings (kept in `localStorage`), leaves it anywhere instead. The
+  sums are in `packages/bench/src/rack.ts`.
+- **Jacks in the face:** a socket with `front: true` has no direction (`dx` and `dy` 0).
+  Its cable hangs over the gear and its plug stands upright. The plug is taken in the
+  middle of the jack, a new cable begins on the ring around it.
+- `crates/lp-core/tests/synth.rs` checks pitch, times and aliasing, and writes a melody
+  with `TUNE=<file>` (raw 32-bit float, mono, 48 kHz). `packages/bench/tests/synth.js`
+  checks patching with the mouse.
+
 ## Pressing faster than the core answers
 
 A switch turns to the opposite of what it shows, so the window has to show a press
@@ -293,8 +314,7 @@ hand once. Later ones come by themselves and need no password, because they go t
 Still open:
 
 - MIDI is in the patch and in the graph, but no MIDI port of PipeWire is connected
-  yet, and nothing listens to `bindings`. That comes with the first block that
-  plays notes, as does the scale of pitch CV (one volt per octave).
+  yet, so MIDI In is silent, and nothing listens to `bindings`.
 - The node stops as soon as the last app stops, which would cut off the tail of
   a delay or reverb. To be solved with the first block that has one.
 - Tested against simulated devices, with PipeWire 1.0.5, 1.4.7 and 1.6.2, and in

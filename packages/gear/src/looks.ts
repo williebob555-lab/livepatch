@@ -31,6 +31,13 @@ export const LOOKS = {
   crimson: { body: '#a3101f', metal: true, ink: WHITE, soft: rgb('#ffd2cd'), knob: 'black', cable: rgb('#eef0f2') },
   orange: { body: '#e8701a', metal: true, ink: WHITE, soft: rgb('#ffe3cd'), knob: 'black', cable: rgb('#ff8f3a') },
   blue: { body: '#1488d8', metal: true, ink: WHITE, soft: rgb('#cfe6ff'), knob: 'black', cable: rgb('#4aa8ff') },
+  // Panels of synth modules.
+  teal: { body: '#0d8f8a', metal: true, ink: WHITE, soft: rgb('#c4f3ee'), knob: 'black', cable: rgb('#2fd6cb') },
+  yellow: { body: '#eab308', metal: false, ink: DARK, soft: rgb('#4b3b06'), knob: 'black', cable: rgb('#ffd02e') },
+  indigo: { body: '#3f46cf', metal: true, ink: WHITE, soft: rgb('#d5d8ff'), knob: 'black', cable: rgb('#8088ff') },
+  magenta: { body: '#c22274', metal: true, ink: WHITE, soft: rgb('#ffd3e8'), knob: 'black', cable: rgb('#ff5fab') },
+  lime: { body: '#5f9c1a', metal: true, ink: WHITE, soft: rgb('#e6f8cd'), knob: 'black', cable: rgb('#9be04a') },
+  ivory: { body: '#ece5d3', metal: false, ink: DARK, soft: rgb('#5a5342'), knob: 'black', cable: rgb('#f6efdc') },
   red: { body: '#cf2f26', metal: true, ink: WHITE, soft: rgb('#ffd2cd'), knob: 'black', cable: rgb('#ff5a48') },
 } satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;

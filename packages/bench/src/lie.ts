@@ -43,6 +43,7 @@ const COST = { angle: 55, behind: 1.6, free: 90, hit: 2500, loop: 1500, wall: 70
 
 /** The line through a plug, from the jack to where the cable begins. */
 export function limb(e: End, turn: Turn): Path {
+  if (e.front) return [[e.x, e.y]];
   if (!turn) return [[e.x, e.y], [e.x + e.dx * PLUG, e.y + e.dy * PLUG]];
   const x = e.x + e.dx * ANGLE.out;
   const y = e.y + e.dy * ANGLE.out;
@@ -53,7 +54,7 @@ function exit(e: End, turn: Turn): End {
   const line = limb(e, turn);
   const [x, y] = line[line.length - 1]!;
   const [dx, dy] = turn ? [e.dy * turn, -e.dx * turn] : [e.dx, e.dy];
-  return { x: x - dx * 4, y: y - dy * 4, dx, dy };
+  return e.front ? e : { x: x - dx * 4, y: y - dy * 4, dx, dy };
 }
 function curve(p: End, q: End, a: number, b: number, n: number): Path {
   const long = Math.hypot(q.x - p.x, q.y - p.y);
@@ -156,12 +157,13 @@ export class Lay {
     const line = (s: Strand, a: Turn, b: Turn): Curve => {
       const key = `${s.id} ${a} ${b}`;
       let c = known.get(key);
-      if (!c) known.set(key, (c = best(exit(s.from, a), exit(s.to, b), boxes)));
+      if (!c) known.set(key, (c = best(exit(s.from, a), exit(s.to, b), s.from.front || s.to.front ? [] : boxes)));
       return c;
     };
     const stands = new Map<string, number>();
     /** What it costs that a plug stands here, whatever its cable does. */
     const stand = (jack: string, e: End, t: Turn): number => {
+      if (e.front) return 0;
       const key = `${jack} ${t}`;
       let cost = stands.get(key);
       if (cost !== undefined) return cost;
@@ -171,15 +173,16 @@ export class Lay {
       // Right before a wall the cable of a straight plug has no room to turn.
       const [fx, fy] = [e.x + e.dx * (PLUG + 60), e.y + e.dy * (PLUG + 60)];
       if (!t && boxes.some((b) => inBox(b, fx, fy))) cost += COST.wall;
-      if (t) for (const [other, q] of jacks) if (other !== jack && !at.has(other) && mine.some(([x, y]) => Math.hypot(x - q.x - q.dx * 14, y - q.y - q.dy * 14) < 26)) cost += COST.free;
+      if (t) for (const [other, q] of jacks) if (other !== jack && !q.front && !at.has(other) && mine.some(([x, y]) => Math.hypot(x - q.x - q.dx * 14, y - q.y - q.dy * 14) < 26)) cost += COST.free;
       stands.set(key, cost);
       return cost;
     };
     const clash = (jack: string, mine: Path): number => {
       let cost = 0;
+      if (mine.length < 2) return 0;
       for (const other of at.keys()) {
         const q = jacks.get(other);
-        if (other !== jack && q && Math.hypot(q.x - mine[0]![0], q.y - mine[0]![1]) < 230 && apart(mine, limb(q, turn(other))) < 28) cost += COST.hit;
+        if (other !== jack && q && !q.front && Math.hypot(q.x - mine[0]![0], q.y - mine[0]![1]) < 230 && apart(mine, limb(q, turn(other))) < 28) cost += COST.hit;
       }
       return cost;
     };
@@ -207,8 +210,8 @@ export class Lay {
         // Only a clearly better plug is worth turning one that is there already.
         let least = total(s, ...now) * (fresh ? 1 : held ? 0.7 : 0.86) - (fresh ? 0 : held ? 60 : 30);
         let choice = now;
-        for (const a of s.a ? ([0, -1, 1] as const) : ([0] as const)) {
-          for (const b of s.b ? ([0, -1, 1] as const) : ([0] as const)) {
+        for (const a of s.a && !s.from.front ? ([0, -1, 1] as const) : ([0] as const)) {
+          for (const b of s.b && !s.to.front ? ([0, -1, 1] as const) : ([0] as const)) {
             if (a === now[0] && b === now[1]) continue;
             const cost = total(s, a, b);
             if (cost < least) [least, choice] = [cost, [a, b]];
