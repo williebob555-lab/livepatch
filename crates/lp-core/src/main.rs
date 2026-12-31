@@ -24,7 +24,11 @@ fn main() -> ExitCode {
         put_back();
         return ExitCode::SUCCESS;
     }
-    match run() {
+    let done = match std::env::args().nth(1).as_deref() {
+        Some("--scene") => lp_core::remote::scene(&std::env::args().skip(2).filter(|a| a != "--put-back").collect::<Vec<_>>()),
+        _ => run(),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("livepatch-core: {error}");

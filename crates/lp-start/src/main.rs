@@ -39,7 +39,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
         return Ok(ExitCode::SUCCESS);
     }
     if !window {
-        let after = arguments.iter().any(|argument| argument == "--put-back");
+        let after = arguments.iter().any(|argument| argument == "--put-back" || argument == "--scene");
         let choice = match noted.filter(|_| after) {
             // Not a start, so it must not count as one.
             Some(running) => versions.look_up(running),

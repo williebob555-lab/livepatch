@@ -190,6 +190,20 @@ def main():
                   cable('m3', 'desk', 'd', out='mix.voice/out'), cable('m4', 'desk', 'room', out='mix.room/out'))
         time.sleep(0.3)
         check('the mixer sends each mix its own way', levels(outputs[:4]) + levels(microphone), [steps[8]] * 2 + [0, 0] + [steps[4]] * 2)
+        # Scenes, as a keyboard shortcut recalls them: the microphones change places.
+        swap = {'strip.a/mix.room/level': 0, 'strip.b/mix.room/level': -90,
+                'strip.a/mix.voice/level': -90, 'strip.b/mix.voice/level': 0}
+        core.edit({'edit': 'setConfig', 'id': 'desk', 'key': 'scenes', 'value': [
+            {'id': 's1', 'name': 'One', 'params': desk['block']['params'] | {'strip.b/mix.room/level': 0, 'strip.a/mix.voice/level': 0}},
+            None, {'id': 's3', 'name': 'Swap', 'params': swap}]})
+        run = lambda *args: subprocess.run([BIN, '--scene', *args], env=ENV, capture_output=True, text=True).returncode
+        check('a scene by the number of its key', run('3'), 0)
+        time.sleep(0.6)
+        check('it sounds', levels(outputs[:4]) + levels(microphone), [steps[4]] * 2 + [0, 0] + [steps[8]] * 2)
+        check('the next scene, of a mixer by name', run('Mixer', 'next'), 0)
+        time.sleep(0.6)
+        check('that one too', levels(outputs[:4]) + levels(microphone), [steps[8]] * 2 + [0, 0] + [steps[4]] * 2)
+        check('no such scene', run('2'), 1)
         core.edit(*({'edit': 'removeBlock', 'id': id} for id in ('desk', 'mic2', 'room')), cable('3', 'mic', 'd'))
         player.kill()
         check('it sleeps when nobody records', until(lambda: not core.status()['running']), True)

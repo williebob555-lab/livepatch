@@ -4,6 +4,7 @@ use lp_core::names::Names;
 use lp_core::compile::{Effects, Endpoint, compile, param_place, tap, travel};
 use lp_core::document::{apply, fit, find_param};
 use lp_core::kinds::Kinds;
+use lp_core::scenes::recall;
 use lp_graph::{Graph, Renderer};
 use lp_protocol::*;
 use serde_json::json;
@@ -381,4 +382,68 @@ fn removing_a_mix_can_be_taken_back() {
     assert!(fit(desk.patch.clone(), &desk.kinds).unwrap().1.is_empty());
     desk.edit(&undo);
     assert_eq!(desk.patch, before);
+}
+
+/// The desk with scenes on keys 1, 3 and 4.
+fn with_scenes(safe: &[&str]) -> Block {
+    serde_json::from_value(json!({
+        "kind": "mixer", "name": "Desk",
+        "strips": [{ "id": "a" }, { "id": "b" }], "mixes": [{ "id": "m1" }],
+        "params": { "strip.a/gain": 6.0, "strip.a/solo": 1.0 },
+        "config": { "safe": safe, "scenes": [
+            { "id": "quiet", "name": "Quiet", "params": {
+                "strip.a/mix.m1/level": -20.0, "strip.b/mix.m1/level": -20.0, "strip.a/gain": 0.0,
+                "strip.a/solo": 0.0, "mix.m1/solo": 1.0, "strip.gone/gain": 3.0, "strip.b/gain": 9000.0,
+                "strip.a/mix.gone/level": 1.0, "strip.a/pan": "left" } },
+            null,
+            { "id": "loud", "name": "Loud", "params": { "strip.a/mix.m1/level": 5.0 } },
+            { "id": "muted", "name": "Muted", "params": { "strip.a/mute": 1.0 } }] }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_scene_sets_what_is_still_there() {
+    let kinds = Kinds::standard();
+    let (key, edits) = recall("desk", &with_scenes(&[]), &kinds, "quiet", None).unwrap();
+    let most = kinds.get("mixer").unwrap().strip.as_ref().unwrap().params.iter().find(|p| p.id == "gain").unwrap().max;
+    assert_eq!(key, 0);
+    let expected = [
+        Edit::SetParam { id: "desk".into(), param: "strip.a/gain".into(), value: None },
+        set("strip.a/mix.m1/level", -20.0),
+        set("strip.b/gain", most),
+        set("strip.b/mix.m1/level", -20.0),
+    ];
+    assert_eq!(edits.len(), expected.len(), "{edits:?}");
+    expected.iter().for_each(|edit| assert!(edits.contains(edit), "{edit:?} is not in {edits:?}"));
+    let (_, edits) = recall("desk", &with_scenes(&["b"]), &kinds, "1", None).unwrap();
+    assert_eq!(edits.len(), 2, "{edits:?}");
+}
+
+#[test]
+fn next_and_previous_skip_empty_keys() {
+    let kinds = Kinds::standard();
+    let mut block = with_scenes(&[]);
+    let mut go = |wanted: &str, last| {
+        let (key, edits) = recall("desk", &block, &kinds, wanted, last)?;
+        for edit in edits {
+            let Edit::SetParam { param, value, .. } = edit else { panic!() };
+            match value {
+                Some(value) => block.params.insert(param, value),
+                None => block.params.remove(&param),
+            };
+        }
+        Ok::<_, Problem>(key)
+    };
+    assert_eq!(go("next", None).unwrap(), 0);
+    assert_eq!(go("next", Some(0)).unwrap(), 2);
+    assert_eq!(go("next", Some(2)).unwrap(), 3);
+    assert_eq!(go("next", Some(3)).unwrap(), 0);
+    assert_eq!(go("previous", Some(0)).unwrap(), 3);
+    assert_eq!(go("previous", Some(3)).unwrap(), 2);
+    for wanted in ["0", "2", "9", "-1", "", "lost"] {
+        assert!(go(wanted, None).is_err(), "{wanted}");
+    }
+    let empty: Block = serde_json::from_value(json!({ "kind": "mixer", "name": "Desk" })).unwrap();
+    assert!(recall("desk", &empty, &kinds, "next", None).is_err());
 }

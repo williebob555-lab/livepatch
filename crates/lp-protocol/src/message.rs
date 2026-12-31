@@ -29,6 +29,18 @@ pub enum Command {
         #[ts(optional)]
         seconds: Option<f32>,
     },
+    /// Recalls a scene of a mixer, which the interface has stored in the block's
+    /// config as `scenes`. Answered with [`Answer::Edited`] and told to all windows
+    /// as an edit. `scene` is its id, the number of its key from 1, `next` or
+    /// `previous`. `seconds` as in [`Command::Edit`]. Solo, and strips whose id is in
+    /// the config's list `safe`, stay as they are.
+    RecallScene {
+        block: BlockId,
+        scene: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        seconds: Option<f32>,
+    },
     /// Another patch in place of this one, also one from an older version.
     /// Answered with [`Answer::Loaded`].
     Load { patch: Patch },
