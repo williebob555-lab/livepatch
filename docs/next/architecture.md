@@ -124,6 +124,8 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   controls around it. So nothing of CV may lie on a face, except how far it can take
   a control and the dot where it is now (`Mirror.moved`, from the levels), and these
   stay in the gap before a knob's scale, in a fader's slot, or on a switch's own edge.
+  Both keep a width of a few pixels at any zoom and a dark edge, and grow over the
+  control and not over its scale (`reachMarks`).
   In the code the jack is called `<block>:=<param>`, and exists only as long as
   something is plugged in. The control keeps the value set by hand. The pointer on a
   plug rings its control, and on a control it lights its cables. A new cable gets an

@@ -980,12 +980,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const key = `${p.id} cv ${jack}`;
       const before = shown.get(key);
       const [count, peak] = [Number.isNaN(now) ? -1 : Math.round(now * 300), Math.round(span[0] * 1000) * 1001 + Math.round(span[1] * 1000)];
-      if (before?.lamps !== count || before.peak !== peak) changed = true;
+      if (before?.lamps !== count || before.peak !== peak || before.level !== view.scale) changed = true;
       live.add(key);
-      shown.set(key, { lamps: count, level: 0, peak, since: 0, clipped: 0 });
+      shown.set(key, { lamps: count, level: view.scale, peak, since: 0, clipped: 0 });
       if (covered(p, p.x + c.x, p.y + c.y)) continue;
       const raised = up(p, c.x, c.y);
-      for (const q of reachMarks(c, span, count < 0 ? null : now, color)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
+      for (const q of reachMarks(c, span, count < 0 ? null : now, color, view.scale)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
     }
     for (const key of shown.keys()) if (!live.has(key)) shown.delete(key);
     // When the sound has stopped, the lamps still fall, and held ones go out.

@@ -117,36 +117,50 @@ export function reach(m: Mirror, at: Place, spec: Param, now: number): [number, 
   }
   return [Math.max(0, Math.min(1, now + low)), Math.max(0, Math.min(1, now + high))];
 }
-/** The range at a control, and the dot in it, all within the outline of the control or the gap before its scale. `live` is null while nothing sounds. */
-export function reachMarks(c: Control, [low, high]: [number, number], live: number | null, color: Rgb): Mark[] {
+/** The range at a control, and the dot in it, all within the outline of the control or the gap before its scale. It never
+    gets thinner than a few pixels: zoomed out it grows over the rim of the knob, and never outwards over the scale.
+    A dark edge parts it from any colour of panel. `live` is null while nothing sounds, `scale` is pixels for a unit. */
+export function reachMarks(c: Control, [low, high]: [number, number], live: number | null, color: Rgb, scale: number): Mark[] {
   const all: Mark[] = [];
-  const dot = (x: number, y: number, r: number) => {
-    all.push({ kind: 'bar', x: x - r - 1, y: y - r - 1, w: 2 * r + 2, h: 2 * r + 2, r: r + 1, color: [0.03, 0.04, 0.05] }, { kind: 'bar', x: x - r, y: y - r, w: 2 * r, h: 2 * r, r, color: [1, 1, 1] });
+  const px = 1 / scale;
+  const edge = Math.max(0.5, 0.9 * px);
+  const DARK: Rgb = [0.03, 0.04, 0.05];
+  const dot = (x: number, y: number, usual: number) => {
+    // Not so large that a small knob disappears below it.
+    const r = Math.max(usual, Math.min(3.4 * px, c.type === 'knob' ? c.r * 0.4 : 5.5));
+    for (const [q, tint] of [[r + Math.max(1, 1.2 * px), DARK], [r, [1, 1, 1]]] as [number, Rgb][]) all.push({ kind: 'bar', x: x - q, y: y - q, w: 2 * q, h: 2 * q, r: q, color: tint });
   };
   if (c.type === 'knob') {
-    const far = c.r + 1.9;
+    const thick = Math.min(c.r * 0.6, Math.max(2.4, 3.6 * px));
+    const far = c.r + 3.2 - thick / 2;
     const angle = (v: number) => (v * 2 - 1) * TURN;
     const [a, b] = [angle(low), angle(high)];
     const n = Math.max(1, Math.ceil((b - a) / 0.12));
-    for (let i = 0; i < n; i++) {
-      const [t0, t1] = [a + ((b - a) * i) / n, a + ((b - a) * (i + 1)) / n];
-      const t = (t0 + t1) / 2;
-      const w = (t1 - t0) * far + 0.9;
-      all.push({ kind: 'bar', x: c.x + Math.sin(t) * far - w / 2, y: c.y - Math.cos(t) * far - 1.1, w, h: 2.2, r: 0.4, turn: t, color });
+    for (const [more, tint] of [[edge, DARK], [0, color]] as [number, Rgb][]) {
+      for (let i = 0; i < n; i++) {
+        const [t0, t1] = [a + ((b - a) * i) / n, a + ((b - a) * (i + 1)) / n];
+        const t = (t0 + t1) / 2;
+        const w = (t1 - t0) * (far + thick / 2) + 0.4 + 2 * more;
+        const h = thick + 2 * more;
+        all.push({ kind: 'bar', x: c.x + Math.sin(t) * far - w / 2, y: c.y - Math.cos(t) * far - h / 2, w, h, r: 0.2, turn: t, color: tint });
+      }
     }
     if (live !== null) dot(c.x + Math.sin(angle(live)) * far, c.y - Math.cos(angle(live)) * far, 2);
   } else if (c.type === 'fader' || c.type === 'pedal') {
     // In the slot of a fader, with its cap before it, and inside the edge of a pedal.
     const x = c.type === 'fader' ? c.x : c.x - c.r + 5;
     const at = (v: number) => c.y + (0.5 - v) * c.length;
-    const cap = c.type === 'fader' ? CAP_HALF : 0;
-    const bar = (top: number, foot: number) => foot - top > 0.5 && all.push({ kind: 'bar', x: x - 1.3, y: top, w: 2.6, h: foot - top, r: 1.3, color });
-    if (cap) {
-      bar(at(high), Math.min(at(low), at(c.value) - cap));
-      bar(Math.max(at(high), at(c.value) + cap), at(low));
+    const w = Math.max(2.6, 3.6 * px);
+    const bar = (top: number, foot: number) => {
+      if (foot - top < 0.5) return;
+      all.push({ kind: 'bar', x: x - w / 2 - edge, y: top - edge, w: w + 2 * edge, h: foot - top + 2 * edge, r: w / 2 + edge, color: DARK }, { kind: 'bar', x: x - w / 2, y: top, w, h: foot - top, r: w / 2, color });
+    };
+    if (c.type === 'fader') {
+      bar(at(high), Math.min(at(low), at(c.value) - CAP_HALF));
+      bar(Math.max(at(high), at(c.value) + CAP_HALF), at(low));
     } else bar(at(high), at(low));
     if (live !== null) dot(x, at(live), 2.4);
-  } else all.push({ kind: 'ring', ...inner(c), color, line: live !== null && live >= 0.5 ? 1.8 : 0.7 });
+  } else all.push({ kind: 'ring', ...inner(c), color, line: live !== null && live >= 0.5 ? Math.max(1.8, 2.4 * px) : Math.max(0.7, 1.2 * px) });
   return all;
 }
 
