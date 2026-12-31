@@ -35,3 +35,4 @@ build/android-assets/
 # Claude Code local overrides: machine-specific paths, session ids and
 # per-machine permission grants. Nothing here belongs in a public repo.
 .claude/settings.local.json
+__pycache__/

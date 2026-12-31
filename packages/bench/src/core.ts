@@ -1,4 +1,4 @@
-import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Shortcut, type Status } from '@livepatch/protocol';
+import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Keyboard, type Shortcut, type Status } from '@livepatch/protocol';
 import { TRAVEL_SECONDS } from './motors.ts';
 
 export const newId = (letter: string) => letter + Math.random().toString(36).slice(2, 9);
@@ -6,7 +6,7 @@ export const newId = (letter: string) => letter + Math.random().toString(36).sli
 /** A copy of the core's patch. Values and places change here at once, and in the core a moment later. */
 export class Mirror {
   patch: Patch = { format: 'livepatch', version: 0, blocks: {}, cables: {} };
-  catalog: Catalog = { kinds: [] };
+  catalog: Catalog = { kinds: [], wireless: 0 };
   devices: Device[] = [];
   /** Running apps with sockets of their own, such as Ableton. Empty with a core that can't plug into them yet. */
   apps: Device[] = [];
@@ -14,6 +14,8 @@ export class Mirror {
   cards: Card[] = [];
   /** Keys that work in every app. None without KDE, or with an older core. */
   shortcuts: Shortcut[] = [];
+  /** Everything that plays notes. Empty with a core that hears no MIDI yet. */
+  keyboards: Keyboard[] = [];
   status: Status | null = null;
   settings: Settings = { rate: null, quantum: null, leave: [] };
   up = false;
@@ -48,7 +50,7 @@ export class Mirror {
       try {
         const w = await this.core.request({ command: 'hello', protocol: PROTOCOL });
         if (w.answer !== 'welcome') return;
-        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, apps: w.apps ?? [], cards: w.cards ?? [], shortcuts: w.shortcuts ?? [], status: w.status, settings: w.settings, revision: w.revision });
+        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, apps: w.apps ?? [], cards: w.cards ?? [], shortcuts: w.shortcuts ?? [], keyboards: w.keyboards ?? [], status: w.status, settings: w.settings, revision: w.revision });
         this.undos = [];
         this.redos = [];
         this.arrange(w.layout);
@@ -92,6 +94,9 @@ export class Mirror {
       this.changed('settings');
     } else if (e.event === 'shortcuts') {
       this.shortcuts = e.shortcuts;
+      this.changed('patch');
+    } else if (e.event === 'keyboards') {
+      this.keyboards = e.keyboards;
       this.changed('patch');
     } else if (e.event === 'status') {
       this.status = e.status;

@@ -82,6 +82,8 @@ pub enum Answer {
         apps: Vec<Device>,
         #[serde(default)]
         shortcuts: Vec<Shortcut>,
+        #[serde(default)]
+        keyboards: Vec<Keyboard>,
         status: Status,
         layout: LevelsLayout,
     },
@@ -152,6 +154,8 @@ pub enum Event {
     Apps { apps: Vec<Device> },
     /// Which keys recall a scene in every app.
     Shortcuts { shortcuts: Vec<Shortcut> },
+    /// Everything that sends MIDI, sorted by name.
+    Keyboards { keyboards: Vec<Keyboard> },
     Status { status: Status },
     /// What the numbers in the next frames of levels mean.
     Layout { layout: LevelsLayout },
@@ -191,6 +195,15 @@ pub struct Shortcut {
     pub mixer: BlockId,
     /// Such as `Meta+Ctrl+1`. Empty: it has no key.
     pub keys: String,
+}
+
+/// A MIDI keyboard, or anything else that plays notes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Keyboard {
+    /// Goes into the `keyboard` setting of a MIDI In block. Without one it hears all.
+    pub id: String,
+    pub name: String,
 }
 
 /// Hardware that PipeWire knows, with all its channels. Never our own devices.

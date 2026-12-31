@@ -98,6 +98,7 @@ pub struct Service {
     /// The system's own default devices, for when ours take their place.
     real: [String; 2],
     stop_metering: Due,
+    keyboards: Vec<Keyboard>,
     /// What is on the sound cards that are ours alone.
     found: Found,
     /// After `audio`, which has to be done with them first.
@@ -143,6 +144,7 @@ impl Service {
             running: false,
             devices: Vec::new(),
             apps: Vec::new(),
+            keyboards: Vec::new(),
             status: Status::default(),
             windows: HashMap::new(),
             folder,
@@ -317,6 +319,7 @@ impl Service {
             devices: self.devices.clone(),
             cards: self.found.cards.clone(),
             apps: self.apps.clone(),
+            keyboards: self.keyboards.clone(),
             shortcuts: self.shortcuts(),
             status: self.status.clone(),
             layout: self.layout.clone(),
@@ -634,7 +637,7 @@ impl Service {
             direct: place.direct.clone(),
         };
         let wants = self.places.values().chain(self.leaving.values()).map(want).collect();
-        if let Err(error) = audio.want(wants, self.compiled.awake) {
+        if let Err(error) = audio.want(wants, self.compiled.keyboards.clone(), self.compiled.awake) {
             self.lost_audio(&error.to_string());
         }
     }
@@ -675,6 +678,7 @@ impl Service {
             None if self.simulation.is_some() => {
                 self.devices = Simulation::devices();
                 self.apps = Simulation::apps();
+                self.keyboards = Simulation::keyboards();
             }
             None => problems.push(problem(ProblemCode::NoAudio, "There is no connection to PipeWire.")),
             Some(audio) => {
@@ -695,6 +699,11 @@ impl Service {
                 if apps != self.apps {
                     self.apps = apps.clone();
                     self.broadcast(Event::Apps { apps });
+                }
+                let keyboards = self.audio.as_ref().map(Audio::list_keyboards).unwrap_or_default();
+                if keyboards != self.keyboards {
+                    self.keyboards = keyboards.clone();
+                    self.broadcast(Event::Keyboards { keyboards });
                 }
             }
         }

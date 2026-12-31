@@ -3,6 +3,7 @@
 use crate::document::{find_param, path};
 use crate::names::Names;
 use crate::kinds::{APP_IN, APP_OUT, GROUP, HARDWARE_IN, HARDWARE_OUT, Kinds, group_jack};
+use crate::midi::{KEYBOARD_PORTS, MIDI_IN, keyboard_of};
 use lp_graph::{Edge, Effect, End, Io, Node, Processor, Sway, Values, What, Wiring};
 use lp_protocol::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -58,8 +59,10 @@ pub struct Compiled {
     pub titles: BTreeMap<String, String>,
     /// Endpoints that are linked to another one without us in between, by their nodes.
     pub direct: BTreeMap<String, Endpoint>,
+    /// The keyboard at each MIDI port of ours, empty for any.
+    pub keyboards: Vec<String>,
     /// Has to run also when no app plays or records, because sound goes from
-    /// hardware to hardware.
+    /// hardware or a synth to hardware.
     pub awake: bool,
 }
 
@@ -79,6 +82,8 @@ pub fn compile(
     let mut behind_modules = HashMap::new();
     let mut nodes_of: HashMap<&str, String> = HashMap::new();
     let mut in_use: BTreeSet<String> = BTreeSet::new();
+    let mut keyboards: Vec<String> = Vec::new();
+    let mut sources = BTreeSet::new();
     let own = own_names(patch);
     let through = effects.through.clone();
     for (id, block) in &patch.blocks {
@@ -114,6 +119,21 @@ pub fn compile(
         let main = main_node(id, block);
         let entry = code.entry();
         nodes_of.insert(id, main.clone());
+        if code.sounds_alone() {
+            sources.insert(main.clone());
+        }
+        if block.kind == MIDI_IN {
+            let wanted = keyboard_of(block);
+            let port = keyboards.iter().position(|k| k == wanted).unwrap_or(keyboards.len());
+            if port < KEYBOARD_PORTS {
+                if port == keyboards.len() {
+                    keyboards.push(wanted.into());
+                }
+                let from = format!("{id} keyboard {port}");
+                wiring.nodes.insert(from.clone(), Node { what: What::MidiIn { port }, params: vec![] });
+                wiring.edges.insert(format!("keys of {id}"), Edge { from: (from, 0), to: End::Midi(main.clone(), 0), may_lag: false });
+            }
+        }
         for (index, strip) in block.strips.iter().enumerate() {
             let Some(strip_kind) = &kind.strip else { break };
             let at = format!("strip.{}", strip.id);
@@ -154,32 +174,44 @@ pub fn compile(
         let what = What::Effect(effect(&main, &|| code.effect(&block.strips, &block.mixes)));
         wiring.nodes.insert(main, Node { what, params });
     }
+    // Each wireless channel with a sender and a receiver is a node: all of the
+    // former go into it, and all of the latter get what comes out.
+    let on_air = |sends: bool| -> BTreeSet<u32> {
+        let at = patch.cables.values().filter(|c| if sends { c.from.jack().is_some() } else { c.to.block().is_some() });
+        at.filter_map(|c| c.wireless).collect()
+    };
+    let air: BTreeSet<u32> = on_air(true).intersection(&on_air(false)).copied().collect();
+    for channel in &air {
+        let what = What::Effect(through.clone());
+        wiring.nodes.insert(air_node(*channel), Node { what, params: vec![] });
+    }
     for (id, cable) in &patch.cables {
+        let heard = cable.wireless.filter(|channel| air.contains(channel)).map(air_node);
+        if let (Some(air), Target::Jack(jack)) = (&heard, &cable.to) {
+            if let Some(to) = input(patch, kinds, &nodes_of, jack) {
+                wiring.edges.insert(cable_edge(id), Edge { from: (air.clone(), 0), to, may_lag: true });
+            }
+            continue;
+        }
         let Some(jack) = cable.from.jack().map(|jack| inner(patch, jack)) else { continue };
         let Some(from) = nodes_of.get(jack.0) else { continue };
         let Some((output, signal)) = port(patch, kinds, jack.0, jack.1) else { continue };
         let of_strip = path(jack.1).strip.and_then(|strip| behind_modules.get(&(jack.0, strip)));
         let from = (of_strip.unwrap_or(from).clone(), output);
         let to = match &cable.to {
-            Target::Loose(_) => {
-                // It leads nowhere, but shows what is in it.
-                if signal != Signal::Midi {
-                    wiring.taps.insert(cable_edge(id), from);
-                }
-                continue;
-            }
-            Target::Jack(jack) => {
-                let (block, text) = inner(patch, jack);
-                let place = path(text);
-                let Some(to) = nodes_of.get(block) else { continue };
-                match (port(patch, kinds, block, text), place.strip) {
-                    (None, _) => continue,
-                    (Some((input, Signal::Midi)), _) => End::Midi(to.clone(), input),
-                    (_, Some(strip)) if is_first(patch, kinds, block, place.name) => {
-                        End::Input(strip_node(block, &patch.blocks[block], strip), 0)
+            Target::Loose(_) => match heard {
+                Some(air) if signal != Signal::Midi => End::Input(air, 0),
+                _ => {
+                    // It leads nowhere, but shows what is in it.
+                    if signal != Signal::Midi {
+                        wiring.taps.insert(cable_edge(id), from);
                     }
-                    (Some((input, _)), _) => End::Input(to.clone(), input),
+                    continue;
                 }
+            },
+            Target::Jack(jack) => {
+                let Some(to) = input(patch, kinds, &nodes_of, jack) else { continue };
+                to
             }
             Target::Param { block, param } => {
                 let Some((node, index)) = param_place(patch, kinds, block, param) else { continue };
@@ -189,9 +221,9 @@ pub fn compile(
         wiring.edges.insert(cable_edge(id), Edge { from, to, may_lag: true });
     }
     effects.used.retain(|key, _| in_use.contains(key));
-    let awake = awake(&wiring, &endpoints);
+    let awake = awake(&wiring, &endpoints, &sources);
     let direct = direct(patch, &wiring, &endpoints);
-    Compiled { wiring, endpoints, titles, direct, awake }
+    Compiled { wiring, endpoints, titles, direct, keyboards, awake }
 }
 
 /// Where a single cable leads right from hardware to an app's sockets, or from
@@ -215,6 +247,20 @@ fn direct(patch: &Patch, wiring: &Wiring, endpoints: &BTreeMap<String, (BlockId,
         }
     }
     all
+}
+
+/// Where a cable into this jack ends in the wiring.
+fn input(patch: &Patch, kinds: &Kinds, nodes_of: &HashMap<&str, String>, jack: &Jack) -> Option<End> {
+    let (block, text) = inner(patch, jack);
+    let place = path(text);
+    let to = nodes_of.get(block)?;
+    Some(match (port(patch, kinds, block, text)?, place.strip) {
+        ((input, Signal::Midi), _) => End::Midi(to.clone(), input),
+        (_, Some(strip)) if is_first(patch, kinds, block, place.name) => {
+            End::Input(strip_node(block, &patch.blocks[block], strip), 0)
+        }
+        ((input, _), _) => End::Input(to.clone(), input),
+    })
 }
 
 /// The block and port that a jack really is. That of a group is a block in it.
@@ -249,6 +295,12 @@ pub fn sway(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Sway {
 /// What a cable is called in the wiring.
 pub fn cable_edge(cable: &str) -> String {
     format!("cable {cable}")
+}
+
+/// What a wireless channel is called in the wiring. No block's node is called
+/// like this, because no kind is a number.
+fn air_node(channel: u32) -> String {
+    format!("wireless {channel}")
 }
 
 /// What the level of a strip or a mix is called in the wiring.
@@ -291,6 +343,10 @@ fn module_node(id: &str, strip: &str, module: &Module) -> String {
 /// goes for the channels of a mix, and for where a strip goes in it.
 fn main_node(id: &str, block: &Block) -> String {
     let kind = &block.kind;
+    // With another keyboard it begins anew, so that no key of the one before stays down.
+    if kind == MIDI_IN {
+        return format!("{id} {kind} {}", keyboard_of(block));
+    }
     if block.strips.is_empty() && block.mixes.is_empty() {
         return format!("{id} {kind}");
     }
@@ -465,8 +521,9 @@ pub fn own_names(patch: &Patch) -> HashMap<&String, String> {
     names
 }
 
-/// Whether hardware that nobody else listens to is heard on other hardware.
-fn awake(wiring: &Wiring, endpoints: &BTreeMap<String, (BlockId, Endpoint)>) -> bool {
+/// Whether hardware that nobody else listens to, or something that sounds by
+/// itself, is heard on hardware.
+fn awake(wiring: &Wiring, endpoints: &BTreeMap<String, (BlockId, Endpoint)>, sources: &BTreeSet<String>) -> bool {
     let hardware = |node: &str, wanted: DeviceDirection| match endpoints.get(node) {
         Some((_, Endpoint::Hardware { direction, .. })) => *direction == wanted,
         _ => false,
@@ -481,7 +538,7 @@ fn awake(wiring: &Wiring, endpoints: &BTreeMap<String, (BlockId, Endpoint)>) -> 
             }
         }
     }
-    before.into_iter().any(|node| hardware(node, DeviceDirection::Input))
+    before.into_iter().any(|node| hardware(node, DeviceDirection::Input) || sources.contains(node))
 }
 
 /// Where the cables of a strip end, and the jacks of a group. Always neutral, so

@@ -7,9 +7,10 @@
 
 use crate::cards::{self, Found, Line};
 use crate::compile::Endpoint;
+use crate::midi::{self, KEYBOARD_PORTS, LET_GO};
 use crate::put_back::Note;
-use lp_graph::Renderer;
-use lp_protocol::{Card, Device, DeviceDirection, Settings};
+use lp_graph::{Midi, Renderer};
+use lp_protocol::{Card, Device, DeviceDirection, Keyboard, Settings};
 use pipewire as pw;
 use pw::link::LinkState;
 use pw::node::NodeState;
@@ -123,6 +124,9 @@ struct Engine {
     renderer: Renderer,
     ports_in: Vec<*mut c_void>,
     ports_out: Vec<*mut c_void>,
+    ports_midi: Vec<*mut c_void>,
+    /// A bit for each MIDI port that a keyboard has gone from, maybe with keys down.
+    let_go: Arc<AtomicU32>,
     inputs: Vec<*const f32>,
     outputs: Vec<*mut f32>,
     meter: Arc<Meter>,
@@ -141,6 +145,8 @@ impl Sound {
             renderer,
             ports_in: Vec::new(),
             ports_out: Vec::new(),
+            ports_midi: Vec::new(),
+            let_go: Arc::default(),
             inputs: Vec::new(),
             outputs: Vec::new(),
             meter: meter.clone(),
@@ -220,6 +226,10 @@ impl Simulation {
         vec![app(DeviceDirection::Input, "out"), app(DeviceDirection::Output, "in")]
     }
 
+    pub fn keyboards() -> Vec<Keyboard> {
+        vec![Keyboard { id: "simulated.keystep".into(), name: "KeyStep".into() }]
+    }
+
     pub fn devices() -> Vec<Device> {
         let device = |id: &str, name: &str, direction, channels, is_default| Device {
             id: id.into(),
@@ -254,6 +264,9 @@ struct Port {
     index: u32,
     monitor: bool,
     channel: String,
+    alias: String,
+    midi: bool,
+    physical: bool,
 }
 
 /// An object in PipeWire that exists because of us, and goes when this is dropped.
@@ -305,6 +318,10 @@ pub struct Audio {
     /// How often in a row something was refused.
     refusals: u32,
     wants: Vec<Want>,
+    /// For each of our MIDI ports, empty for any.
+    keyboards: Vec<String>,
+    /// The links from keyboards that there were.
+    fed: BTreeSet<(u32, u32)>,
     /// Runs also when no app plays or records.
     awake: bool,
     settings: Settings,
@@ -384,6 +401,8 @@ impl Audio {
             next_number: 1,
             refusals: 0,
             wants: Vec::new(),
+            keyboards: Vec::new(),
+            fed: BTreeSet::new(),
             awake: false,
             settings,
             clock: None,
@@ -559,12 +578,16 @@ impl Audio {
             return !self.links.contains_key(&(from, to));
         }
         let Some(node) = number("node.id") else { return false };
+        let midi = props.get("format.dsp").is_some_and(|f| f.contains("midi") || f.contains("UMP"));
         let port = Port {
             node,
             inwards: props.get("port.direction") == Some("in"),
             index: number("port.id").unwrap_or(0),
             monitor: props.get("port.monitor") == Some("true"),
             channel: props.get("audio.channel").or(props.get("port.name")).unwrap_or_default().into(),
+            alias: props.get("port.alias").unwrap_or_default().into(),
+            midi,
+            physical: props.get("port.physical") == Some("true"),
         };
         self.ports.insert(id, port);
         true
@@ -606,7 +629,7 @@ impl Audio {
         let class = self.prop(node, "media.class");
         let duplex = class == "Audio/Duplex" || !class.starts_with("Audio/");
         let inwards = direction == DeviceDirection::Output;
-        let fits = |p: &Port| p.node == node && p.inwards == inwards && !(duplex && p.monitor);
+        let fits = |p: &Port| p.node == node && !p.midi && p.inwards == inwards && !(duplex && p.monitor);
         let mut ports: Vec<_> = self.ports.iter().filter(|(_, p)| fits(p)).collect();
         ports.sort_by_key(|(_, port)| port.index);
         ports.into_iter().map(|(id, _)| *id).collect()
@@ -639,6 +662,40 @@ impl Audio {
         }
         list.sort_by(|a, b| (a.direction, &a.name, &a.id).cmp(&(b.direction, &b.name, &b.id)));
         list
+    }
+
+    /// Everything that keys can be played on, sorted by name.
+    pub fn list_keyboards(&self) -> Vec<Keyboard> {
+        let mut list: Vec<_> = self.ports.values().filter_map(|p| self.keyboard(p)).collect();
+        list.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        list.dedup();
+        list
+    }
+
+    /// All MIDI hardware is on one node of the session manager, with a port for each.
+    fn is_bridge(&self, port: &Port) -> bool {
+        self.prop(port.node, "media.class") == "Midi/Bridge"
+    }
+
+    /// What a port is as a keyboard: hardware, or an app that plays notes. The
+    /// system's own loop back to itself is none.
+    fn keyboard(&self, port: &Port) -> Option<Keyboard> {
+        if !port.midi || port.inwards || port.channel.is_empty() || port.channel.starts_with("Midi Through") {
+            return None;
+        }
+        if !self.is_bridge(port) {
+            let node = self.prop(port.node, "node.name");
+            let title = ["node.description", "node.name"].map(|key| self.prop(port.node, key)).into_iter().find(|n| !n.is_empty())?;
+            let alone = self.ports.values().filter(|p| p.node == port.node && p.midi && !p.inwards).count() == 1;
+            let name = if alone { title.into() } else { format!("{title} {}", port.channel) };
+            return Some(Keyboard { id: format!("{node}:{}", port.channel), name });
+        }
+        // Such as "Arturia KeyStep 32:Arturia KeyStep 32 MIDI 1".
+        let alias = if port.alias.is_empty() { &port.channel } else { &port.alias };
+        let (device, socket) = alias.split_once(':').unwrap_or((alias, ""));
+        let more = socket.trim().strip_prefix(device).unwrap_or(socket).trim();
+        let name = if more.is_empty() || more == "MIDI 1" { device.trim().into() } else { format!("{} {more}", device.trim()) };
+        Some(Keyboard { id: port.channel.clone(), name })
     }
 
     /// Real devices, never our own.
@@ -787,13 +844,14 @@ impl Audio {
 
     /// Of two wants for the same device of our own, the first decides its form.
     /// `awake`: also when no app plays or records.
-    pub fn want(&mut self, wants: Vec<Want>, awake: bool) -> Result<(), pw::Error> {
+    pub fn want(&mut self, wants: Vec<Want>, keyboards: Vec<String>, awake: bool) -> Result<(), pw::Error> {
         let mut needed = [0, 0];
         for want in &wants {
             let place = &mut needed[want.endpoint.direction() as usize];
             *place = (*place).max(want.first + want.endpoint.channels());
         }
         self.wants = wants;
+        self.keyboards = keyboards;
         if awake != self.awake {
             self.awake = awake;
             self.update_node();
@@ -1108,6 +1166,12 @@ impl Audio {
                 }
             }
         }
+        let sockets = self.midi_ports();
+        for (wish, &to) in self.keyboards.iter().zip(&sockets) {
+            // Any one that somebody can play on. What an app sends has to be picked.
+            let fits = |p: &Port| self.keyboard(p).is_some_and(|k| if wish.is_empty() { p.physical || self.is_bridge(p) } else { k.id == *wish });
+            wanted.extend(self.ports.iter().filter(|(_, p)| fits(p)).map(|(&from, _)| (from, to)));
+        }
         let renewed = if self.ready() { self.drop_stale() } else { BTreeMap::new() };
         for &link in &wanted {
             if !self.links.contains_key(&link) {
@@ -1139,6 +1203,27 @@ impl Audio {
             let old: Vec<u32> = if self.retired().is_none() { self.retiring_ports() } else { Vec::new() };
             self.links.retain(|link, _| wanted.contains(link) || old.contains(&link.0) || old.contains(&link.1));
         }
+        self.let_go();
+    }
+
+    /// Those of our node that keyboards are connected to, in order.
+    fn midi_ports(&self) -> Vec<u32> {
+        let Some(ours) = self.filter.as_ref().and_then(Filter::node) else { return Vec::new() };
+        let mut ports: Vec<_> = self.ports.iter().filter(|(_, p)| p.node == ours && p.midi && p.inwards).collect();
+        ports.sort_by_key(|(_, port)| port.index);
+        ports.into_iter().map(|(id, _)| *id).collect()
+    }
+
+    /// A keyboard that is unplugged can't say any more that its keys are up.
+    fn let_go(&mut self) {
+        let sockets = self.midi_ports();
+        let now: BTreeSet<_> = self.links.keys().filter(|link| sockets.contains(&link.1)).copied().collect();
+        for (_, to) in self.fed.difference(&now) {
+            if let (Some(place), Some(filter)) = (sockets.iter().position(|s| s == to), &self.filter) {
+                filter.let_go.fetch_or(1 << place, Relaxed);
+            }
+        }
+        self.fed = now;
     }
 
     /// Where links go round, PipeWire lets the last one of them wait a cycle, and
@@ -1431,9 +1516,12 @@ fn positions(channels: usize) -> &'static str {
 }
 
 const EPIPE: c_int = 32;
+const AUDIO: &str = "32 bit float mono audio";
+const MIDI: &str = "8 bit raw midi";
 
 /// Our node.
 struct Filter {
+    let_go: Arc<AtomicU32>,
     raw: ptr::NonNull<pw::sys::pw_filter>,
     hook: Box<libspa_sys::spa_hook>,
     inputs: usize,
@@ -1488,7 +1576,9 @@ impl Filter {
         let raw = unsafe { pw::sys::pw_filter_new(core.as_raw_ptr(), c"LivePatch".as_ptr(), props.into_raw()) };
         let raw = ptr::NonNull::new(raw).ok_or(pw::Error::CreationFailed)?;
         // SAFETY: zeroed is how a hook starts.
-        let mut filter = Self { raw, hook: Box::new(unsafe { std::mem::zeroed() }), inputs, outputs, _events: events, _data: data };
+        // SAFETY: the audio thread is not there yet, see below.
+        let let_go = unsafe { &*sound.0.get() }.let_go.clone();
+        let mut filter = Self { let_go, raw, hook: Box::new(unsafe { std::mem::zeroed() }), inputs, outputs, _events: events, _data: data };
         // SAFETY: hook, events and data stay where they are until the filter is destroyed.
         unsafe {
             let data = ptr::from_ref(&*filter._data).cast_mut().cast();
@@ -1497,8 +1587,9 @@ impl Filter {
         // SAFETY: the audio thread gets to it with `pw_filter_connect`, and the
         // filter before this one is gone.
         let engine = unsafe { &mut *sound.0.get() };
-        engine.ports_in = filter.ports(libspa_sys::SPA_DIRECTION_INPUT, "in", inputs)?;
-        engine.ports_out = filter.ports(libspa_sys::SPA_DIRECTION_OUTPUT, "out", outputs)?;
+        engine.ports_in = filter.ports(libspa_sys::SPA_DIRECTION_INPUT, "in", AUDIO, inputs)?;
+        engine.ports_midi = filter.ports(libspa_sys::SPA_DIRECTION_INPUT, "keyboard", MIDI, KEYBOARD_PORTS)?;
+        engine.ports_out = filter.ports(libspa_sys::SPA_DIRECTION_OUTPUT, "out", AUDIO, outputs)?;
         engine.inputs = vec![ptr::null(); inputs];
         engine.outputs = vec![ptr::null_mut(); outputs];
         let flags = pw::sys::pw_filter_flags_PW_FILTER_FLAG_RT_PROCESS;
@@ -1509,10 +1600,10 @@ impl Filter {
         Ok(filter)
     }
 
-    fn ports(&self, direction: u32, name: &str, count: usize) -> Result<Vec<*mut c_void>, pw::Error> {
+    fn ports(&self, direction: u32, name: &str, format: &str, count: usize) -> Result<Vec<*mut c_void>, pw::Error> {
         let port = |i| {
             let mut props = PropertiesBox::new();
-            props.insert("format.dsp", "32 bit float mono audio");
+            props.insert("format.dsp", format);
             props.insert("port.name", format!("{name}_{}", i + 1));
             // SAFETY: the filter exists, and the properties are given away.
             let port = unsafe {
@@ -1571,6 +1662,39 @@ unsafe extern "C" fn state_changed(data: *mut c_void, _: pw::sys::pw_filter_stat
     }
 }
 
+/// Hands on what was played on the keyboards in this cycle.
+///
+/// # Safety
+/// The ports are those of the filter that is in its `process`.
+unsafe fn listen(engine: &mut Engine, frames: u32) {
+    let gone = engine.let_go.swap(0, Relaxed);
+    for (place, &port) in engine.ports_midi.iter().enumerate() {
+        if gone & 1 << place != 0 {
+            LET_GO.into_iter().for_each(|bytes| engine.renderer.midi_arrives(place, Midi { at: 0, bytes }));
+        }
+        // SAFETY: null, or a buffer that is ours until it is given back, with
+        // one block of data that is mapped.
+        unsafe {
+            let buffer = pw::sys::pw_filter_dequeue_buffer(port);
+            let Some(held) = buffer.as_ref().and_then(|b| b.buffer.as_ref()) else { continue };
+            if held.n_datas > 0
+                && let Some(data) = held.datas.as_ref()
+                && let Some(chunk) = data.chunk.as_ref()
+                && !data.data.is_null()
+            {
+                let start = chunk.offset.min(data.maxsize);
+                let size = chunk.size.min(data.maxsize - start);
+                let bytes = std::slice::from_raw_parts(data.data.cast::<u8>().add(start as usize), size as usize);
+                midi::read(bytes, |message| {
+                    let at = message.at.min(frames - 1);
+                    engine.renderer.midi_arrives(place, Midi { at, ..message });
+                });
+            }
+            pw::sys::pw_filter_queue_buffer(port, buffer);
+        }
+    }
+}
+
 /// One cycle, on PipeWire's realtime thread. Allocates nothing and waits for nothing.
 unsafe extern "C" fn process(data: *mut c_void, position: *mut libspa_sys::spa_io_position) {
     // SAFETY: given by PipeWire for this call.
@@ -1591,6 +1715,7 @@ unsafe extern "C" fn process(data: *mut c_void, position: *mut libspa_sys::spa_i
         for (to, &port) in engine.outputs.iter_mut().zip(&engine.ports_out) {
             *to = pw::sys::pw_filter_get_dsp_buffer(port, frames).cast();
         }
+        listen(engine, frames);
         engine.renderer.process(frames as usize, rate, &engine.inputs, &engine.outputs);
     }
     let meter = &engine.meter;
