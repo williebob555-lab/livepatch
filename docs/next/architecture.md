@@ -98,6 +98,13 @@ generates its controls from it. Values travel in the parameter's own unit, and
   `group-out` and the same for MIDI), so they have a place and a name there. A
   group computes nothing. A CV cable may go from anywhere right to a parameter
   inside, but a jack is only reached from its own level.
+- **A custom block is not its body.** What it is: the blocks inside it, its
+  portals, and what its controls are for (`look.board`, under the names `k1`…,
+  `s1`… and `pedal`). What it wears is a skin (`look.skin`, `bench/src/skins.ts`):
+  where the screen, the jacks and the controls are. The Pod Go is the first. A
+  portal's `look.port` is only the jack it would like; a skin without that one
+  gives it another. So the skin can change and nothing inside does. Keep anything
+  that belongs to one skin alone out of the patch and out of `unit.ts`.
 - **Feedback is allowed.** In every circle one cable arrives 32 frames late
   (`LOOP_DELAY`), whatever the buffer size, so a patch sounds the same on every
   machine. `layout` says which one (`lags`). What goes round is held below +12 dB

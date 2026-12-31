@@ -8,7 +8,7 @@ export interface Control {
   id: string;
   /** Moves together with everything else of the same part. */
   part?: string;
-  type: 'knob' | 'fader' | 'key' | 'foot';
+  type: 'knob' | 'fader' | 'key' | 'foot' | 'pedal';
   x: number;
   y: number;
   /** Radius of a knob, or half the width of a key. */
@@ -17,7 +17,7 @@ export interface Control {
   length: number;
   /** Where it stands, 0 to 1. */
   value: number;
-  /** Colour of a key that is on, or of what is white in its model. */
+  /** Colour of a key that is on, of what is white in its model, or of the light around a footswitch that has one. */
   lit?: Rgb;
   /** One of the form's own parts, instead of the usual one of its type. */
   model?: string;
@@ -38,6 +38,10 @@ export interface Socket {
   output: boolean;
   /** Above the bench, in millimetres, if not the usual `JACK`. */
   high?: number;
+  /** Lettering at a jack in the back, the colour of what goes through it, and whether nothing uses it yet. */
+  title?: string;
+  color?: Rgb;
+  free?: boolean;
   /** From the jack back to where the face begins. The rest is a short neck. */
   neck?: number;
   /** Channels, where they are known: 1 is mono, 2 is stereo. */
@@ -101,6 +105,8 @@ export interface Gear {
   panes?: { x: number; y: number; w: number; h: number }[];
   /** Parts of the form that nobody turns, such as a coloured plate below a name. */
   plates?: { model: string; x: number; y: number; color: Rgb }[];
+  /** A glass with a workspace behind it. */
+  screen?: { x: number; y: number; w: number; h: number };
 }
 export interface Plug {
   x: number;

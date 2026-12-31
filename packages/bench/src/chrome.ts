@@ -2,6 +2,7 @@
 import { LOOKS } from '@livepatch/gear';
 import { KINDS } from './gear.ts';
 import { MIXER_STYLE } from './mixer.ts';
+import { isPortal } from './unit.ts';
 import { STYLE } from './style.ts';
 
 type Child = Node | string;
@@ -22,23 +23,36 @@ export class Chrome {
   readonly fit = el('button', { textContent: 'Show all', title: 'F' });
   readonly start = el('button', { className: 'lp-main', textContent: 'Play my apps through the 828' });
   readonly root: HTMLDivElement;
+  private readonly way = el('nav', { className: 'lp-way', hidden: true, ariaLabel: 'Where you are' });
   private readonly status = el('div', { className: 'lp-status' });
   private readonly said = el('div', { className: 'lp-say', hidden: true, role: 'status' });
   private readonly empty: HTMLDivElement;
   private pop: HTMLElement | null = null;
   private quiet = 0;
   private closed: (() => void) | null = null;
+  private inside = false;
 
   constructor(host: HTMLElement, private readonly add: (kind: string, at?: { x: number; y: number }) => void, bar: boolean) {
     const more = el('button', { className: 'lp-main', textContent: '+ Add block', title: 'A' });
     more.onclick = () => this.blocks();
     this.empty = el('div', { className: 'lp-empty', hidden: true }, el('p', { textContent: 'The bench is empty. While LivePatch is on, apps are only heard through a cable to an output.' }), this.start);
-    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.status)] : []), this.empty, this.said);
+    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.way, this.status)] : [this.way]), this.empty, this.said);
     host.append(this.root);
   }
   tell(text: string, bad: boolean): void {
     if (this.status.textContent !== text) this.status.textContent = this.status.title = text;
     this.status.classList.toggle('lp-bad', bad);
+  }
+  /** The levels from the bench to where one is. A click on one goes there. */
+  where(way: { name: string; go(): void }[]): void {
+    this.way.hidden = !way.length;
+    this.inside = way.length > 0;
+    this.way.replaceChildren(...way.map(({ name, go }, i) => {
+      if (i === way.length - 1) return el('strong', { textContent: name });
+      const button = el('button', { textContent: name, title: i === way.length - 2 ? 'Esc' : '' });
+      button.onclick = go;
+      return button;
+    }));
   }
   bare(is: boolean): void {
     this.empty.hidden = !is;
@@ -76,7 +90,7 @@ export class Chrome {
   /** The eight blocks. A click puts one in the middle, and a drag puts it where it is let go. */
   blocks(): void {
     if (this.pop?.classList.contains('lp-add')) return this.hide();
-    const list = Object.entries(KINDS).map(([kind, { title, about, look }]) => {
+    const list = Object.entries(KINDS).filter(([kind]) => this.inside || !isPortal(kind)).map(([kind, { title, about, look }]) => {
       const mark = el('i');
       mark.style.background = LOOKS[look].body;
       const button = el('button', {}, mark, el('span', {}, title, el('small', { textContent: about })));

@@ -1,11 +1,16 @@
 /* What each block looks like. Everything about its controls comes from the core's catalog. */
-import { dress, edge, formOf, FADER, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Rgb, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
+import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
 import { toTravel, type Block, type Device, type Edit, type Param, type Source, type Target } from '@livepatch/protocol';
 import type { Room } from './block-settings.ts';
 import type { Mirror } from './core.ts';
 import { buildMixer, mixerSettings } from './mixer.ts';
+import { POD_GO } from './pod-go.ts';
+import { SKINS, skinOf } from './skins.ts';
+import { buildPortal, buildUnit, isUnit } from './unit.ts';
 
-/** The eight blocks, in the order of the list to add from. */
+SKINS.set(POD_GO.id, POD_GO);
+
+/** The blocks, in the order of the list to add from. */
 export interface Kind {
   title: string;
   about: string;
@@ -26,6 +31,9 @@ export const KINDS: Record<string, Kind> = {
   eq: { title: 'EQ', about: 'Low cut, low, mid and high', look: 'orange', group: 'Effects', also: 'equalizer tone filter bass treble' },
   compressor: { title: 'Compressor', about: 'Evens out loud and quiet', look: 'blue', group: 'Effects', also: 'dynamics loudness squash' },
   'noise-gate': { title: 'Noise Gate', about: 'Silence between the words', look: 'red', group: 'Effects', also: 'dynamics noise silence expander' },
+  group: { title: 'Custom Block', about: 'A workspace of its own, in a Pod Go', look: 'black', group: 'Custom', also: 'pod go pedalboard group custom block nested multi effects floor unit skin', build: (p, id, b, m) => buildUnit(p, id, b, m, saying(p)) },
+  'group-in': { title: 'Portal In', about: 'Inside a custom block: one of its jacks', look: 'rack', group: 'Custom', also: 'group input jack effects return', build: (p, id, b, m) => buildPortal(p, id, b, m, saying(p)) },
+  'group-out': { title: 'Portal Out', about: 'Inside a custom block: one of its jacks', look: 'rack', group: 'Custom', also: 'group output jack effects send main', build: (p, id, b, m) => buildPortal(p, id, b, m, saying(p)) },
 };
 export const isHardware = (kind: string) => kind === 'hardware-in' || kind === 'hardware-out';
 /** The 828 on the bench is one block of the core for each of its jacks. `unit` holds them together. */
@@ -92,11 +100,17 @@ export function nameOf(m: Mirror, p: Piece, { block, strip, mix, title, label }:
 
 /** What a control does, besides how it looks. */
 export type Action =
-  | { does: 'param'; block: string; param: string; spec: Param }
+  /** Turns this parameter, and others along with it. */
+  | { does: 'param'; block: string; param: string; spec: Param; also?: { block: string; param: string; spec: Param }[] }
   /** Opens the settings of the piece, for the 828 at this jack. */
   | { does: 'settings'; block?: string }
   /** Changes what the piece shows, and nothing in the patch. */
-  | { does: 'view'; go(): void };
+  | { does: 'view'; go(): void }
+  /** On a unit: go inside, choose what one control is for or look at all of them, and other knobs under the screen. */
+  | { does: 'enter' }
+  | { does: 'ties' }
+  | { does: 'tie'; key: string }
+  | { does: 'page'; by: number };
 export interface Piece extends Gear {
   kind: string;
   blocks: string[];
@@ -180,7 +194,7 @@ export function wideOf(m: Mirror, jack: string): number | undefined {
   if (b.kind === 'hardware-in' || b.kind === 'hardware-out') return channelsOf(b).length || undefined;
   const mix = b.mixes?.find((q) => port === `mix.${q.id}/out`);
   if (mix) return mix.channels;
-  const strip = b.kind === 'mixer' ? port : null;
+  const strip = b.kind === 'mixer' || isUnit(b.kind) ? port : null;
   const at = (q: Source | Target) => 'port' in q && q.block === id && (strip === null || q.port === strip);
   const cables = Object.entries(m.patch.cables);
   const into = cables.filter(([, c]) => at(c.to));
@@ -206,7 +220,8 @@ export function piece(m: Mirror, id: string, blocks: [string, Block][]): Piece {
   const list = [...blocks];
   list.sort((a, b) => row(a[1]) - row(b[1]) || (a[0] < b[0] ? -1 : 1));
   const [first, b] = list[0]!;
-  const { look, title } = KINDS[b.kind]!;
+  const { title } = KINDS[b.kind]!;
+  const look = isUnit(b.kind) ? skinOf(b).look : KINDS[b.kind]!.look;
   const style = lookOf(b).style ?? {};
   const p: Piece = {
     id, kind: b.kind, look: style.color ? dress(style.color, LOOKS[look].metal) : LOOKS[look], form: 'pedal', x: Math.round(b.at.x), y: Math.round(b.at.y), w: 200, h: 260,
@@ -322,6 +337,9 @@ function finish(p: Piece): void {
 }
 export const word = (p: Piece, text: string, x: number, y: number, size: number, more: Partial<Word> = {}): Word => ({ text, x, y, size, color: p.look.ink, ...more });
 export const socket = (id: string, x: number, y: number, dx: number, dy: number, output: boolean): Socket => ({ id, x, y, dx, dy, output });
+/** Puts words on a face of its own: as large as there is room for. */
+const saying = (p: Piece) => (text: string, x: number, y: number, size: number, { heavy = false, most = 300, ...more }: Partial<Word> & { heavy?: boolean; most?: number } = {}) =>
+  void p.words.push(fitted(word(p, text, x, y, size, { ...(heavy ? { font: 'heavy' as const } : {}), ...more }), most, size * 0.8));
 /** The block's own name, large. What kind it is stands above it, if the name does not say so. */
 export function heading(p: Piece, block: string, name: string, title: string, x: number, y: number, most: number, size: number): void {
   p.names.set('name', { block });
