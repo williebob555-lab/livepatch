@@ -41,6 +41,8 @@ const SPREAD = 0.6;
 const REACH = [45, 95, 180, 310, 520];
 const COST = { angle: 55, behind: 1.6, free: 90, hit: 2500, loop: 1500, wall: 700 };
 
+/** The metal of a loose plug, beyond the place where it is. */
+export const PIN = 60;
 /** The line through a plug, from the jack to where the cable begins. */
 export function limb(e: End, turn: Turn): Path {
   if (e.front) return [[e.x, e.y]];

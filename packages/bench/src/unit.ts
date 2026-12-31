@@ -88,7 +88,7 @@ export function darkJack(m: Mirror, jack: string): { unit: string; port: string;
   return port ? { unit, port: port.id, kind: port.output ? 'group-out' : 'group-in' } : null;
 }
 /** The portals that go when these cables are pulled: nothing else is plugged into them, inside or outside. */
-export function idle(m: Mirror, pulled: string[], staying: string[] = []): Edit[] {
+export function idle(m: Pick<Mirror, 'patch'>, pulled: string[], staying: string[] = []): Edit[] {
   const gone = new Set(pulled);
   const ends = (id: string) => {
     const c = m.patch.cables[id];

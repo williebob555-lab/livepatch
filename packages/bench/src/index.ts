@@ -1,11 +1,11 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
-import { formOf, Glass, GRID, CAP, inside, lift, PACK, Page, Paint, seatOf, Stage, rgb, type CableShape, type Mark, type Meter, type Path, type Plug, type Socket, type Text, type View } from '@livepatch/gear';
+import { formOf, Glass, GRID, CAP, inside, lift, PACK, PLUG, Page, Paint, seatOf, Stage, rgb, type CableShape, type Mark, type Meter, type Path, type Plug, type Socket, type Text, type View } from '@livepatch/gear';
 import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Jack, type Loose, type Source, type Target } from '@livepatch/protocol';
 import { Calm } from './calm.ts';
 import { Chrome, el, type Item } from './chrome.ts';
 import { fresh, nextJack, unused } from './blocks.ts';
 import { behind as beyond, channelsOnAir, isPack, nextChannel, packPiece, put as plugPack, WIRELESS, wirelessPanel } from './wireless.ts';
-import { condition, Mirror, newId } from './core.ts';
+import { condition, type Lifted, Mirror, newId } from './core.ts';
 import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
 import { hasRows, isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Hold, type Piece } from './gear.ts';
@@ -16,7 +16,7 @@ import { freePlace, onRack, rackPlace } from './rack.ts';
 import { scenesOf } from './scenes.ts';
 import { typed } from './typed.ts';
 import { Motors } from './motors.ts';
-import { Lay, limb, type Box, type Strand } from './lie.ts';
+import { Lay, limb, PIN, type Box, type Strand } from './lie.ts';
 import { load } from './fonts.ts';
 import { SKINS, skinOf, type Skin } from './skins.ts';
 import { choices, darkJack, freshPortal, idle, isPortal, isUnit, placesOf, portalPlace, portalsOf, retied, seat, signalOf, targetName, tie, tiesOf, turnPage, wear } from './unit.ts';
@@ -40,16 +40,21 @@ interface Point {
   x: number;
   y: number;
 }
+/** A plug or a module that has left its jack while it is in the hand, and the patch before that. */
+interface Pulled {
+  lifted: Lifted;
+  from: Pick<Mirror, 'patch'>;
+}
 type Hand =
   | { type: 'pan'; last: Point; button: number }
   /** `rest` moves along with the piece that was grabbed. */
-  | { type: 'gear'; piece: Piece; off: Point; rest: { piece: Piece; by: Point }[]; into?: string | null }
+  | { type: 'gear'; piece: Piece; off: Point; rest: { piece: Piece; by: Point }[]; into?: string | null; pulled?: Pulled }
   /** Draws a box around what is to be picked, besides what was picked `before`. */
   | { type: 'box'; from: Point; to: Point; before: Set<string> }
   | { type: 'value'; piece: string; action: Extract<Action, { does: 'param' }>; control: string; travel: number; long: number; last: Point; was: Edit[] }
   /** A place on a screen. `x` and `y` are where it would be without an end to its way, as in `Grip.at`. */
   | { type: 'grip'; piece: string; held: Hold; x: number; y: number; last: Point; was: Edit[] }
-  | { type: 'cable'; id: string; wire: Wire; side: Side; at: Point; fresh: boolean; target: string | null }
+  | { type: 'cable'; id: string; wire: Wire; side: Side; at: Point; fresh: boolean; target: string | null; pulled?: Pulled; was?: Wire }
   | { type: 'press'; go(): void };
 type Under =
   | { on: 'plug'; id: string; side: Side }
@@ -488,7 +493,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** A jack as what a module stands on. */
   const onto = (jack: string) => {
     const { piece: q, socket: s } = sockets.get(jack)!;
-    return { end: { x: q.x + s.x, y: q.y + s.y, dx: s.dx, dy: s.dy, ...(s.front ? { front: true } : {}) }, output: s.output };
+    return { end: { x: q.x + s.x, y: q.y + s.y, dx: s.dx, dy: s.dy, ...(s.front ? { front: true } : {}) }, output: s.output, wide: s.wide };
   };
   /** The jack that a module in the hand would go into. Each takes one. */
   function packJack(p: Piece, self: string | null): string | null {
@@ -694,6 +699,21 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const { piece: p, rest } = hand;
       const at = free(p, p.x, p.y, ROOM, rest.map(({ piece, by }) => ({ ...piece, x: p.x + by.x, y: p.y + by.y })));
       for (const q of [{ piece: p, by: { x: 0, y: 0 } }, ...rest]) all.push({ kind: 'ring', x: at.x + q.by.x, y: at.y + q.by.y, w: q.piece.w, h: q.piece.h, r: 2, color: WHITE, line: 1.6 });
+    }
+    if (picked?.on === 'cable' && !hand && wires.has(picked.id)) {
+      const wire = wires.get(picked.id)!;
+      for (const side of ['from', 'to'] as const) {
+        const spot = wire[side];
+        const e = end(picked.id, side);
+        if (e.front) {
+          if ('jack' in spot) ring(spot.jack, 1.6);
+          continue;
+        }
+        const line = 'jack' in spot ? limb(e, layer.turn(spot.jack)).slice(-2) : shank(e);
+        const [[ax, ay], [bx, by]] = line as [[number, number], [number, number]];
+        const w = Math.hypot(bx - ax, by - ay) + 10;
+        all.push({ kind: 'ring', x: (ax + bx - w) / 2, y: (ay + by) / 2 - 20, w, h: 40, r: 10, color: WHITE, line: 1.6, turn: Math.atan2(by - ay, bx - ax) });
+      }
     }
     // All that are on the channel of the module under the pointer, or of the picked one.
     const about = !hand && [hover, picked].find((u) => u?.on === 'gear' && isPack(u.piece));
@@ -1202,15 +1222,15 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     survey();
     choose([first, ...rest].map((p) => p.id));
   }
-  function removeAll(those: Piece[]): void {
+  function removeAll(those: Piece[], pulled?: Pulled): void {
     if (!those.length) return;
     picked = hover = null;
     many = new Set();
     const gone = new Set(those.flatMap((p) => p.blocks));
-    const pulled = Object.entries(mirror.patch.cables).flatMap(([id, c]) => ([c.from, c.to].some((e) => 'block' in e && gone.has(e.block)) ? [id] : []));
+    const cut = Object.entries(mirror.patch.cables).flatMap(([id, c]) => ([c.from, c.to].some((e) => 'block' in e && gone.has(e.block)) ? [id] : []));
     const packs = those.filter(isPack).map((p) => p.id);
-    const portals = idle(mirror, [...new Set([...pulled, ...packs])]).filter((e) => e.edit === 'removeBlock' && !gone.has(e.id) && !gone.has(mirror.patch.blocks[e.id]!.within ?? ''));
-    void mirror.edit([...packs.map((id): Edit => ({ edit: 'removeCable', id })), ...[...gone].map((id): Edit => ({ edit: 'removeBlock', id })), ...portals]);
+    const portals = idle(pulled?.from ?? mirror, [...new Set([...cut, ...packs])]).filter((e) => e.edit === 'removeBlock' && !gone.has(e.id) && !gone.has(mirror.patch.blocks[e.id]!.within ?? ''));
+    void mirror.finish(pulled?.lifted, [...packs.map((id): Edit => ({ edit: 'removeCable', id })), ...[...gone].map((id): Edit => ({ edit: 'removeBlock', id })), ...portals]);
     touch('marks', 'cables');
   }
   async function add(kind: string, at?: Point): Promise<void> {
@@ -1283,14 +1303,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     return at;
   }
   /** Plugs a module in, or lays it down. */
-  async function plugModule(id: string, spot: Spot): Promise<void> {
+  async function plugModule(id: string, spot: Spot, pulled?: Pulled): Promise<void> {
     const more: Edit[] = [];
     const to = settle(spot, more);
     const output = 'jack' in spot && !!sockets.get(spot.jack)?.socket.output;
     const isNew = !mirror.patch.cables[id];
     landing.set(id, spot);
     touch('gear', 'cables');
-    await mirror.edit([...more, ...plugPack(mirror, id, to, output), ...(isNew ? [] : idle(mirror, [id], 'port' in to ? [to.port] : []))]);
+    await mirror.finish(pulled?.lifted, [...more, ...plugPack(mirror, id, to, output, !!pulled), ...(isNew ? [] : idle(pulled?.from ?? mirror, [id], 'port' in to ? [to.port] : []))]);
     if (landing.get(id) === spot) landing.delete(id);
     touch('gear', 'cables');
     if (isNew) pick(id);
@@ -1471,7 +1491,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
 
   // ------------------------------------------------------ under the pointer
-  function under(p: Point): Under | null {
+  /** A loose plug from the tip of its metal to where the cable begins. */
+  const shank = (e: End): Path => [[e.x - e.dx * PIN, e.y - e.dy * PIN], [e.x + e.dx * PLUG, e.y + e.dy * PLUG]];
+  /** What is in a jack comes first there. With `another` a further cable begins at a jack that has one. */
+  function under(p: Point, another = false): Under | null {
     const near = Math.max(18, 9 / view.scale);
     let best: Under | null = null;
     let least = near;
@@ -1479,22 +1502,23 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       for (const side of ['from', 'to'] as const) {
         const e = end(id, side);
         const far = (p.x - e.x) * e.dx + (p.y - e.y) * e.dy;
-        // On the gear, right beside a plug, begins another cable from the same jack.
-        if (far < 0 && 'jack' in wires.get(id)![side]) continue;
         const spot = wires.get(id)![side];
+        // Right beside a plug is the gear itself.
+        if ('jack' in spot && (another || far < -10)) continue;
         if (e.front) {
-          // A plug in a face is small, and around it begins another cable from the same jack.
           const d = Math.hypot(p.x - e.x, p.y - e.y);
-          if (d < 9 && d < least) [best, least] = [{ on: 'plug', id, side }, d];
+          if (d < 15 && d < least) [best, least] = [{ on: 'plug', id, side }, d];
           continue;
         }
-        const d = off(limb(e, 'jack' in spot ? layer.turn(spot.jack) : 0), p);
+        const d = off('jack' in spot ? limb(e, layer.turn(spot.jack)) : shank(e), p);
         // With several cables in one jack it takes the newest.
         if (d <= least) [best, least] = [{ on: 'plug', id, side }, d];
       }
     }
     if (best) return best;
+    const taken = new Set(another ? [] : [...wires.values()].flatMap((w) => [w.from, w.to]).flatMap((s) => ('jack' in s ? [s.jack] : [])));
     for (const [jack, { piece, socket, pack }] of sockets) {
+      if (taken.has(jack)) continue;
       if (socket.front) {
         if (!pack && Math.hypot(p.x - piece.x - socket.x, p.y - piece.y - socket.y + up(piece, socket.x, socket.y)) < 15) return { on: 'socket', jack, socket };
         continue;
@@ -1506,6 +1530,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     for (let i = list.length - 1; i >= 0; i--) {
       const q = list[i]!;
+      // A module can be taken by the metal of its plug too.
+      if (q.form === 'pack' && q.pack) {
+        const { dx, dy, way } = q.pack;
+        const root = { x: q.x + (dx > 0 ? 0 : dx ? q.w : q.w / 2), y: q.y + (dy > 0 ? 0 : dy ? q.h : q.h / 2) };
+        const out = (root.x - p.x) * dx + (root.y - p.y) * dy;
+        if (out >= 0 && out < (way ? PACK.gap - 4 : PACK.plug) && Math.abs((p.x - root.x) * dy + (p.y - root.y) * dx) < 14) return { on: 'gear', piece: q };
+      }
       const x = p.x - q.x;
       const low = p.y - q.y;
       const y = low + lift(formOf(q).high, view.lean);
@@ -1590,15 +1621,17 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const on = <K extends keyof HTMLElementEventMap>(name: K, f: (e: HTMLElementEventMap[K]) => void, options: AddEventListenerOptions = {}) => canvas.addEventListener(name, f, { ...options, signal });
   /** Where the press began. It counts as a drag only a little away from there. */
   let pressed: { at: Point; under: Under | null; moved: boolean; id: number } | null = null;
+  let pointer = 1;
 
   on('pointerdown', (e) => {
     if (pressed || trip) return;
+    pointer = e.pointerId;
     chrome.hide();
     canvas.focus();
     mouse = here(e);
     const at = bench(mouse);
     survey();
-    const u = under(at);
+    const u = under(at, e.shiftKey);
     pressed = { at: mouse, under: u, moved: false, id: e.pointerId };
     canvas.setPointerCapture(e.pointerId);
     if (e.button !== 0 || (!u && e.pointerType === 'touch')) hand = { type: 'pan', last: mouse, button: e.button };
@@ -1634,7 +1667,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (pressed && e.pointerId !== pressed.id) return;
     const at = bench(mouse);
     if (!pressed) {
-      const u = under(at);
+      const u = under(at, e.shiftKey);
       const type = u?.on === 'control' ? control(u)?.type : null;
       canvas.style.cursor = !u ? 'default' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? 'move' : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
       if (!same(u, hover)) {
@@ -1650,7 +1683,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (!hand && u?.on === 'plug') {
         const wire = { ...wires.get(u.id)! };
         wire[u.side] = at;
-        hand = { type: 'cable', id: u.id, wire, side: u.side, at, fresh: false, target: null };
+        hand = { type: 'cable', id: u.id, wire, side: u.side, at, fresh: false, target: null, was: wires.get(u.id)!, pulled: pullOut(u.id, u.side, at) };
       } else if (!hand && u?.on === 'socket') {
         const side: Side = u.socket.output ? 'to' : 'from';
         const wire = { from: { jack: u.jack }, to: { jack: u.jack } } as Wire;
@@ -1675,6 +1708,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       // A module turns when it leaves its jack, so it hangs by its middle.
       const off = isPack(hand.piece) ? { x: lying.w / 2, y: lying.h / 2 } : hand.off;
       hand.piece = { ...hand.piece, x: at.x - off.x, y: at.y - off.y };
+      if (isPack(hand.piece) && hand.piece.pack!.way && !hand.pulled) hand.pulled = pullModule(hand.piece);
       if (isPack(hand.piece)) hand.into = inBay(e) ? null : packJack({ ...hand.piece, ...lying }, hand.piece.id);
       give(inBay(e) ? hand.piece : null);
       rack = onRack() !== e.ctrlKey;
@@ -1701,6 +1735,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       touch('cables');
     }
   });
+  const pulling = (edits: Edit[]): Pulled => ({ from: { patch: mirror.patch }, lifted: mirror.lift(edits) });
+  /** The sound stops when a plug leaves its jack, not when it is put down. A cable with its other end loose carries none anyway. */
+  function pullOut(id: string, side: Side, at: Point): Pulled | undefined {
+    const wire = wires.get(id)!;
+    if (isNet(wire)) return pulling(pull(mirror, strands(mirror, id)));
+    const c = mirror.patch.cables[id];
+    if (!c || !('jack' in wire.from) || !('jack' in wire.to)) return undefined;
+    return pulling([{ edit: 'replug', id, from: c.from, to: c.to, [side]: settle(at, []) }]);
+  }
+  const pullModule = (p: Piece): Pulled => pulling(plugPack(mirror, p.id, settle({ x: Math.round(p.x), y: Math.round(p.y) }, []) as Loose, false));
   /** A module that is not on a jack lies across. */
   const lying = { w: PACK.long, h: PACK.wide };
   function jackNear(p: Point, side: Side): string | null {
@@ -1749,8 +1793,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         picked = u;
         packPanel(h.piece.id);
       }
-    } else if (h?.type === 'gear' && returning) removeAll([h.piece, ...h.rest.map((q) => q.piece)]);
-    else if (h?.type === 'gear' && isPack(h.piece)) void plugModule(h.piece.id, h.into ? { jack: h.into } : bare(h.piece));
+    } else if (h?.type === 'gear' && returning) removeAll([h.piece, ...h.rest.map((q) => q.piece)], h.pulled);
+    else if (h?.type === 'gear' && isPack(h.piece)) void plugModule(h.piece.id, h.into ? { jack: h.into } : bare(h.piece), h.pulled);
     else if (h?.type === 'gear') {
       rack = onRack() !== e.ctrlKey;
       void drop(h.piece, h.rest);
@@ -1770,7 +1814,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       mirror.hold(h.was);
       void mirror.release();
     }
+    if (h?.type === 'cable' && h.pulled && h.was) void restore(h.id, h.was, h.pulled);
+    if (h?.type === 'gear' && h.pulled) void mirror.putBack(h.pulled.lifted);
     touch('gear', 'cables', 'marks');
+  }
+  /** Shows a cable where it was, until the core has put it back there. */
+  async function restore(id: string, was: Wire, pulled: Pulled): Promise<void> {
+    rewired.set(id, was);
+    await mirror.putBack(pulled.lifted);
+    if (rewired.get(id) === was) rewired.delete(id);
+    touch('cables', 'gear');
   }
   on('pointercancel', cancel);
   on('pointerleave', () => {
@@ -1803,36 +1856,48 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** Plugs in a network cable, or pulls it. It does not lie about loose. */
   async function network(h: Extract<Hand, { type: 'cable' }>): Promise<void> {
-    if (!h.target) return h.fresh ? undefined : remove({ on: 'cable', id: h.id });
+    if (!h.target) return void (h.pulled && (await mirror.finish(h.pulled.lifted, [])));
     const wire: Wire = { ...h.wire, [h.side]: { jack: h.target } };
     const ends = [wire.from, wire.to].map((s) => ('jack' in s ? s.jack.slice(0, s.jack.lastIndexOf(':')) : ''));
     const [unit, mixer] = mirror.patch.blocks[ends[1]!]?.kind === 'mixer' ? ends : ends.reverse();
-    // In the same two jacks as before, it only takes along what is not there yet.
-    const old = h.fresh || h.id === `net ${unit} ${mixer}` ? [] : strands(mirror, h.id);
-    const way = overNetwork(mirror, channelsIn(mirror, unit!), mixer!, new Set(old));
-    if (!way) return chrome.say(mirror.patch.blocks[unit!]?.kind === 'app-out' ? 'This mixer has no room for so many mixes.' : 'This mixer has no room for so many channels.');
-    if (!way.edits.length && !old.length) return h.fresh ? chrome.say('These two are already connected.') : undefined;
+    if (h.pulled) {
+      const back = h.id === `net ${unit} ${mixer}`;
+      if (back) await restore(h.id, h.was!, h.pulled);
+      // What it leaves has to be gone here before it goes elsewhere.
+      else await h.pulled.lifted;
+    }
+    const way = overNetwork(mirror, channelsIn(mirror, unit!), mixer!, new Set());
+    if (!way) {
+      chrome.say(mirror.patch.blocks[unit!]?.kind === 'app-out' ? 'This mixer has no room for so many mixes.' : 'This mixer has no room for so many channels.');
+      return h.pulled && h.id !== `net ${unit} ${mixer}` ? restore(h.id, h.was!, h.pulled) : undefined;
+    }
+    // In the same two jacks as before, it only takes along what was not there yet.
+    const moved = h.pulled && h.id !== `net ${unit} ${mixer}` ? h.pulled.lifted : null;
+    if (!way.edits.length && !moved) return h.fresh ? chrome.say('These two are already connected.') : undefined;
     if (!h.fresh) rewired.set(h.id, wire);
-    await mirror.edit([...pull(mirror, old), ...way.edits, ...makeWay(mixer!, [[mixer!, way.then]])]);
+    await mirror.finish(moved, [...way.edits, ...makeWay(mixer!, [[mixer!, way.then]])]);
     if (rewired.get(h.id) === wire) rewired.delete(h.id);
     touch('cables', 'gear');
   }
   async function plugIn(h: Extract<Hand, { type: 'cable' }>): Promise<void> {
     if (isNet(h.wire)) return network(h);
-    const far = place(h.wire[other(h.side)]);
-    // Let go right where it began: nothing was meant.
-    if (!h.target && h.fresh && Math.hypot(h.at.x - far.x, h.at.y - far.y) < 60) return;
+    // A new cable that reaches no jack is not kept.
+    if (!h.target && h.fresh) return;
     const spot: Spot = h.target ? { jack: h.target } : { x: Math.round(h.at.x / GRID) * GRID, y: Math.round(h.at.y / GRID) * GRID };
     const wire: Wire = { ...h.wire, [h.side]: spot };
     // Both ends lying about: that is no cable any more.
     if (!('jack' in wire.from) && !('jack' in wire.to)) return remove({ on: 'cable', id: h.id });
-    const text = JSON.stringify(wire);
-    if ([...wires].some(([id, w]) => id !== h.id && JSON.stringify({ ...w }) === text)) return chrome.say('These two are already connected.');
+    const ways = (w: Wire) => JSON.stringify([w.from, w.to]);
+    if (h.was && ways(h.was) === ways(wire)) return h.pulled && restore(h.id, h.was, h.pulled);
+    if ([...wires].some(([id, w]) => id !== h.id && ways(w) === ways(wire))) {
+      chrome.say('These two are already connected.');
+      return h.pulled && restore(h.id, h.was!, h.pulled);
+    }
     const more: Edit[] = [];
     const ends = { from: settle(wire.from, more), to: settle(wire.to, more) };
     const staying = [ends.from, ends.to].flatMap((e) => ('port' in e && e.port ? [e.port] : []));
     rewired.set(h.id, wire);
-    await mirror.edit([...more, h.fresh ? { edit: 'addCable', id: h.id, cable: ends } : { edit: 'replug', id: h.id, ...ends }, ...(h.fresh ? [] : idle(mirror, [h.id], staying))]);
+    await mirror.finish(h.pulled?.lifted, [...more, h.fresh ? { edit: 'addCable', id: h.id, cable: ends } : { edit: 'replug', id: h.id, ...ends }, ...(h.fresh ? [] : idle(h.pulled?.from ?? mirror, [h.id], staying))]);
     if (rewired.get(h.id) === wire) rewired.delete(h.id);
     touch('cables', 'gear');
   }
@@ -1876,6 +1941,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (pack) items.push({ text: 'Wireless channel…', go: () => packPanel(pack) });
     if (jack && channelsOnAir(mirror) && !pack && !sockets.get(jack)?.socket.net) items.push({ text: 'Plug in a wireless module', go: () => void plugModule(newId('w'), { jack }) });
     if (u?.on === 'cable' || u?.on === 'plug') items.push({ text: 'Remove cable', go: () => remove({ on: 'cable', id: u.id }) });
+    if (what?.on === 'plug' && jack && !sockets.get(jack)?.socket.net) items.push({ text: 'Another cable from this jack', go: () => another(jack) });
     if (u?.on === 'gear' && many.has(u.piece.id)) {
       const those = chosen();
       if (isApp(those[0]!.kind) && those.every((p) => p.kind === those[0]!.kind)) items.push({ text: `Combine ${those.length} ${KINDS[those[0]!.kind]!.title}s into one`, go: () => void combineAll(those) });
@@ -1927,7 +1993,20 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       items.push({ text: `Remove ${name}`, go: () => remove({ on: 'gear', piece: p }) });
     }
     if (!u && copied) items.push({ text: 'Paste', go: () => void paste() });
+    const lost = u ? [] : [...wires].flatMap(([id, w]) => ('jack' in w.from && 'jack' in w.to ? [] : [id]));
+    if (lost.length) items.push({ text: lost.length > 1 ? `Remove ${lost.length} loose cables` : 'Remove the loose cable', go: () => void mirror.edit([...pull(mirror, lost), ...idle(mirror, lost)]) });
     chrome.menu(items, mouse.x, mouse.y);
+  }
+  /** A further cable at a jack that has one. It hangs on the pointer until the next click. */
+  function another(jack: string): void {
+    const side: Side = sockets.get(jack)?.socket.output ? 'to' : 'from';
+    const at = bench(mouse);
+    const wire = { from: { jack }, to: { jack } } as Wire;
+    wire[side] = at;
+    hand = { type: 'cable', id: newId('c'), wire, side, at, fresh: true, target: null };
+    pressed = { at: mouse, under: null, moved: true, id: pointer };
+    canvas.focus();
+    touch('cables', 'marks');
   }
   on('contextmenu', (e) => e.preventDefault());
   // Without this the middle button scrolls the page by itself on some systems.
@@ -1986,9 +2065,15 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           many = new Set();
           touch('marks', 'cables');
         }
-      } else if (command && (key === 'z' || key === 'y')) void mirror.step(key === 'z' && !e.shiftKey);
+      } else if (command && (key === 'z' || key === 'y')) hand || void mirror.step(key === 'z' && !e.shiftKey);
       else if (command && !chrome.open && key === 'c' && chosen().length) copy(chosen());
       else if (command && !chrome.open && key === 'v') void paste();
+      // A click on a module opens its panel, which has nothing to type in.
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && picked?.on === 'gear' && isPack(picked.piece) && !(e.target instanceof HTMLInputElement)) {
+        chrome.hide();
+        canvas.focus();
+        remove(picked);
+      }
       else if (chrome.open || command || e.altKey) return;
       else if (e.key === 'Delete' || e.key === 'Backspace') many.size ? removeAll(chosen()) : remove(picked);
       else if (key === 'a') around ? around.open('library') : chrome.blocks();

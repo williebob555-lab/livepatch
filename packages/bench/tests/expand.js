@@ -39,7 +39,7 @@ await drag(await jack('v:net'),await jack('m:net-out'));q=await patch();ok('ever
 // Speakers keep the first mix to themselves.
 await reset([desk(),B('v','app-out','Discord',1400,0,{look:{unit:'v',row:0}}),B('w','app-out','OBS',1400,0,{look:{unit:'v',row:1}}),B('a','app-in','Music',0,0,{look:{unit:'a',row:0}}),B('b','app-in','Game',0,0,{look:{unit:'a',row:1}}),C('ca','a','1')]);await wait(300);
 await drag(await jack('m:net-out'),await jack('v:net'));q=await patch();ok('new mixes, named after the mics',q.blocks.m.mixes.map(q=>q.name).join()==='Main,Discord,OBS'&&!Object.values(out(q)).includes('mix.main/out'),JSON.stringify([q.blocks.m.mixes,out(q)]));
-const n=Object.keys(q.cables).length;await S(()=>t.fit());await wait(300);await drag(await jack('a:net',-20),await jack('v:net'));ok('apps do not plug into apps over the network',Object.keys((await patch()).cables).length===n);
+const n=Object.keys(q.cables).length;await S(()=>t.fit());await wait(300);await p.keyboard.down('Shift');await drag(await jack('a:net',-20),await jack('v:net'));await p.keyboard.up('Shift');ok('apps do not plug into apps over the network',Object.keys((await patch()).cables).length===n);
 let heard=0;for(let i=0;i<25&&!heard;i++){heard=await S(()=>Object.entries(t.mirror.patch.cables).filter(([k,c])=>c.from.block==='m'&&Math.max(0,...t.mirror.peaks(k))>1e-4).length===2);await wait(400)}ok('sound arrives in both mics',!!heard);
 ok('and on their meters',await S(async()=>{for(let i=0;i<25;i++){if(new Set([...t.shown].filter(([k,v])=>/^v [vw]/.test(k)&&v.lamps>0).map(([k])=>k.split(' ')[1])).size===2)return true;await new Promise(r=>setTimeout(r,300))}return false}),await S(()=>[...t.shown.keys()].filter(k=>k.startsWith('v')).slice(0,4).join('|')));
 

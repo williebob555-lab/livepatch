@@ -22,7 +22,7 @@ await drag(await jack('m:net',60),await jack('n:net'));q=await patch();ok('moved
 await undo();ok('undone at once',Object.keys(into(await patch(),'m')).length===5&&(await patch()).blocks.n.strips.length===1);
 
 // Only the right cables fit.
-const cables=Object.keys((await patch()).cables).length;await drag(await jack(net,-20),await jack('n:strip.x/in'));ok('the network does not fit a strip',Object.keys((await patch()).cables).length===cables);
+const cables=Object.keys((await patch()).cables).length;await p.keyboard.down('Shift');await drag(await jack(net,-20),await jack('n:strip.x/in'));await p.keyboard.up('Shift');ok('the network does not fit a strip',Object.keys((await patch()).cables).length===cables);
 await S(()=>t.fit());await wait(300);await drag(await jack('a:out'),await jack('n:strip.x/in'));q=await patch();ok('a channel can still go anywhere by itself',into(q,'n').a==='strip.x/in'&&Object.keys(into(q,'m')).length===5&&(await wires()).length===2,(await wires()).join());
 
 // The core keeps it all: a window that opens anew shows the same.
