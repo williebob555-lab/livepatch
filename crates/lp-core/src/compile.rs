@@ -3,7 +3,7 @@
 use crate::document::{find_param, path};
 use crate::names::Names;
 use crate::kinds::{APP_IN, APP_OUT, GROUP, HARDWARE_IN, HARDWARE_OUT, Kinds, group_jack};
-use crate::midi::{KEYBOARD_PORTS, MIDI_IN, keyboard_of};
+use crate::midi::{KEYBOARD, KEYBOARD_PORTS, MIDI_IN, MIDI_JACK, keyboard_of, port_of};
 use lp_graph::{Edge, Effect, End, Io, Node, Processor, Sway, Values, What, Wiring};
 use lp_protocol::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -122,16 +122,22 @@ pub fn compile(
         if code.sounds_alone() {
             sources.insert(main.clone());
         }
-        if block.kind == MIDI_IN {
+        let mut listens = |port: usize, from: String| {
+            wiring.nodes.insert(from.clone(), Node { what: What::MidiIn { port }, params: vec![] });
+            wiring.edges.insert(format!("keys of {id}"), Edge { from: (from, 0), to: End::Midi(main.clone(), 0), may_lag: false });
+        };
+        if block.kind == KEYBOARD {
+            listens(port_of(id), format!("{id} keys"));
+        }
+        let cabled = |c: &Cable| matches!(&c.to, Target::Jack(jack) if jack.block == *id && jack.port == MIDI_JACK) && c.from.jack().is_some();
+        if block.kind == MIDI_IN && !patch.cables.values().any(cabled) {
             let wanted = keyboard_of(block);
             let port = keyboards.iter().position(|k| k == wanted).unwrap_or(keyboards.len());
             if port < KEYBOARD_PORTS {
                 if port == keyboards.len() {
                     keyboards.push(wanted.into());
                 }
-                let from = format!("{id} keyboard {port}");
-                wiring.nodes.insert(from.clone(), Node { what: What::MidiIn { port }, params: vec![] });
-                wiring.edges.insert(format!("keys of {id}"), Edge { from: (from, 0), to: End::Midi(main.clone(), 0), may_lag: false });
+                listens(port, format!("{id} keyboard {port}"));
             }
         }
         for (index, strip) in block.strips.iter().enumerate() {
@@ -327,7 +333,7 @@ pub fn tap(block: &str, path: &str) -> String {
 pub fn readings(patch: &Patch, kinds: &Kinds) -> Vec<(Reading, String)> {
     let mut all = Vec::new();
     for (id, block) in &patch.blocks {
-        if kinds.get(&block.kind).is_some_and(|k| k.as_module) {
+        if kinds.get(&block.kind).is_some_and(|k| k.as_module || k.id == KEYBOARD) {
             all.push((Reading { block: id.clone(), path: String::new() }, main_node(id, block)));
         }
         for strip in &block.strips {

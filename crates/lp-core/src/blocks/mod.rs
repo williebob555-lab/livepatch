@@ -6,6 +6,7 @@ pub mod envelope;
 pub mod eq;
 pub mod filter;
 pub mod gate;
+pub mod keyboard;
 pub mod lfo;
 pub mod midi_in;
 pub mod mixer;
@@ -25,6 +26,7 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(compressor::Compressor),
         Box::new(gate::Gate),
         Box::new(midi_in::MidiIn),
+        Box::new(keyboard::Keyboard),
         Box::new(oscillator::Oscillator),
         Box::new(filter::Filter),
         Box::new(envelope::Envelope),

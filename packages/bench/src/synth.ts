@@ -2,7 +2,7 @@
    and have small jacks in their face. Outputs stand on a light plate. What is where is in `PANELS`, everything about the
    values comes from the core's catalog. The sums of the pictures are those of the core (crates/lp-core/src/blocks). */
 import { rgb, type Mark, type Rgb } from '@livepatch/gear';
-import type { Block } from '@livepatch/protocol';
+import type { Block, Kind } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
 import { fitted, knob, part, valueOf, word, type Piece } from './gear.ts';
@@ -18,7 +18,7 @@ interface Panel {
   /** A level in place of a picture. */
   level?: string;
   /** Or words. */
-  text?(b: Block, m: Mirror): string;
+  text?(b: Block, m: Mirror, id: string): string;
 }
 /** The keyboard that is set, or an empty text for any. */
 const keyboardOf = (b: Block) => (b.config?.['keyboard'] as string | undefined) ?? '';
@@ -33,7 +33,7 @@ export function keyboardSettings(m: Mirror, id: string): () => HTMLElement[] {
     if (now && !m.keyboards.some((k) => k.id === now)) list.append(option(now, 'Unplugged'));
     list.value = now;
     list.onchange = () => void m.edit([{ edit: 'setConfig', id, key: 'keyboard', value: list.value }]);
-    return [el('label', {}, 'Keyboard', list), el('small', { textContent: 'It plays one note at a time, the newest key.' })];
+    return [el('label', {}, 'Keyboard', list), el('small', { textContent: 'It plays one note at a time, the newest key. A cable in its MIDI jack takes the place of the keyboard.' })];
   };
 }
 export const HIGH = 260;
@@ -47,8 +47,9 @@ export const PANELS: Record<string, Panel> = {
   'midi-in': {
     w: 100,
     knobs: [['glide', 50, MID, 17]],
-    jacks: [['pitch', 30, UPPER], ['gate', 70, UPPER], ['velocity', 30, LOWER], ['mod', 70, LOWER]],
-    text: (b, { keyboards }) => {
+    jacks: [['midi', 18, UPPER], ['pitch', 50, UPPER], ['gate', 82, UPPER], ['velocity', 50, LOWER], ['mod', 82, LOWER]],
+    text: (b, { keyboards, patch }, block) => {
+      if (Object.values(patch.cables).some((c) => 'port' in c.to && c.to.block === block && c.to.port === 'midi' && 'port' in c.from)) return 'MIDI cable';
       const id = keyboardOf(b);
       if (id) return keyboards.find((k) => k.id === id)?.name ?? 'Unplugged';
       return keyboards.length ? 'Any keyboard' : 'No keyboard';
@@ -147,7 +148,7 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
   else {
     p.panes = [{ part: 'screen', ...pane }];
     if (panel.draw) p.drawn = panel.draw(read, { x: pane.x + 6, y: pane.y + 5, w: pane.w - 12, h: pane.h - 10 }, lit);
-    if (panel.text) p.words.push(fitted(word(p, panel.text(b, m), w / 2, pane.y + pane.h / 2, 10, { color: lit }), pane.w - 10, 6));
+    if (panel.text) p.words.push(fitted(word(p, panel.text(b, m, id), w / 2, pane.y + pane.h / 2, 10, { color: lit }), pane.w - 10, 6));
   }
   for (const [param, x, y, r = R] of panel.knobs) {
     const spec = kind?.params.find((q) => q.id === param);
@@ -155,7 +156,11 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     knob(p, id, b, param, spec, x, y, r, Math.min(b.kind === 'envelope' ? 36 : 44, w - 10));
     part(p, param, p.style.labels?.[param] ?? spec.title, [x, y], [x - 20, y - 20, x + 20, y + 35]);
   }
-  for (const [port, x, y] of panel.jacks) {
+  jacksOf(p, id, kind, panel.jacks);
+}
+/** Jacks in the face, each with its name above it. */
+export function jacksOf(p: Piece, id: string, kind: Kind | undefined, places: Place[]): void {
+  for (const [port, x, y] of places) {
     const spec = kind?.ports.find((q) => q.id === port);
     if (!spec) continue;
     const output = spec.direction === 'out';

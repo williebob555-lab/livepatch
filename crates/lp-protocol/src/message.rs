@@ -46,6 +46,10 @@ pub enum Command {
     /// [`Answer::Done`]. When it has the key, [`Event::Shortcuts`] says so. When
     /// another app has that key already, nothing changes and nothing is said.
     SetShortcut { action: String, keys: String },
+    /// A key of a `keyboard` block goes down, or up with a velocity of 0. `key` is
+    /// a MIDI note before the block's own octave. This is no edit: nobody hears of
+    /// it, and there is no undo. What a window holds down is let go when it closes.
+    Play { block: BlockId, key: u8, velocity: u8 },
     /// Another patch in place of this one, also one from an older version.
     /// Answered with [`Answer::Loaded`].
     Load { patch: Patch },

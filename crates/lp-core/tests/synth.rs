@@ -81,6 +81,67 @@ impl Bench {
     }
 }
 
+/// What a voice hears when the keyboard on the bench plays the keys, each for a while.
+#[test]
+fn a_keyboard_on_the_bench_plays() {
+    let port = lp_core::midi::port_of("k");
+    let of = |octave: f64, hold: f64| {
+        let blocks = json!({
+            "k": { "kind": "keyboard", "name": "K", "params": { "octave": octave, "hold": hold } },
+        });
+        Bench::new(blocks, &["k.pitch > out", "k.gate > out", "k.velocity > out"])
+    };
+    let last = |out: &[Vec<f32>]| out.iter().map(|c| (c[c.len() - 1] * 1000.0).round() / 1000.0).collect::<Vec<_>>();
+    let shut = |gate: &[f32]| gate.iter().filter(|s| **s == 0.0).count();
+
+    let mut b = of(1.0, 0.0);
+    b.graph.play(port, [0x90, 57, 127]);
+    assert_eq!(last(&b.play(0.1)), [0.075, 1.0, 1.0], "A is 9 semitones above the C, and the octave is added");
+    b.graph.set_param("k keyboard", 0, 0.0);
+    b.graph.play(port, [0x80, 57, 0]);
+    assert_eq!(last(&b.play(0.1))[1], 0.0, "it ends also when the octave has changed meanwhile");
+    // Both ends of a click in one cycle.
+    b.graph.play(port, [0x90, 60, 64]);
+    b.graph.play(port, [0x80, 60, 0]);
+    let open = b.play(0.1)[1].iter().filter(|s| **s == 1.0).count();
+    assert!((900..1100).contains(&open), "{open}");
+
+    let mut b = of(0.0, 1.0);
+    let click = |b: &mut Bench, key: u8| {
+        b.graph.play(port, [0x90, key, 100]);
+        b.play(0.05);
+        b.graph.play(port, [0x80, key, 0]);
+        b.play(0.05)
+    };
+    assert_eq!(last(&click(&mut b, 60))[..2], [0.0, 1.0], "held after the hand is gone");
+    b.graph.play(port, [0x90, 72, 100]);
+    let out = b.play(0.05);
+    assert_eq!(last(&out)[..2], [0.1, 1.0], "the next takes its place");
+    assert!((20..80).contains(&shut(&out[1])), "and begins anew: {}", shut(&out[1]));
+    b.graph.play(port, [0x80, 72, 0]);
+    b.play(0.05);
+    assert_eq!(last(&click(&mut b, 72))[1], 0.0, "the same key ends it");
+    click(&mut b, 60);
+    b.graph.set_param("k keyboard", 2, 0.0);
+    assert_eq!(last(&b.play(0.1))[1], 0.0, "and so does the switch");
+}
+
+#[test]
+fn midi_goes_through_a_cable() {
+    let port = lp_core::midi::port_of("k");
+    let blocks = json!({ "k": { "kind": "keyboard", "name": "K" }, "m": { "kind": "midi-in", "name": "M" } });
+    let mut b = Bench::new(blocks.clone(), &["k.midi > m.midi", "m.pitch > out", "m.gate > out"]);
+    b.graph.play(port, [0x90, 72, 100]);
+    b.send([0x90, 48, 100]);
+    let out = b.play(0.1);
+    assert_eq!([out[0].last(), out[1].last()], [Some(&0.1), Some(&1.0)], "the cable takes the place of other keyboards");
+    let mut b = Bench::new(blocks, &["m.pitch > out", "m.gate > out"]);
+    b.graph.play(port, [0x90, 72, 100]);
+    assert_eq!(b.play(0.1)[1].last(), Some(&0.0), "without one nothing gets there");
+    b.send([0x90, 48, 100]);
+    assert_eq!(b.play(0.1)[0].last(), Some(&-0.1));
+}
+
 fn peak(sound: &[f32]) -> f32 {
     sound.iter().fold(0.0, |peak, s| peak.max(s.abs()))
 }

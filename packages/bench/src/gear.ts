@@ -6,6 +6,7 @@ import type { Mirror } from './core.ts';
 import { nameOfScene } from './scenes.ts';
 import { buildInputs, isApp, moreKey } from './inputs.ts';
 import { buildMixer, mixerSettings } from './mixer.ts';
+import { buildKeyboard } from './piano.ts';
 import { POD_GO } from './pod-go.ts';
 import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.ts';
 import { SKINS, skinOf } from './skins.ts';
@@ -38,6 +39,7 @@ export const KINDS: Record<string, Kind> = {
   compressor: { title: 'Compressor', about: 'Evens out loud and quiet', look: 'blue', group: 'Effects', also: 'dynamics loudness squash' },
   'noise-gate': { title: 'Noise Gate', about: 'Silence between the words', look: 'red', group: 'Effects', also: 'dynamics noise silence expander' },
   'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', build: (...all) => buildModule(...all), settings: (m, id) => keyboardSettings(m, id) },
+  keyboard: { title: 'Keyboard', about: 'Notes from the mouse or the computer’s keys', look: 'black', group: 'Synth', also: 'piano keys midi play type note button pitch gate cv virtual', build: (...all) => buildKeyboard(...all) },
   oscillator: { title: 'Oscillator', about: 'A tone in four shapes', look: 'yellow', group: 'Synth', also: 'vco osc sine saw pulse square triangle tone sound source', build: (...all) => buildModule(...all) },
   filter: { title: 'Filter', about: 'Takes away the highs, and can sing', look: 'indigo', group: 'Synth', also: 'vcf ladder low pass resonance cutoff moog', build: (...all) => buildModule(...all) },
   envelope: { title: 'Envelope', about: 'How a note begins and ends', look: 'magenta', group: 'Synth', also: 'adsr attack decay sustain release eg gate cv', build: (...all) => buildModule(...all) },
@@ -122,6 +124,8 @@ export function nameOf(m: Mirror, p: Piece, { block, strip, mix, title, label, s
 export type Action =
   /** Turns this parameter, and others along with it. */
   | { does: 'param'; block: string; param: string; spec: Param; also?: { block: string; param: string; spec: Param }[] }
+  /** Plays a note for as long as it is held. */
+  | { does: 'play'; block: string; key: number }
   /** Opens the settings of the piece, for the 828 at this jack. */
   | { does: 'settings'; block?: string }
   /** Something else that a key does. `room` makes room for a piece that gets bigger. */
@@ -217,6 +221,8 @@ export function say(p: Param, value: number): string {
       if (p.id === 'pan') return Math.round(value) === 0 ? 'C' : `${Math.abs(value).toFixed(0)} ${value < 0 ? 'L' : 'R'}`;
       return `${value.toFixed(0)} %`;
     default:
+      // It has no steps between.
+      if (p.id === 'octave') return `${Math.round(value) > 0 ? '+' : ''}${Math.round(value) || 0}`;
       return digits(value);
   }
 }
