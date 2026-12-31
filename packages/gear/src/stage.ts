@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Gear, Plug } from './gear.ts';
-import { formOf, FORMS, JACK, seatOf } from './gear.ts';
+import { formOf, FORMS, JACK, ROUND, seatOf } from './gear.ts';
 import { coated } from './console.ts';
 import { inkOn, MM, rgb, type Look, type Rgb } from './looks.ts';
 import * as shapes from './shapes.ts';
@@ -246,7 +246,7 @@ export class Stage {
   }
 
   private body(g: Gear): THREE.Group {
-    const key = JSON.stringify([g.form, g.look, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
+    const key = JSON.stringify([g.form, g.round, g.look, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
     const old = this.bodies.get(g.id);
     if (old?.key === key) return old.group;
     if (old) this.drop(old.group);
@@ -458,7 +458,7 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
   } else if (g.form === 'pedal') {
     // Folded aluminium: straight sides, and long round edges above and below.
     const a = h / 2;
-    const r = 11;
+    const r = g.round ?? ROUND;
     const side = new THREE.Shape();
     side.moveTo(-a + 1.5, 3);
     side.lineTo(-a, 6);
@@ -476,7 +476,13 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
   } else {
     still.add(solid(shapes.slab(w - 5, h - 5, top - 4, 3, 1), m.body, w / 2, 0, h / 2), solid(shapes.slab(w, h, 4, 3, 1), skin, w / 2, top - 4, h / 2));
   }
-  for (const q of g.meters) still.add(solid(shapes.slab((q.w + 8) * MM, (q.h + 8) * MM, 0.7, 1.4, 0.3), m.gloss, (q.x + q.w / 2) * MM, top - 0.1, (q.y + q.h / 2) * MM));
+  // A screen lies deep in a frame that stands up from the case.
+  for (const q of g.panes ?? []) {
+    const [pw, ph, x, y] = [q.w * MM, q.h * MM, (q.x + q.w / 2) * MM, (q.y + q.h / 2) * MM];
+    still.add(solid(shapes.slab(pw + 1, ph + 1, 0.4, 1, 0.1), m.gloss, x, top - 0.1, y), solid(shapes.slab(pw + 5, ph + 5, 2.6, 2.6, 0.9, [shapes.hole(0, 0, pw + 1.8, ph + 1.8, 1.8)] as never[], 3), m.dark, x, top - 0.1, y));
+  }
+  const framed = (q: { x: number; y: number }) => g.panes?.some((f) => q.x >= f.x && q.y >= f.y && q.x < f.x + f.w && q.y < f.y + f.h);
+  for (const q of g.meters) if (!framed(q)) still.add(solid(shapes.slab((q.w + 8) * MM, (q.h + 8) * MM, 0.7, 1.4, 0.3), m.gloss, (q.x + q.w / 2) * MM, top - 0.1, (q.y + q.h / 2) * MM));
   all.add(...shapes.merged(still).children.slice());
 
   const pen0 = (pen: CanvasRenderingContext2D) => {
