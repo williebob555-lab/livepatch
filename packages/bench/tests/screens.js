@@ -9,7 +9,7 @@ const edit=e=>S(e=>t.mirror.edit(e),e);
 ok('as large as before',await S(()=>{t.survey();return ['e','c','g'].every(id=>{const q=t.list().find(q=>q.id===id);return q.w===200&&q.h===260&&q.sockets.every(s=>s.y===140)})}));
 await p.waitForTimeout(300);ok('a gate that rests is open',await S(()=>t.shownOf('g gate 0')?.lamps===1));await pic('rest');
 // Letters reach .36 of their size above the middle and below it, and those like g another .22.
-ok('nothing lies on the round edges',await S(()=>t.list().filter(q=>q.form==='pedal').every(q=>{const r=(q.round??11)/.508,at=[...q.words.filter(w=>w.part!=='more').flatMap(w=>[w.y-w.size*.36,w.y+w.size*.58]),...(q.panes??[]).flatMap(s=>[s.y-4.9,s.y+s.h+4.9])];return at.every(y=>y>=r&&y<=q.h-r)})));
+ok('nothing lies on the round edges',await S(()=>t.list().filter(q=>q.form==='pedal').every(q=>{const r=(q.round??11)/.508,at=[...q.words.flatMap(w=>[w.y-w.size*.36,w.y+w.size*.58]),...(q.panes??[]).flatMap(s=>[s.y-4.9,s.y+s.h+4.9])];return at.every(y=>y>=r&&y<=q.h-r)})));
 const flat=await drawn('e');await q.drag(await q.jack('e:in',-60).then(async()=>q.ctl('e','low')),(await q.ctl('e','low')).map((v,i)=>i?v-40:v));
 const bent=await drawn('e');ok('turning a knob bends the line',flat!==bent&&await S(()=>t.mirror.patch.blocks.e.params.low>0));
 await edit([set('e','lowCut',90),set('e','low',4),set('e','mid',-6),set('e','midFreq',900),set('e','high',5),set('c','threshold',-32),set('c','makeUp',6),set('g','threshold',-45)]);
