@@ -182,6 +182,10 @@ export interface End {
   dy: number;
   /** In a jack in a face: the plug stands up, and the cable leaves it this way. */
   front?: boolean;
+  /** It shares its jack, and this is its place from below. `x` and `y` are the middle of the heads, `root` is the jack. */
+  stack?: { level: number; root: { x: number; y: number; dx: number; dy: number } };
+  /** It is at the Y on another cable, which goes this way there. */
+  tee?: { side: -1 | 1; thin: boolean; dx: number; dy: number };
 }
 
 let pen: OffscreenCanvasRenderingContext2D | null = null;

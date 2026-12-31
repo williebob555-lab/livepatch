@@ -29,16 +29,24 @@ await S(()=>t.mirror.step(false));await wait(400);c=(await cables()).k1;ok('and 
 // A quick throw: everything before the core has answered.
 a=await spot('k1','to',20);const z=await jack('e1:in');await p.mouse.move(...a);await p.mouse.down();await p.mouse.move(...by(a,-9,9));await p.mouse.move(...z);await p.mouse.up();await wait(500);c=(await cables()).k1;ok('a quick move too',c.to.block==='e1'&&await undos()===n+2,JSON.stringify(c.to));
 
-// A loose plug can be taken by all of it.
-const loose=C('k1',J('g1','out'),{loose:{x:330,y:330}});
-for(const [name,out] of [['the metal tip',-45],['the middle',0],['the grip',70]]){
- await start(loose);a=await spot('k1','to',out);await p.mouse.click(...a);await wait(200);await p.mouse.move(700,700);await wait(200);if(out<0)await p.screenshot({path:'/tmp/picked.png'});
- await p.keyboard.press('Delete');await wait(300);ok('a click on '+name+' picks it, and Delete removes it',await count()===0);
- await start(loose);a=await spot('k1','to',out);await drag(a,by(a,60,40));c=(await cables()).k1;ok(name+' moves it',c&&c.to.loose&&c.to.loose.x!==330,JSON.stringify(c?.to))}
+// Let go away from any jack, there is no cable any more.
 const item=async text=>{const e=p.getByText(text,{exact:true});const n=await e.count();if(n)await e.first().click();await wait(400);return n===1};
-await start(loose);a=await spot('k1','to',-45);await p.mouse.click(...a,{button:'right'});ok('its menu removes it',await item('Remove cable')&&await count()===0);
-await start(loose,C('k2',J('e1','out'),{loose:{x:760,y:360}}));await p.mouse.click(60,740,{button:'right'});ok('all loose ones at once',await item('Remove 2 loose cables')&&await count()===0);
-await S(()=>t.mirror.step(true));await wait(300);ok('with one undo',await count()===2);
+for(const side of ['to','from']){
+ await start(joined);n=await undos();a=await spot('k1',side,20);await drag(a,by(a,0,230));ok('a plug let go on the bench removes its cable, '+side,await count()===0&&await undos()===n+1);
+ await S(()=>t.mirror.step(true));await wait(400);c=(await cables()).k1;ok('one undo plugs it in again',c?.to.block==='e1'&&c.from.block==='g1',JSON.stringify(c))}
+await start(joined);a=await spot('k1','to',20);await p.mouse.click(...a);await wait(200);await p.keyboard.press('Delete');await wait(300);ok('a click on a plug picks its cable, and Delete removes it',await count()===0);
+await start(joined);a=await spot('k1','to',20);await p.mouse.click(...a,{button:'right'});ok('its menu removes it',await item('Remove cable')&&await count()===0);
+
+// Branches, and two signals into one jack.
+const along=(id,share)=>S(([id,share])=>{t.survey();const q=t.calm.shape(id);const [x,y]=q[Math.round((q.length-1)*share)];const v=t.view;return [(x-v.x)*v.scale,(y-v.y)*v.scale]},[id,share]);
+const ways=async()=>Object.values(await cables()).map(q=>q.from.block+'-'+q.to.block).sort().join();
+await start(joined);n=await undos();await drag(await along('k1',.5),await jack('e2:in'));ok('from the middle of a cable another one starts at its output',await ways()==='g1-e1,g1-e2'&&await undos()===n+1,await ways());
+await start(joined);a=await along('k1',.5);await drag(a,by(a,20,200));ok('and is not kept without a jack',await ways()==='g1-e1');
+await start(joined);await p.mouse.click(...await along('k1',.5));await wait(200);await p.keyboard.press('Delete');await wait(300);ok('a click on the cable picks it',await count()===0);
+const two=[B('g2','app-in','Voice',0,340,{config:{channels:2}})];
+await start(joined,...two);await drag(await jack('g2:out'),await jack('e1:in'));ok('two cables into one jack',await ways()==='g1-e1,g2-e1',await ways());
+await start(joined,...two);await drag(await jack('g2:out'),await along('k1',.5));ok('let go on a cable, a plug goes into the same input',await ways()==='g1-e1,g2-e1',await ways());
+await start(joined,...two);a=await jack('e2:in');await drag(a,await along('k1',.5));ok('and from an input, to the same output',await ways()==='g1-e1,g1-e2',await ways());
 
 // Another cable at a jack in use.
 await start(joined);a=await jack('g1:out',20);await p.keyboard.down('Shift');await drag(a,await jack('e2:in'));await p.keyboard.up('Shift');ok('Shift pulls another cable',await count()===2);

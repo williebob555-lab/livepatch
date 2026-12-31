@@ -1,5 +1,5 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
-import { dress, formOf, Glass, GRID, CAP, LOOKS, inside, lift, PACK, PLUG, Page, Paint, seatOf, Stage, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Socket, type Text, type View } from '@livepatch/gear';
+import { dress, formOf, Glass, GRID, CAP, LOOKS, inside, lift, PACK, PLUG, STACK, TEE, Page, Paint, seatOf, Stage, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Socket, type Text, type View } from '@livepatch/gear';
 import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Jack, type Loose, type Source, type Target } from '@livepatch/protocol';
 import { Calm } from './calm.ts';
 import { Chrome, el, type Item } from './chrome.ts';
@@ -16,6 +16,7 @@ import { bind, bindingsOf, learnPanel, type Hear } from './learn.ts';
 import { disarm, mixerMenu } from './mixer.ts';
 import { put, takes } from './modules.ts';
 import { freePlace, onRack, rackPlace } from './rack.ts';
+import { besides, fan, place as onPath, tapsOf, without, type Tap, type Taps } from './share.ts';
 import { scenesOf } from './scenes.ts';
 import { typed } from './typed.ts';
 import { Motors } from './motors.ts';
@@ -60,7 +61,7 @@ type Hand =
   | { type: 'grip'; piece: string; held: Hold; x: number; y: number; reach: number; last: Point; was: Edit[] }
   /** How far CV moves a control, set at the control itself. `reach` is the height of the hand, as 0 to 1. */
   | { type: 'sway'; piece: string; control: string; id: string; amount: number; reach: number; last: Point; was: Edit[] }
-  | { type: 'cable'; id: string; wire: Wire; side: Side; at: Point; fresh: boolean; target: string | null; pulled?: Pulled; was?: Wire }
+  | { type: 'cable'; id: string; wire: Wire; side: Side; at: Point; fresh: boolean; target: string | null; /** The cable that it is held over, whose jack is the target, and where on it. */ along?: string | null; taps?: Taps; pulled?: Pulled; was?: Wire }
   | { type: 'press'; go(): void };
 type Under =
   | { on: 'plug'; id: string; side: Side }
@@ -226,6 +227,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** What was let go and is on its way to the core. It is shown as it will be. */
   const moving = new Map<string, Point>();
   const rewired = new Map<string, Wire>();
+  /** Cables that were let go away from any jack, until the core has removed them. */
+  const dropped = new Set<string>();
   /** The same for a wireless module. */
   const landing = new Map<string, Spot>();
   let resting = new Map<string, Path>();
@@ -464,6 +467,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       for (const socket of p.sockets) sockets.set(socket.id, { piece: p, socket });
     }
     wires = new Map();
+    shares = null;
     const spot = (s: Source | Target): Spot | null => {
       if ('loose' in s) return (s.within ?? null) === floor.id ? s.loose : null;
       const jack = 'port' in s ? `${s.block}:${s.port}` : cvJack(s);
@@ -484,7 +488,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       }
       const from = spot(c.from);
       const to = spot(c.to);
-      if (from && to) wires.set(id, { from, to });
+      if (from && to && !dropped.has(id)) wires.set(id, { from, to });
     }
     const there = (s: Spot) => !('jack' in s) || (seatCv(s.jack), sockets.has(s.jack));
     if (!peeking) for (const [id, wire] of rewired) if (there(wire.from) && there(wire.to)) wires.set(id, wire);
@@ -562,22 +566,17 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const spot = wire[side];
     if ('jack' in spot) {
       const at = plugAt(spot.jack);
-      if (!at.front) return at;
-      // It hangs out of a jack in a face: down, and a little towards its other end.
-      const far = place(wire[other(side)]);
-      let [dx, dy] = [far.x - at.x, Math.max(0, far.y - at.y) + Math.abs(far.x - at.x) * 0.8 + 30];
-      let l = Math.hypot(dx, dy);
-      const q = sockets.get(spot.jack);
-      const c = q?.cv?.control;
-      if (c && c.type !== 'fader') {
-        // Beside a control it goes around it and not over it.
-        const [ox, oy] = [q.socket.x - c.x, q.socket.y - c.y];
-        const o = Math.hypot(ox, oy) || 1;
-        const inwards = Math.min(0, (dx * ox + dy * oy) / o / l - 0.35);
-        [dx, dy] = [dx / l - (inwards * ox) / o, dy / l - (inwards * oy) / o];
-        l = Math.hypot(dx, dy);
+      const tap = tapAt(id, side);
+      const trunk = tap && resting.get(tap.of);
+      if (tap && trunk) return teeOn(trunk, tap.at, side, place(wire[other(side)]), hangs(wires.get(tap.of)!));
+      const those = sharing(spot.jack);
+      const level = those?.findIndex((q) => q.id === id && q.side === side) ?? -1;
+      if (those && level >= 0) {
+        const { angle } = those[level]!;
+        const out = at.front ? 0 : STACK.out;
+        return { x: at.x + at.dx * out, y: at.y + at.dy * out, dx: Math.cos(angle), dy: Math.sin(angle), ...(at.front ? { front: true } : {}), stack: { level, root: { x: at.x, y: at.y, dx: at.dx, dy: at.dy } } };
       }
-      return { ...at, dx: dx / l, dy: dy / l };
+      return at.front ? hanging(id, side, spot.jack, at) : at;
     }
     const at = place(spot);
     const far = place(wire[other(side)]);
@@ -586,18 +585,50 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const l = Math.hypot(dx, dy) || 1;
     return { ...at, dx: dx / l, dy: dy / l };
   }
+  /** The end of a cable at the Y on another one. It leaves that at a sharp angle, on the side where it goes. */
+  function teeOn(trunk: Path, at: number, side: Side, far: Point, thin: boolean): End {
+    const p = onPath(trunk, at);
+    const [dx, dy] = side === 'from' ? [p.dx, p.dy] : [-p.dx, -p.dy];
+    const turns = dx * (far.y - p.y) - dy * (far.x - p.x) > 0 ? 1 : -1;
+    const [c, s] = [Math.cos(TEE.turn), Math.sin(TEE.turn) * turns];
+    return { x: p.x, y: p.y, dx: dx * c - dy * s, dy: dx * s + dy * c, tee: { side: turns === 1 ? -1 : 1, thin, dx, dy } };
+  }
+  /** The way of a cable out of a jack in a face. */
+  function hanging(id: string, side: Side, jack: string, at: End): End {
+    const wire = wires.get(id)!;
+    // It hangs out of a jack in a face: down, and a little towards its other end.
+    const far = place(wire[other(side)]);
+    let [dx, dy] = [far.x - at.x, Math.max(0, far.y - at.y) + Math.abs(far.x - at.x) * 0.8 + 30];
+    let l = Math.hypot(dx, dy);
+    const q = sockets.get(jack);
+    const c = q?.cv?.control;
+    if (c && c.type !== 'fader') {
+      // Beside a control it goes around it and not over it.
+      const [ox, oy] = [q.socket.x - c.x, q.socket.y - c.y];
+      const o = Math.hypot(ox, oy) || 1;
+      const inwards = Math.min(0, (dx * ox + dy * oy) / o / l - 0.35);
+      [dx, dy] = [dx / l - (inwards * ox) / o, dy / l - (inwards * oy) / o];
+      l = Math.hypot(dx, dy);
+    }
+    return { ...at, dx: dx / l, dy: dy / l };
+  }
   /** Lays the cables anew when gear or plugs are elsewhere than before. With something in the hand only its own move. */
-  function route(): void {
-    const strands: Strand[] = [...wires].map(([id, { from, to }]) => ({ id, from: end(id, 'from'), to: end(id, 'to'), ...('jack' in from ? { a: from.jack } : {}), ...('jack' in to ? { b: to.jack } : {}) }));
+  function route(deep = 0): void {
+    const strands: Strand[] = [...wires].map(([id, { from, to }]) => {
+      const [a, b] = [end(id, 'from'), end(id, 'to')];
+      return { id, from: a, to: b, ...('jack' in from && !a.tee ? { a: from.jack } : {}), ...('jack' in to && !b.tee ? { b: to.jack } : {}) };
+    });
     const boxes = list.map(({ x, y, w, h, outline }) => ({ x, y, w, h, outline }));
     const held = hand?.type === 'gear' || hand?.type === 'cable';
     const key = JSON.stringify([held, boxes, strands]);
     if (key === laid) return;
     laid = key;
-    const own = new Set(strands.filter((s) => !held || loosened(s.id) || !resting.has(s.id)).map((s) => s.id));
+    const own = new Set(strands.filter((s) => !held || loosened(s.id) || !resting.has(s.id) || s.from.tee || s.to.tee).map((s) => s.id));
     const jacks = new Map([...sockets.keys()].map((id): [string, End] => [id, plugAt(id)]));
     const next = layer.lay(boxes, jacks, strands, own, held);
     resting = new Map([...next].map(([id, { path }]) => [id, path]));
+    // What hangs on another cable goes where that one now lies.
+    if (deep < 4 && [...wires.keys()].some((id) => tapAt(id, 'from') || tapAt(id, 'to'))) route(deep + 1);
   }
   const loosened = (id: string) => {
     if (hand?.type === 'cable') return hand.id === id;
@@ -609,6 +640,55 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const wire = wires.get(id)!;
     return [wire.from, wire.to].some((s) => 'jack' in s && those.has(sockets.get(s.jack)?.piece.id ?? ''));
   };
+  // ------------------------------------------- several cables at one jack
+  /** The plugs in each jack that has several, from below, with the way of each cable. Made anew after each `survey`. */
+  let shares: Map<string, { id: string; side: Side; angle: number }[]> | null = null;
+  function sharing(jack: string) {
+    if (!shares) {
+      const all = new Map<string, { id: string; side: Side; angle: number }[]>();
+      for (const [id, wire] of wires) {
+        if (isNet(wire)) continue;
+        for (const side of ['from', 'to'] as const) {
+          const s = wire[side];
+          if ('jack' in s && !sockets.get(s.jack)?.cv?.hidden && !tapAt(id, side)) all.set(s.jack, [...(all.get(s.jack) ?? []), { id, side, angle: 0 }]);
+        }
+      }
+      for (const [jack, those] of all) {
+        if (those.length < 2) {
+          all.delete(jack);
+          continue;
+        }
+        const at = plugAt(jack);
+        const ways = those.map(({ id, side }) => {
+          if (at.front) {
+            const { dx, dy } = hanging(id, side, jack, at);
+            return Math.atan2(dy, dx);
+          }
+          const far = place(wires.get(id)![other(side)]);
+          return Math.atan2(far.y - at.y - at.dy * STACK.out, far.x - at.x - at.dx * STACK.out);
+        });
+        fan(ways, at.front ? null : Math.atan2(at.dy, at.dx)).forEach((angle, i) => (those[i]!.angle = angle));
+      }
+      shares = all;
+    }
+    return shares.get(jack);
+  }
+  /** Where a cable leaves another one, or joins it, if that one is still in the same jack. */
+  function tapAt(id: string, side: Side): Tap | null {
+    const tap = (own: string) => (hand?.type === 'cable' && hand.id === own ? hand.taps : tapsOf(mirror.patch.cables[own]))?.[side];
+    const spot = wires.get(id)?.[side];
+    const first = tap(id);
+    if (!first || !spot || !('jack' in spot)) return null;
+    // Two that lead to each other would hang in the air.
+    const seen = new Set([id]);
+    for (let t: Tap | undefined = first; t; t = tap(t.of)) {
+      const on: Spot | undefined = wires.get(t.of)?.[side];
+      if (!on || !isIn(on, spot.jack)) return t === first ? null : first;
+      if (seen.has(t.of)) return null;
+      seen.add(t.of);
+    }
+    return first;
+  }
   const wide = (id: string, wire: Wire) => mirror.wide.get(id) ?? ('jack' in wire.from ? sockets.get(wire.from.jack)?.socket.wide : undefined) ?? 1;
   const isNet = (wire: Wire) => [wire.from, wire.to].some((s) => 'jack' in s && !!sockets.get(s.jack)?.socket.net);
   const tone = (wire: Wire) => {
@@ -635,6 +715,25 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** Is this end in a jack in a face? */
   const inFace = (s: Spot) => 'jack' in s && !!sockets.get(s.jack)?.socket.front;
+  /** How high the face is that a jack is in, with the module that stands on it. */
+  const highOf = (jack: string) => {
+    const { piece: q, socket: s, pack } = sockets.get(jack)!;
+    return seatOf(q, s.x, s.y).high + (pack ? CAP.high : 0);
+  };
+  /** Where a cable is now. An end at a Y goes along with the cable that this is on, also while that one still moves. */
+  function shapeOf(id: string): Path {
+    let path = calm.shape(id);
+    for (const side of ['from', 'to'] as const) {
+      const tap = path.length > 1 && tapAt(id, side);
+      const rest = tap && resting.get(tap.of);
+      if (!tap || !rest) continue;
+      const [a, b] = [onPath(rest, tap.at), onPath(shapeOf(tap.of), tap.at)];
+      const [x, y] = [b.x - a.x, b.y - a.y];
+      const n = path.length - 1;
+      if (Math.abs(x) + Math.abs(y) > 0.05) path = path.map(([px, py], i) => { const k = side === 'from' ? 1 - i / n : i / n; return [px + x * k, py + y * k]; });
+    }
+    return path;
+  }
   /** The line of a cable in the picture. When the camera leans, the ends in a face go up with it. */
   function hung(path: Path, wire: Wire): Path {
     if (!view.lean) return path;
@@ -646,7 +745,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** The cables of what is under the pointer or picked. */
   function lit(id: string): boolean {
-    if (hand?.type === 'cable') return hand.id === id;
+    if (hand?.type === 'cable') return hand.id === id || hand.along === id;
     if (hand?.type === 'gear') return loosened(id);
     const what = hand ? null : hover && hover.on !== 'control' && hover.on !== 'grip' && hover.on !== 'gear' ? hover : picked;
     if (!what) return !hand && many.size > 0 && ends(id, many);
@@ -675,14 +774,23 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         for (const [side, e] of [['from', a], ['to', b]] as const) {
           const spot = wire[side];
           const jack = 'jack' in spot ? spot.jack : null;
-          if (jack && taken.has(jack)) continue;
+          if (e.tee) {
+            const trunk = tapAt(id, side)!;
+            const at = onPath(shapeOf(trunk.of), trunk.at);
+            // Over a face it hangs in front of that, and elsewhere it lies on the bench.
+            const below = e.tee.thin && list.findLast((q) => !isPack(q) && at.x > q.x && at.x < q.x + q.w && at.y > q.y && at.y < q.y + q.h);
+            const base = below ? (formOf(below).tall ?? formOf(below).high) + 5 : 4;
+            plugs.push({ x: at.x, y: at.y, dx: e.tee.dx, dy: e.tee.dy, turn: 0, wide: 1, tee: { side: e.tee.side, thin: e.tee.thin }, color: tone(wire), high: base });
+            continue;
+          }
+          if (jack && !e.stack && taken.has(jack)) continue;
           if (jack) taken.add(jack);
           const high = jack && lifted.has(sockets.get(jack)?.piece.id ?? '') ? 14 : 0;
           if (e.front) {
-            plugs.push({ ...e, turn: 0, wide: 1, color: tone(wire), high: seatOf(sockets.get(jack!)!.piece, sockets.get(jack!)!.socket.x, sockets.get(jack!)!.socket.y).high + (sockets.get(jack!)!.pack ? CAP.high : 0) + high });
+            plugs.push({ x: e.x, y: e.y, dx: e.dx, dy: e.dy, front: true, ...(e.stack ? { stack: { level: e.stack.level } } : {}), turn: 0, wide: 1, color: tone(wire), high: highOf(jack!) + high });
             continue;
           }
-          plugs.push({ ...e, turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), net: isNet(wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
+          plugs.push({ x: e.x, y: e.y, dx: e.dx, dy: e.dy, ...(e.stack ? { stack: { level: e.stack.level, ...(e.stack.level ? {} : { root: e.stack.root }) } } : {}), turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), net: isNet(wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
             high: jack ? high : view.lean ? 0 : hand?.type === 'cable' && hand.id === id && hand.side === side ? 14 : -8,
           });
         }
@@ -694,9 +802,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const rest: CableShape[] = [];
       const front: CableShape[] = [];
       const above: CableShape[] = [];
+      const forks = new Map<string, number[]>();
+      for (const id of wires.keys()) for (const side of ['from', 'to'] as const) {
+        const tap = tapAt(id, side);
+        if (tap) forks.set(tap.of, [...(forks.get(tap.of) ?? []), tap.at]);
+      }
       for (const [id, wire] of wires) {
-        const over = inFace(wire.from) || inFace(wire.to);
-        (lit(id) ? front : over ? above : rest).push({ path: hung(calm.shape(id), wire), color: tone(wire), front: lit(id), thin: over, net: isNet(wire) });
+        const over = hangs(wire);
+        // It goes into a Y on it, and comes out again behind that.
+        const gaps = forks.get(id)?.map((at): [number, number] => [at, (TEE.body - 4) * (over ? TEE.thin : 1)]) ?? [];
+        for (const path of without(hung(shapeOf(id), wire), gaps)) (lit(id) ? front : over ? above : rest).push({ path, color: tone(wire), front: lit(id), thin: over, net: isNet(wire) });
       }
       paint.cables('cables', rest);
       paint.cables('over', above);
@@ -779,7 +894,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       for (const side of ['from', 'to'] as const) {
         const spot = wire[side];
         const e = end(picked.id, side);
-        if (e.front) {
+        if (e.front && !e.stack) {
           if ('jack' in spot) ring(spot.jack, 1.6);
           continue;
         }
@@ -1196,8 +1311,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       // Without storage it is offered, not done.
     }
     if (first) void begin();
-    else void makeRoom().then(fit);
+    else void tidy().then(makeRoom).then(fit);
     fit();
+  }
+  /** Older versions kept cables with a loose end, and one stays when the window ends with a plug in the hand. */
+  async function tidy(): Promise<void> {
+    const lost = Object.entries(mirror.patch.cables).flatMap(([id, c]) => (!c.wireless && ('loose' in c.from || 'loose' in c.to) ? [id] : []));
+    if (lost.length && (await mirror.edit([...pull(mirror, lost), ...idle(mirror, lost)]))) chrome.say(lost.length > 1 ? `Removed ${lost.length} cables that were plugged in at one end only. Ctrl+Z brings them back.` : 'Removed a cable that was plugged in at one end only. Ctrl+Z brings it back.');
   }
 
   // -------------------------------------------------------------- changes
@@ -1634,6 +1754,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const shank = (e: End): Path => [[e.x - e.dx * PIN, e.y - e.dy * PIN], [e.x + e.dx * PLUG, e.y + e.dy * PLUG]];
   /** What is in a jack comes first there. With `another` a further cable begins at a jack that has one. */
   function under(p: Point, another = false): Under | null {
+    const face = faceJack(p);
+    const inIt = face && !another ? plugOf(face) : null;
+    if (inIt) return inIt;
+    if (face && !sockets.get(face)!.pack) return { on: 'socket', jack: face, socket: sockets.get(face)!.socket };
     const near = Math.max(18, 9 / view.scale);
     let best: Under | null = null;
     let least = near;
@@ -1651,11 +1775,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const spot = wires.get(id)![side];
         // Right beside a plug is the gear itself.
         if ('jack' in spot && (another || far < -10)) continue;
-        if (e.front) {
-          const d = Math.hypot(p.x - e.x, p.y - e.y);
-          if (d < 15 && d < least) [best, least] = [{ on: 'plug', id, side }, d];
-          continue;
-        }
+        if (e.front && !e.stack) continue;
         const d = off('jack' in spot ? limb(e, layer.turn(spot.jack)) : shank(e), p);
         // With several cables in one jack it takes the newest.
         if (d <= least) [best, least] = [{ on: 'plug', id, side }, d];
@@ -1664,11 +1784,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (best) return best;
     const taken = new Set(another ? [] : [...wires.values()].flatMap((w) => [w.from, w.to]).flatMap((s) => ('jack' in s ? [s.jack] : [])));
     for (const [jack, { piece, socket, pack, cv }] of sockets) {
-      if (cv || taken.has(jack)) continue;
-      if (socket.front) {
-        if (!pack && Math.hypot(p.x - piece.x - socket.x, p.y - piece.y - socket.y + up(piece, socket.x, socket.y)) < 15) return { on: 'socket', jack, socket };
-        continue;
-      }
+      if (cv || socket.front || taken.has(jack)) continue;
       const along = (p.x - piece.x - socket.x) * socket.dx + (p.y - piece.y - socket.y) * socket.dy;
       const across = Math.abs((p.x - piece.x - socket.x) * socket.dy + (p.y - piece.y - socket.y) * socket.dx);
       // The name printed beside a unit's jack belongs to its face.
@@ -1703,12 +1819,39 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         if (d < far) [grip, far] = [g, d];
       }
       if (grip) return { on: 'grip', piece: q, id: grip.id };
-      return { on: 'gear', piece: q };
+      // What hangs over a face is in front of it.
+      const over = isPack(q) ? null : cableNear(p, Math.max(6, 5 / view.scale), (id) => hangs(wires.get(id)!));
+      return over ? { on: 'cable', id: over } : { on: 'gear', piece: q };
     }
-    least = Math.max(9, 7 / view.scale);
-    for (const id of wires.keys()) {
-      const d = off(calm.shape(id), p);
-      if (d < least) [best, least] = [{ on: 'cable', id }, d];
+    const id = cableNear(p, Math.max(9, 7 / view.scale));
+    return id ? { on: 'cable', id } : null;
+  }
+  /** The nearest jack in a face. They stand close together, so none has more than its half of the way to the next. */
+  function faceJack(p: Point): string | null {
+    let best: string | null = null;
+    let least = Math.min(18, Math.max(15, 9 / view.scale));
+    for (const [jack, { piece, socket, cv }] of sockets) {
+      if (!socket.front || cv) continue;
+      const d = Math.hypot(p.x - piece.x - socket.x, p.y - piece.y - socket.y + up(piece, socket.x, socket.y));
+      if (d < least) [best, least] = [jack, d];
+    }
+    return best;
+  }
+  /** The plug in a jack, the newest if there are several. */
+  function plugOf(jack: string): Under | null {
+    for (const [id, wire] of [...wires].reverse()) for (const side of ['from', 'to'] as const) if (isIn(wire[side], jack)) return { on: 'plug', id, side };
+    return null;
+  }
+  const isIn = (s: Spot, jack: string) => 'jack' in s && s.jack === jack;
+  /** Does it hang in front of the gear, because an end is in a face? */
+  const hangs = (wire: Wire) => inFace(wire.from) || inFace(wire.to);
+  /** The nearest of these cables that is no farther away than `least`. */
+  function cableNear(p: Point, least: number, which: (id: string) => boolean = () => true): string | null {
+    let best: string | null = null;
+    for (const [id, wire] of wires) {
+      if (!which(id)) continue;
+      const d = off(hung(shapeOf(id), wire), p);
+      if (d < least) [best, least] = [id, d];
     }
     return best;
   }
@@ -1835,12 +1978,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (!hand && u?.on === 'plug') {
         const wire = { ...wires.get(u.id)! };
         wire[u.side] = at;
-        hand = { type: 'cable', id: u.id, wire, side: u.side, at, fresh: false, target: null, was: wires.get(u.id)!, pulled: pullOut(u.id, u.side, at) };
+        hand = { type: 'cable', id: u.id, wire, side: u.side, at, fresh: false, target: null, taps: { ...tapsOf(mirror.patch.cables[u.id]), [u.side]: undefined }, was: wires.get(u.id)!, pulled: pullOut(u.id, u.side, at) };
       } else if (!hand && u?.on === 'socket') {
         const side: Side = u.socket.output ? 'to' : 'from';
         const wire = { from: { jack: u.jack }, to: { jack: u.jack } } as Wire;
         wire[side] = at;
         hand = { type: 'cable', id: newId('c'), wire, side, at, fresh: true, target: null };
+      } else if (!hand && u?.on === 'cable') {
+        // Another cable from the same output, as if this one had a branch.
+        const wire = wires.get(u.id);
+        if (wire && 'jack' in wire.from && !isNet(wire)) hand = { type: 'cable', id: newId('c'), wire: { from: wire.from, to: at }, side: 'to', at, fresh: true, target: null, taps: { from: { of: u.id, at: tapPlace(u.id, 'from', bench(pressed.at)) } } };
       }
     }
     if (!hand) return;
@@ -1889,6 +2036,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       hand.at = at;
       hand.wire = { ...hand.wire, [hand.side]: at };
       hand.target = jackNear(at, hand.side);
+      if (hand.taps) delete hand.taps[hand.side];
+      hand.along = hand.target ? null : joining(hand);
+      if (hand.along) {
+        hand.target = (wires.get(hand.along)![hand.side] as { jack: string }).jack;
+        hand.taps = { ...hand.taps, [hand.side]: { of: hand.along, at: tapPlace(hand.along, hand.side, at) } };
+      }
       touch('cables');
     }
   });
@@ -1921,6 +2074,22 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     const c = side === 'to' && !net ? controlAt(p) : null;
     return c && c.d < least ? c.jack : best;
+  }
+  /** Where on a cable a Y has room: not on its plugs, and not on another Y. */
+  function tapPlace(id: string, side: Side, p: Point): number {
+    const path = shapeOf(id);
+    const others = [...wires.keys()].flatMap((q) => [tapAt(q, 'from'), tapAt(q, 'to')]).flatMap((t) => (t?.of === id ? [t.at] : []));
+    return besides(path, p, others, side);
+  }
+  /** The cable that the plug in the hand is held over. The plug then goes into the same jack as that one. */
+  function joining({ id: own, wire, side, at }: Extract<Hand, { type: 'cable' }>): string | null {
+    if (isNet(wire)) return null;
+    const far = wire[other(side)];
+    return cableNear(at, Math.max(14, 10 / view.scale), (id) => {
+      const w = wires.get(id)!;
+      // One that begins where this one does would only lead to where that goes already.
+      return id !== own && !isNet(w) && 'jack' in w[side] && !('jack' in far && isIn(w[other(side)], far.jack));
+    });
   }
   function inBay({ clientX: x, clientY: y }: MouseEvent): boolean {
     const { bay } = outside;
@@ -2044,12 +2213,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   async function plugIn(h: Extract<Hand, { type: 'cable' }>): Promise<void> {
     if (isNet(h.wire)) return network(h);
-    // A new cable that reaches no jack is not kept.
-    if (!h.target && h.fresh) return;
-    const spot: Spot = h.target ? { jack: h.target } : { x: Math.round(h.at.x / GRID) * GRID, y: Math.round(h.at.y / GRID) * GRID };
-    const wire: Wire = { ...h.wire, [h.side]: spot };
-    // Both ends lying about: that is no cable any more.
-    if (!('jack' in wire.from) && !('jack' in wire.to)) return remove({ on: 'cable', id: h.id });
+    // A cable joins two jacks. Without the second there is none.
+    if (!h.target) return h.fresh ? undefined : unplug(h);
+    const wire: Wire = { ...h.wire, [h.side]: { jack: h.target } };
     const ways = (w: Wire) => JSON.stringify([w.from, w.to]);
     if (h.was && ways(h.was) === ways(wire)) return h.pulled && restore(h.id, h.was, h.pulled);
     if ([...wires].some(([id, w]) => id !== h.id && ways(w) === ways(wire))) {
@@ -2063,15 +2229,34 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     // The usual amount for what gets CV for the first time. A cable that had one keeps it.
     const amount = into && mirror.patch.cables[h.id]?.amount === undefined ? amountFor(mirror, into) : undefined;
     const sets: Edit[] = amount !== undefined && !h.fresh ? [{ edit: 'setAmount', id: h.id, amount }] : [];
+    // Where it hangs on another cable is only for the eye. To the sound every cable goes from jack to jack.
+    const taps = Object.fromEntries(Object.entries(h.taps ?? {}).filter(([, t]) => t)) as Taps;
+    const before = mirror.patch.cables[h.id];
+    const look = { ...(before?.look as object | undefined), taps };
+    const plugs: Edit[] = h.fresh
+      ? [{ edit: 'addCable', id: h.id, cable: { ...ends, ...(amount !== undefined ? { amount } : {}), ...(Object.keys(taps).length ? { look: { taps } } : {}) } }]
+      : before && (Object.keys(taps).length || tapsOf(before))
+        ? [{ edit: 'removeCable', id: h.id }, { edit: 'addCable', id: h.id, cable: { ...before, ...ends, look } }]
+        : [{ edit: 'replug', id: h.id, ...ends }];
     rewired.set(h.id, wire);
-    const done = await mirror.finish(h.pulled?.lifted, [...more, h.fresh ? { edit: 'addCable', id: h.id, cable: { ...ends, ...(amount !== undefined ? { amount } : {}) } } : { edit: 'replug', id: h.id, ...ends }, ...sets, ...(h.fresh ? [] : idle(h.pulled?.from ?? mirror, [h.id], staying))]);
+    const mixes = !into && [...wires].some(([id, w]) => id !== h.id && 'jack' in wire.to && isIn(w.to, wire.to.jack));
+    const done = await mirror.finish(h.pulled?.lifted, [...more, ...plugs, ...sets, ...(h.fresh ? [] : idle(h.pulled?.from ?? mirror, [h.id], staying))]);
     if (done && into && h.side === 'to') {
       swayPanel(into);
       const control = controlFor(mirror, list, into);
       const action = control?.control && control.piece.actions.get(control.control.id);
       if (action && action.does === 'param' && action.also?.length) chrome.say(`This knob turns several things. The cable moves only ${placeText(mirror, into)}.`);
     }
+    if (done && mixes) chrome.say('Mixed with what is in this jack already.');
     if (rewired.get(h.id) === wire) rewired.delete(h.id);
+    touch('cables', 'gear');
+  }
+  /** Ends a cable whose plug was let go away from any jack. */
+  async function unplug({ id, pulled }: Extract<Hand, { type: 'cable' }>): Promise<void> {
+    if (picked?.on === 'cable' && picked.id === id) picked = null;
+    dropped.add(id);
+    await mirror.finish(pulled?.lifted, [{ edit: 'removeCable', id }, ...idle(pulled?.from ?? mirror, [id])]);
+    dropped.delete(id);
     touch('cables', 'gear');
   }
   /** The parameter that a cable ends at. */

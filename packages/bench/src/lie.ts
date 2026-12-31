@@ -1,7 +1,7 @@
 /* How cables lie: each as one loose, stiff curve. Of all the curves that leave both plugs straight it takes the one
    that is short and bends the least. A plug may be right-angled when a straight one would force the cable into a tight
    bend. Gear in the way matters only a little, because a cable can pass behind it. */
-import { ANGLE, CABLE_WIDTH, inside, PLUG, type Line, type Path } from '@livepatch/gear';
+import { ANGLE, CABLE_WIDTH, inside, PLUG, STACK, TEE, type Line, type Path } from '@livepatch/gear';
 import type { End } from './gear.ts';
 
 /** 0 is a straight plug. The others are right-angled: seen along the plug, the cable leaves to the left or the right. */
@@ -45,18 +45,26 @@ const COST = { angle: 55, behind: 1.6, free: 90, hit: 2500, loop: 1500, wall: 70
 export const PIN = 60;
 /** The line through a plug, from the jack to where the cable begins. */
 export function limb(e: End, turn: Turn): Path {
+  if (e.tee) return [[e.x, e.y], [e.x + e.dx * TEE.leg * (e.tee.thin ? TEE.thin : 1), e.y + e.dy * TEE.leg * (e.tee.thin ? TEE.thin : 1)]];
+  if (e.stack) {
+    const along = e.front ? STACK.short : STACK.along;
+    const head: Path = [[e.x, e.y], [e.x + e.dx * along, e.y + e.dy * along]];
+    return e.front ? head : [[e.stack.root.x, e.stack.root.y], ...head];
+  }
   if (e.front) return [[e.x, e.y]];
   if (!turn) return [[e.x, e.y], [e.x + e.dx * PLUG, e.y + e.dy * PLUG]];
   const x = e.x + e.dx * ANGLE.out;
   const y = e.y + e.dy * ANGLE.out;
   return [[e.x, e.y], [x, y], [x + e.dy * turn * ANGLE.along, y - e.dx * turn * ANGLE.along]];
 }
+/** Nothing to choose: such a plug can't be a right-angled one. */
+const fixed = (e: End) => !!(e.front || e.stack || e.tee);
 /** Where the cable comes out of its plug, and which way. It begins a little inside. */
 function exit(e: End, turn: Turn): End {
   const line = limb(e, turn);
   const [x, y] = line[line.length - 1]!;
   const [dx, dy] = turn ? [e.dy * turn, -e.dx * turn] : [e.dx, e.dy];
-  return e.front ? e : { x: x - dx * 4, y: y - dy * 4, dx, dy };
+  return e.front && !e.stack ? e : { x: x - dx * 4, y: y - dy * 4, dx, dy };
 }
 function curve(p: End, q: End, a: number, b: number, n: number): Path {
   const long = Math.hypot(q.x - p.x, q.y - p.y);
@@ -154,6 +162,7 @@ export class Lay {
     const at = new Map<string, Strand[]>();
     for (const s of all) for (const jack of [s.a, s.b]) if (jack) at.set(jack, [...(at.get(jack) ?? []), s]);
     for (const jack of this.turns.keys()) if (!at.has(jack)) this.turns.delete(jack);
+    for (const s of all) for (const [jack, e] of [[s.a, s.from], [s.b, s.to]] as const) if (jack && (e.stack || e.tee)) this.turns.set(jack, 0);
     const turn = (jack?: string): Turn => (jack ? (this.turns.get(jack) ?? 0) : 0);
 
     const line = (s: Strand, a: Turn, b: Turn): Curve => {
@@ -165,7 +174,7 @@ export class Lay {
     const stands = new Map<string, number>();
     /** What it costs that a plug stands here, whatever its cable does. */
     const stand = (jack: string, e: End, t: Turn): number => {
-      if (e.front) return 0;
+      if (fixed(e)) return 0;
       const key = `${jack} ${t}`;
       let cost = stands.get(key);
       if (cost !== undefined) return cost;
@@ -212,8 +221,8 @@ export class Lay {
         // Only a clearly better plug is worth turning one that is there already.
         let least = total(s, ...now) * (fresh ? 1 : held ? 0.7 : 0.86) - (fresh ? 0 : held ? 60 : 30);
         let choice = now;
-        for (const a of s.a && !s.from.front ? ([0, -1, 1] as const) : ([0] as const)) {
-          for (const b of s.b && !s.to.front ? ([0, -1, 1] as const) : ([0] as const)) {
+        for (const a of s.a && !fixed(s.from) ? ([0, -1, 1] as const) : ([0] as const)) {
+          for (const b of s.b && !fixed(s.to) ? ([0, -1, 1] as const) : ([0] as const)) {
             if (a === now[0] && b === now[1]) continue;
             const cost = total(s, a, b);
             if (cost < least) [least, choice] = [cost, [a, b]];
