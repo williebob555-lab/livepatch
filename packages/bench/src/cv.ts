@@ -164,6 +164,51 @@ export function reachMarks(c: Control, [low, high]: [number, number], live: numb
   return all;
 }
 
+/** A see-through second control where the CV has the value now, over the one that the hand set. Below it lies a faint
+    line for how far it can go. */
+export function ghost(c: Control, [low, high]: [number, number], live: number | null, color: Rgb, scale: number): Mark[] {
+  const all: Mark[] = [];
+  const px = 1 / scale;
+  const DARK: Rgb = [0.03, 0.04, 0.05];
+  if (c.type === 'knob') {
+    const angle = (v: number) => (v * 2 - 1) * TURN;
+    const far = c.r + 2;
+    const thick = Math.max(1.4, 1.6 * px);
+    const [a, b] = [angle(low), angle(high)];
+    const n = Math.max(1, Math.ceil((b - a) / 0.12));
+    for (let i = 0; i < n; i++) {
+      const t = a + ((b - a) * (i + 0.5)) / n;
+      const w = ((b - a) / n) * far;
+      all.push({ kind: 'bar', x: c.x + Math.sin(t) * far - w / 2, y: c.y - Math.cos(t) * far - thick / 2, w, h: thick, turn: t, color, alpha: 0.6 });
+    }
+    if (live === null) return all;
+    // Its own pointer, longer than the real one, on a cap of colored glass.
+    const t = angle(live);
+    const [from, to] = [c.r * 0.12, c.r + 3];
+    const [mid, long] = [(from + to) / 2, to - from];
+    all.push({ kind: 'bar', x: c.x - c.r * 0.82, y: c.y - c.r * 0.82, w: c.r * 1.64, h: c.r * 1.64, r: c.r * 0.82, color, alpha: 0.2 });
+    for (const [more, tint, alpha] of [[Math.max(0.7, px), DARK, 0.7], [0, color, 0.95]] as [number, Rgb, number][]) {
+      const w = Math.max(c.r * 0.26, 3 * px) + 2 * more;
+      const h = long + 2 * more;
+      all.push({ kind: 'bar', x: c.x + Math.sin(t) * mid - w / 2, y: c.y - Math.cos(t) * mid - h / 2, w, h, r: w / 2, turn: t, color: tint, alpha });
+    }
+  } else if (c.type === 'fader') {
+    const at = (v: number) => c.y + (0.5 - v) * c.length;
+    const w = Math.max(2, 2 * px);
+    all.push({ kind: 'bar', x: c.x - w / 2, y: at(high), w, h: at(low) - at(high), r: w / 2, color, alpha: 0.45 });
+    if (live === null) return all;
+    const [W, H] = [23, 2 * CAP_HALF];
+    const [x, y] = [c.x - W / 2, at(live) - H / 2];
+    const line = Math.max(3, 2.6 * px);
+    all.push(
+      { kind: 'bar', x, y, w: W, h: H, r: 2.5, color, alpha: 0.3 },
+      { kind: 'ring', x, y, w: W, h: H, r: 2.5, color, line: Math.max(1, 1.2 * px), alpha: 0.9 },
+      { kind: 'bar', x: x - 1, y: at(live) - line / 2, w: W + 2, h: line, r: 0.5, color, alpha: 0.95 },
+    );
+  } else return reachMarks(c, [low, high], live, color, scale);
+  return all;
+}
+
 /** What a cable or module brings, in words. */
 function sourceText(m: Mirror, c: Cable): string {
   if (c.wireless) return `Wireless ${c.wireless}${senderOf(m, c) ? `, ${senderOf(m, c)!.name}` : ''}`;

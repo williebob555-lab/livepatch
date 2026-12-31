@@ -6,7 +6,7 @@ import { Chrome, el, type Item } from './chrome.ts';
 import { fresh, nextJack, unused } from './blocks.ts';
 import { behind as beyond, channelsOnAir, colorOf, isPack, nextChannel, packPiece, put as plugPack, WIRELESS, wirelessPanel } from './wireless.ts';
 import { condition, type Lifted, Mirror, newId } from './core.ts';
-import { amountFor, around as ringOf, controlFor, cvInto, cvJack, cvOf, cvPanel, EDGE, nameTag, onControl, placeText, reach, reachMarks, tabs, type Place, type Tab } from './cv.ts';
+import { amountFor, around as ringOf, controlFor, cvInto, cvJack, cvOf, cvPanel, EDGE, nameTag, onControl, placeText, reach, ghost, tabs, type Place, type Tab } from './cv.ts';
 import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
 import { caught, freed, notch, twoWay } from './detent.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
@@ -985,7 +985,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       shown.set(key, { lamps: count, level: view.scale, peak, since: 0, clipped: 0 });
       if (covered(p, p.x + c.x, p.y + c.y)) continue;
       const raised = up(p, c.x, c.y);
-      for (const q of reachMarks(c, span, count < 0 ? null : now, color, view.scale)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
+      for (const q of ghost(c, span, count < 0 ? null : now, color, view.scale)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
     }
     for (const key of shown.keys()) if (!live.has(key)) shown.delete(key);
     // When the sound has stopped, the lamps still fall, and held ones go out.
