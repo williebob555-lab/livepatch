@@ -284,7 +284,7 @@ export type Reply = { id: number, ok: Answer, } | { id: number, error: Problem, 
 /**
  * From the interface. The core answers every request with one [`Reply`].
  */
-export type Request = { id: number, } & ({ "command": "hello", protocol: number, } | { "command": "edit", edits: Array<Edit>, seconds?: number, } | { "command": "load", patch: Patch, } | { "command": "setSettings", settings: Settings, } | { "command": "levels" } | { "command": "quit" });
+export type Request = { id: number, } & ({ "command": "hello", protocol: number, } | { "command": "edit", edits: Array<Edit>, seconds?: number, } | { "command": "recallScene", block: string, scene: string, seconds?: number, } | { "command": "load", patch: Patch, } | { "command": "setSettings", settings: Settings, } | { "command": "levels" } | { "command": "quit" });
 
 export type Settings = { 
 /**

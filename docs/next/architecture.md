@@ -58,6 +58,14 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
 2. `edit` applies a list of edits, all or none, and answers with the edits that
    take them back. That is the whole undo system: keep the answers. While a knob
    is turned, send an edit per frame and keep only the first undo.
+   `recallScene` makes such a list itself, from the scenes that the interface
+   stored in the mixer's config, so that a scene can be recalled with no window
+   open. `livepatch-core --scene [mixer] <scene>` sends it, for a keyboard
+   shortcut. `scene` is an id, the number of a key from 1, `next` or `previous`.
+   In launchers up to 0.2.3 every call of `livepatch-core` counts as a start, and
+   the second one makes them give up a version on trial. The launcher is not
+   part of an update. A command that has to work with those ends in
+   `--put-back`, which they do not count, and the core ignores it there.
 3. `levels` is answered with one binary frame. Ask again after drawing it. A
    slow window skips frames, and a hidden one that stops asking costs nothing.
    The numbers are the cables, then the meters (strips and mixes), then the
@@ -114,6 +122,9 @@ generates its controls from it. Values travel in the parameter's own unit, and
 - An edit with `seconds` lets its parameters travel, for the presets of a mixer.
   The audio thread moves them (`Way` in `lp-graph/src/params.rs`), so it goes on
   without a window, and a knob that is grabbed meanwhile leaves the others alone.
+- **What the Mixer keeps in its `config`:** `scenes` (one for each key, null for an
+  empty one), `safe` (ids of strips that no scene changes) and `direct` (ids of
+  strips whose direct output has a jack on the face).
 - `strip.<id>/out` is a direct output: behind the gain and the modules, in front of
   pan, mute, solo and all levels. It is the strip's last node, so without a cable
   it does not exist for the audio thread.
@@ -246,6 +257,12 @@ While the core runs, nobody else has the sound cards (`cards.rs`, `put_back.rs`)
   `Event::Cards` and `Welcome.cards` list all cards and whether they are taken.
   Clients send the whole `Settings`: one without `leave` takes every card.
 
+## Pressing faster than the core answers
+
+A switch turns to the opposite of what it shows, so the window has to show a press
+at once (`Mirror.press`). When it waited for the answer, two quick presses on Mute
+could both ask for the same and leave the channel muted.
+
 ## Versions and updates
 
 The `.rpm` puts one version into `/usr/lib/livepatch-core` and is installed by
@@ -281,6 +298,9 @@ Still open:
   short runs on a real MOTU 828 at 96 kHz with 1.6.9.
 
 ## Testing
+
+The tone of the simulated card swells and fades on every channel and pauses for up
+to 4 seconds. A test that listens for less can take that for a fault.
 
 `cargo test --workspace` needs no audio system. `crates/lp-core/tests/system.py`
 runs the core against a real PipeWire with a simulated 828, and `stress.py` next

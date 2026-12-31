@@ -9,6 +9,7 @@ use crate::kinds::Kinds;
 use crate::server::{Client, FromClient};
 use crate::names::Names;
 use crate::files;
+use crate::scenes;
 use lp_graph::{Graph, GraphError};
 use lp_protocol::*;
 use pipewire::main_loop::MainLoopRc;
@@ -81,6 +82,8 @@ pub struct Service {
     main: MainLoopRc,
     tell: Tell,
     ended: bool,
+    /// The key of the scene that each mixer recalled last.
+    recalled: HashMap<BlockId, usize>,
 
     connect: Due,
     settle: Due,
@@ -133,6 +136,7 @@ impl Service {
             main,
             tell,
             ended: false,
+            recalled: HashMap::new(),
             connect: Due::default(),
             settle: Due::default(),
             poll: Due::default(),
@@ -222,6 +226,7 @@ impl Service {
         let answer = match command {
             Command::Hello { protocol } => self.hello(from, protocol),
             Command::Edit { edits, seconds } => self.edit(edits, seconds),
+            Command::RecallScene { block, scene, seconds } => self.recall_scene(&block, &scene, seconds),
             Command::Load { patch } => self.load(patch),
             Command::SetSettings { settings } => self.set_settings(settings),
             Command::Levels => return self.levels(from),
@@ -335,10 +340,25 @@ impl Service {
         Ok(Answer::Edited { revision, undo })
     }
 
+    fn recall_scene(&mut self, id: &str, scene: &str, seconds: Option<f32>) -> Result<Answer, Problem> {
+        let Some(block) = self.patch.blocks.get(id) else {
+            return Err(problem(ProblemCode::NotFound, format!("There is no block \"{id}\".")));
+        };
+        let (key, edits) = scenes::recall(id, block, &self.kinds, scene, self.recalled.get(id).copied())?;
+        let answer = if edits.is_empty() {
+            Answer::Edited { revision: self.revision, undo: Vec::new() }
+        } else {
+            self.edit(edits, seconds)?
+        };
+        self.recalled.insert(id.into(), key);
+        Ok(answer)
+    }
+
     fn load(&mut self, patch: Patch) -> Result<Answer, Problem> {
         let (patch, left_out) = document::fit(patch, &self.kinds)?;
         // Blocks of another patch are other blocks, also with the same ids.
         self.adopt(patch, self.names.clone())?;
+        self.recalled.clear();
         self.revision += 1;
         self.save.within(Duration::from_secs(1));
         let revision = self.revision;

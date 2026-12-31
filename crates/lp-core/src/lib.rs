@@ -9,5 +9,7 @@ pub mod files;
 pub mod kinds;
 pub mod names;
 pub mod put_back;
+pub mod remote;
+pub mod scenes;
 pub mod server;
 pub mod service;
