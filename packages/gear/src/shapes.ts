@@ -159,6 +159,8 @@ export function stackPlug(tint, wide = 1, short = false) {
   const m = materials(), all = new THREE.Group(), end = relief(m, tint, wide), arm = new THREE.Group(); arm.rotation.x = Math.PI / 2; arm.position.y = 7.5; end.position.y = short ? 8.4 : 19; all.add(arm);
   if (short) end.scale.set(.8, .92, .8);
   all.add(mesh(once('k1', () => lathe([[0, 0], [8.4, 0], [8.8, .5], [8.8, 13], [8.2, 14], [6.6, 14.4], [6.6, 13.6], [4.6, 13.6]], 52)), m.shell), mesh(once('k2', () => lathe([[6.5, 13.4], [6.5, 14.7], [6, 15.1], [3.9, 15.1], [3.5, 14.6], [3.5, 6]], 44)), m.nickel), mesh(once('k3', () => lathe([[3.6, 9], [0, 9]], 32)), m.recess));
+  // The metal of its own plug, between it and what it stands on.
+  all.add(mesh(once('k7', () => lathe([[3.4, -8], [3.4, -1.2], [4.6, -1], [4.6, 0]], 32)), m.gold));
   // A seam in the cable's colour goes all around, so that one sees from above which head is whose.
   all.add(mesh(once('k4', () => lathe([[8.8, 9.6], [9.05, 10], [9.05, 11.8], [8.8, 12.2]], 52)), end.ring));
   arm.add(mesh(once(short ? 'k6' : 'k5', () => lathe(short ? [[0, 0], [5.8, 0], [5.8, 8.4]] : [[0, 0], [6.6, 0], [6.6, 9], [7.25, 10], [7.25, 13], [6.8, 13.4], [6.8, 14.2], [7.25, 14.6], [7.25, 19]], 44)), m.shell), end); return all;

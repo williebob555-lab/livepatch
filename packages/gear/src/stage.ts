@@ -30,6 +30,8 @@ interface Place {
   /** For what wears the second colour, see `coated`. */
   coat?: THREE.Color;
   move?: THREE.Matrix4;
+  /** Shows its front: what is higher than `from` stands farther back, by `lean`. */
+  front?: { lean: number; from: number };
 }
 type Built = THREE.Object3D & { moving?: THREE.Object3D };
 
@@ -76,12 +78,13 @@ class Lot {
   begin(): void {
     this.count = 0;
   }
-  add({ x, y, z, turn = 0, tilt = 0, size = 1, color: c, coat, move }: Place): void {
+  add({ x, y, z, turn = 0, tilt = 0, size = 1, color: c, coat, move, front }: Place): void {
     if (this.count >= this.most) return;
     const i = this.count++;
     base.makeRotationY(turn).scale(scaling.set(size, size, size));
     if (tilt) base.premultiply(leaning.makeRotationX(tilt));
     base.setPosition(x, y, z);
+    if (front) base.premultiply(leaning.set(1, 0, 0, 0, 0, 1, 0, 0, 0, -front.lean, 1, front.lean * front.from, 0, 0, 0, 1));
     if (this.rest) {
       inner.copy(base).multiply(this.rest);
       if (move) inner.multiply(move);
@@ -127,7 +130,7 @@ const bands = (wide: number) => Math.max(1, Math.min(3, wide));
 export const FADER = 118;
 const dimmed = (c: Rgb): Rgb => c.map((v) => 0.07 + v * 0.1) as Rgb;
 /** A 3.5 mm jack and its plug, against a 6.3 mm one. */
-const MINI = 0.56;
+const MINI = STACK.small;
 const RUBBER = new THREE.Color('#2c3034');
 
 export class Stage {
@@ -150,6 +153,8 @@ export class Stage {
   private drawn = '';
   private kept = '';
   private plugs_ = '';
+  private plugList: Plug[] = [];
+  private leaning = 0;
   /** The size of the canvas, shared by all stages on it. */
   private readonly shared: { size: string };
   private cover?: { x: number; z: number; r: number };
@@ -250,17 +255,20 @@ export class Stage {
   private readonly lotsOfShares = () => [...this.shares.heads, this.shares.small, this.shares.neck, ...Object.values(this.shares.tees)];
   /** Plugs sit exactly where they are told. Nothing pulls them there. */
   plugs(list: Plug[]): void {
-    const key = JSON.stringify(list);
+    const key = JSON.stringify([list, list.some((p) => p.stack) && this.leaning]);
     if (key === this.plugs_) return;
     this.plugs_ = key;
+    this.plugList = list;
     const lots = [this.controls.upright, ...this.plugged.flatMap((q) => Object.values(q)), ...Object.values(this.net.plugs), ...this.lotsOfShares()];
     for (const lot of lots) lot.begin();
     for (const p of list) if (p.tee) this.shares.tees[p.tee.side].add({ x: p.x * MM, y: p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), size: p.tee.thin ? TEE.thin : 1, color: tint(p.color) });
     else if (p.stack) {
       const { level, root } = p.stack;
-      const place = { x: p.x * MM, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) };
+      // While the camera leans itself, less of it is left to do here.
+      const front = { lean: STACK.lean - Math.tan(this.leaning), from: p.front ? p.high : JACK + p.high };
+      const place = { front, x: p.x * MM, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) };
       if (p.front) this.shares.small.add({ ...place, y: p.high + level * STACK.high * MINI, size: MINI });
-      else this.shares.heads[bands(p.wide) - 1]!.add({ ...place, y: JACK + p.high - 7.5 + level * STACK.high });
+      else this.shares.heads[bands(p.wide) - 1]!.add({ ...place, y: JACK + p.high - STACK.arm + level * STACK.high });
       if (root) this.shares.neck.add({ x: root.x * MM, y: JACK + p.high, z: root.y * MM, turn: Math.atan2(root.dx, root.dy) });
     } else if (p.front) this.controls.upright.add({ x: p.x * MM, y: p.high, z: p.y * MM, size: MINI, color: tint(p.color) });
     else (p.net ? this.net.plugs : this.plugged[bands(p.wide) - 1]!)[p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
@@ -313,6 +321,10 @@ export class Stage {
     });
   }
   draw(view: View, w: number, h: number, ratio: number): void {
+    if (this.leaning !== (view.lean ?? 0)) {
+      this.leaning = view.lean ?? 0;
+      this.plugs(this.plugList);
+    }
     const now = [view.x, view.y, view.scale, view.lean ?? 0, w, h, ratio].join();
     if (this.changed || now !== this.drawn) {
       this.drawn = now;
