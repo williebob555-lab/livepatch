@@ -7,12 +7,17 @@ pub mod eq;
 pub mod filter;
 pub mod gain;
 pub mod gate;
+pub mod keyboard;
 pub mod lfo;
 pub mod midi_in;
+pub mod math;
 pub mod mix;
 pub mod mixer;
 pub mod modular;
+pub mod noise;
 pub mod oscillator;
+pub mod sample_hold;
+pub mod sequencer;
 pub mod vca;
 
 use crate::kinds::KindOf;
@@ -28,11 +33,16 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(gate::Gate),
         Box::new(gain::Gain),
         Box::new(midi_in::MidiIn),
+        Box::new(keyboard::Keyboard),
         Box::new(oscillator::Oscillator),
         Box::new(filter::Filter),
         Box::new(envelope::Envelope),
         Box::new(vca::Vca),
         Box::new(lfo::Lfo),
+        Box::new(sequencer::Sequencer),
+        Box::new(noise::Noise),
+        Box::new(sample_hold::SampleHold),
+        Box::new(math::Math),
         Box::new(mix::Mix3),
     ]
 }

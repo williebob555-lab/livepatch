@@ -81,6 +81,67 @@ impl Bench {
     }
 }
 
+/// What a voice hears when the keyboard on the bench plays the keys, each for a while.
+#[test]
+fn a_keyboard_on_the_bench_plays() {
+    let port = lp_core::midi::port_of("k");
+    let of = |octave: f64, hold: f64| {
+        let blocks = json!({
+            "k": { "kind": "keyboard", "name": "K", "params": { "octave": octave, "hold": hold } },
+        });
+        Bench::new(blocks, &["k.pitch > out", "k.gate > out", "k.velocity > out"])
+    };
+    let last = |out: &[Vec<f32>]| out.iter().map(|c| (c[c.len() - 1] * 1000.0).round() / 1000.0).collect::<Vec<_>>();
+    let shut = |gate: &[f32]| gate.iter().filter(|s| **s == 0.0).count();
+
+    let mut b = of(1.0, 0.0);
+    b.graph.play(port, [0x90, 57, 127]);
+    assert_eq!(last(&b.play(0.1)), [0.075, 1.0, 1.0], "A is 9 semitones above the C, and the octave is added");
+    b.graph.set_param("k keyboard", 0, 0.0);
+    b.graph.play(port, [0x80, 57, 0]);
+    assert_eq!(last(&b.play(0.1))[1], 0.0, "it ends also when the octave has changed meanwhile");
+    // Both ends of a click in one cycle.
+    b.graph.play(port, [0x90, 60, 64]);
+    b.graph.play(port, [0x80, 60, 0]);
+    let open = b.play(0.1)[1].iter().filter(|s| **s == 1.0).count();
+    assert!((900..1100).contains(&open), "{open}");
+
+    let mut b = of(0.0, 1.0);
+    let click = |b: &mut Bench, key: u8| {
+        b.graph.play(port, [0x90, key, 100]);
+        b.play(0.05);
+        b.graph.play(port, [0x80, key, 0]);
+        b.play(0.05)
+    };
+    assert_eq!(last(&click(&mut b, 60))[..2], [0.0, 1.0], "held after the hand is gone");
+    b.graph.play(port, [0x90, 72, 100]);
+    let out = b.play(0.05);
+    assert_eq!(last(&out)[..2], [0.1, 1.0], "the next takes its place");
+    assert!((20..80).contains(&shut(&out[1])), "and begins anew: {}", shut(&out[1]));
+    b.graph.play(port, [0x80, 72, 0]);
+    b.play(0.05);
+    assert_eq!(last(&click(&mut b, 72))[1], 0.0, "the same key ends it");
+    click(&mut b, 60);
+    b.graph.set_param("k keyboard", 2, 0.0);
+    assert_eq!(last(&b.play(0.1))[1], 0.0, "and so does the switch");
+}
+
+#[test]
+fn midi_goes_through_a_cable() {
+    let port = lp_core::midi::port_of("k");
+    let blocks = json!({ "k": { "kind": "keyboard", "name": "K" }, "m": { "kind": "midi-in", "name": "M" } });
+    let mut b = Bench::new(blocks.clone(), &["k.midi > m.midi", "m.pitch > out", "m.gate > out"]);
+    b.graph.play(port, [0x90, 72, 100]);
+    b.send([0x90, 48, 100]);
+    let out = b.play(0.1);
+    assert_eq!([out[0].last(), out[1].last()], [Some(&0.1), Some(&1.0)], "the cable takes the place of other keyboards");
+    let mut b = Bench::new(blocks, &["m.pitch > out", "m.gate > out"]);
+    b.graph.play(port, [0x90, 72, 100]);
+    assert_eq!(b.play(0.1)[1].last(), Some(&0.0), "without one nothing gets there");
+    b.send([0x90, 48, 100]);
+    assert_eq!(b.play(0.1)[0].last(), Some(&-0.1));
+}
+
 fn peak(sound: &[f32]) -> f32 {
     sound.iter().fold(0.0, |peak, s| peak.max(s.abs()))
 }
@@ -330,4 +391,158 @@ fn blocks_hear_the_keyboard_they_are_set_to() {
     assert_eq!(compiled.keyboards, ["x", ""]);
     let port = |id: &str| compiled.wiring.edges[&format!("keys of {id}")].from.0.clone();
     assert_eq!([port("a"), port("b"), port("c")], ["a keyboard 0", "b keyboard 1", "c keyboard 0"]);
+}
+
+/// Where a gate opens, in samples.
+fn openings(gate: &[f32]) -> Vec<usize> {
+    (0..gate.len()).filter(|&i| gate[i] > 0.5 && (i == 0 || gate[i - 1] <= 0.5)).collect()
+}
+fn volts(cv: f32) -> f32 {
+    (cv * 10_000.0).round() / 1000.0
+}
+
+#[test]
+fn a_sequencer_plays_its_steps_in_time() {
+    // At 150 beats a minute a step is a tenth of a second.
+    let of = |more: Value| {
+        let mut params = json!({ "tempo": 150, "steps": 4, "gate": 25, "note1": 0, "note2": 12, "note3": -12, "note4": 24 });
+        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let mut b = Bench::new(json!({ "s": { "kind": "sequencer", "name": "S", "params": params } }), &["s.pitch > out", "s.gate > out", "s.clockOut > out"]);
+        b.play(1.0)
+    };
+    let out = of(json!({}));
+    let at = openings(&out[1]);
+    assert_eq!(at.len(), 10);
+    // What is new in a patch fades in, which delays the first a little.
+    at.iter().enumerate().skip(1).for_each(|(i, a)| assert!(a.abs_diff(i * 4800) <= 1, "{at:?}"));
+    assert_eq!(at.iter().map(|a| volts(out[0][a + 10])).collect::<Vec<_>>()[..5], [0.0, 1.0, -1.0, 2.0, 0.0]);
+    let open = out[1].iter().filter(|g| **g > 0.5).count();
+    assert!(open.abs_diff(12_000) < 200, "a quarter of the time: {open}");
+    assert_eq!(openings(&out[2])[1..], at[1..], "the clock goes along");
+
+    let out = of(json!({ "on2": 0 }));
+    let at = openings(&out[1]);
+    assert_eq!(at.len(), 7, "a rest has no gate: {at:?}");
+    assert_eq!(volts(out[0][4800 + 100]), 0.0, "and the pitch stays");
+    assert_eq!(openings(&of(json!({ "gate": 100 }))[1]).len(), 1, "one step goes into the next");
+    assert_eq!(openings(&of(json!({ "gate": 100, "on1": 0 }))[1]).len(), 3, "until a rest");
+    let out = of(json!({ "glide": 0.05 }));
+    assert!((0.4..0.6).contains(&volts(out[0][4800 + 1200])), "{}", volts(out[0][4800 + 1200]));
+    assert_eq!(volts(out[0][4800 + 2450]), 1.0);
+    assert_eq!(peak(&of(json!({ "run": 0 }))[1]), 0.0);
+}
+
+#[test]
+fn a_sequencer_follows_another_clock() {
+    // The LFO's square is up for the first half of each round. The second sequencer resets the first after three steps.
+    let blocks = json!({
+        "l": { "kind": "lfo", "name": "L", "params": { "rate": 10 } },
+        "s": { "kind": "sequencer", "name": "S", "params": { "gate": 50, "note1": 0, "note2": 12, "note3": -12, "note4": 24 } },
+        "r": { "kind": "sequencer", "name": "R", "params": { "steps": 3, "on2": 0, "on3": 0 } },
+    });
+    let cables = ["l.square > s.clock", "s.pitch > out", "s.gate > out", "l.square > r.clock"];
+    let mut b = Bench::new(blocks.clone(), &cables);
+    let out = b.play(1.05);
+    let at = openings(&out[1]);
+    assert_eq!(at.len(), 11, "{at:?}");
+    at[1..].windows(2).for_each(|w| assert!((w[1] - w[0]).abs_diff(4800) < 4, "{at:?}"));
+    let long = out[1][at[3]..at[4]].iter().filter(|g| **g > 0.5).count();
+    assert!(long.abs_diff(2400) < 5, "half as long as the clock's rounds: {long}");
+    let mut b = Bench::new(blocks, &[&cables[..], &["r.gate > s.reset"]].concat());
+    let out = b.play(1.05);
+    let at = openings(&out[1]);
+    let notes: Vec<_> = at.iter().map(|a| volts(out[0][a + 200])).collect();
+    assert_eq!(notes[..7], [0.0, 1.0, -1.0, 0.0, 1.0, -1.0, 0.0], "{at:?}");
+}
+
+#[test]
+fn noise_has_three_colours_of_one_loudness() {
+    let mut b = Bench::new(json!({ "n": { "kind": "noise", "name": "N" }, "m": { "kind": "noise", "name": "M" } }), &["n.white > out", "n.pink > out", "n.red > out", "m.white > out"]);
+    b.play(1.0);
+    let out = b.play(12.0);
+    let rms = |s: &[f32]| (s.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / s.len() as f64).sqrt();
+    for (sound, within) in out.iter().zip([0.01, 0.05, 0.05]) {
+        near(rms(sound), 0.2887, within);
+        assert!(peak(sound) < 1.6, "{}", peak(sound));
+    }
+    // Decibels from one band of an octave to the next, over many places in each.
+    let band = |s: &[f32], hertz: f64| (0..60).map(|i| s[i * 9000..][..9000].to_vec()).map(|s| (0..6).map(|k| tone(&s, hertz * (1.0 + k as f64 * 0.05)).powi(2)).sum::<f64>()).sum::<f64>();
+    let falls = |s: &[f32]| 10.0 * (band(s, 200.0) / band(s, 3200.0)).log10() / 4.0;
+    assert!(falls(&out[0]).abs() < 0.4, "{}", falls(&out[0]));
+    assert!((falls(&out[1]) - 3.0).abs() < 0.4, "{}", falls(&out[1]));
+    assert!((falls(&out[2]) - 6.0).abs() < 0.4, "{}", falls(&out[2]));
+    let same: f32 = out[0].iter().zip(&out[3]).map(|(a, b)| a * b).sum::<f32>() / out[0].len() as f32;
+    assert!(same.abs() < 0.002, "two of them are not the same noise: {same}");
+}
+
+#[test]
+fn sample_and_hold_keeps_a_value() {
+    let blocks = |glide: f64| json!({
+        "c": { "kind": "lfo", "name": "C", "params": { "rate": 10 } },
+        "v": { "kind": "lfo", "name": "V", "params": { "rate": 0.7 } },
+        "h": { "kind": "sample-hold", "name": "H", "params": { "glide": glide } },
+    });
+    let mut b = Bench::new(blocks(0.0), &["c.square > h.trigger", "v.sine > h.in", "h.out > out", "v.sine > out"]);
+    let out = b.play(1.0);
+    for step in 1..9 {
+        let at = step * 4800;
+        assert!((out[0][at + 100] - out[1][at]).abs() < 0.003, "{step}");
+        assert_eq!(out[0][at + 100], out[0][at + 4600]);
+    }
+    let mut b = Bench::new(blocks(0.0), &["c.square > h.trigger", "h.out > out"]);
+    let out = b.play(1.0);
+    let mut kept: Vec<_> = (1..9).map(|s| (out[0][s * 4800 + 100] * 1e5) as i32).collect();
+    kept.sort_unstable();
+    kept.dedup();
+    assert_eq!(kept.len(), 8, "on its own it takes random ones");
+    let mut b = Bench::new(blocks(0.05), &["c.square > h.trigger", "h.out > out"]);
+    let out = b.play(1.0);
+    let half = (out[0][4800 + 1200] - out[0][4700]) / (out[0][4800 + 4000] - out[0][4700]);
+    assert!((half - 0.5).abs() < 0.02, "{half}");
+}
+
+#[test]
+fn math_adds_inverts_moves_and_multiplies() {
+    let blocks = |a: f64, b: f64, offset: f64| json!({
+        "l": { "kind": "lfo", "name": "L", "params": { "rate": 3 } },
+        "m": { "kind": "math", "name": "M", "params": { "amountA": a, "amountB": b, "offset": offset } },
+    });
+    let mut b = Bench::new(blocks(50.0, -100.0, 2.0), &["l.sine > m.a", "l.triangle > m.b", "m.sum > out", "m.inverted > out", "m.product > out", "l.sine > out", "l.triangle > out"]);
+    b.play(0.2);
+    let out = b.play(0.5);
+    for i in (0..out[0].len()).step_by(97) {
+        let [sum, inverted, product, x, y] = std::array::from_fn(|k| out[k][i]);
+        assert!((sum - (0.5 * x - y + 0.2)).abs() < 1e-5);
+        assert_eq!(inverted, -sum);
+        assert!((product + 0.5 * x * y).abs() < 1e-5);
+    }
+    let mut b = Bench::new(blocks(100.0, 100.0, -5.0), &["m.sum > out"]);
+    assert_eq!(b.play(0.2)[0].last(), Some(&-0.5), "alone it is a steady voltage");
+}
+
+/// Nobody plays: the clock runs the melody and picks a chance voltage for the filter at each step.
+#[test]
+fn a_patch_plays_itself() {
+    let blocks = json!({
+        "s": { "kind": "sequencer", "name": "S", "params": { "tempo": 112, "gate": 55, "note1": -12, "note2": 0, "note3": 3, "note4": -5, "note5": 7, "note6": -12, "note7": 10, "note8": 5, "on6": 0 } },
+        "o": { "kind": "oscillator", "name": "O", "params": { "frequency": 130.8 } },
+        "f": { "kind": "filter", "name": "F", "params": { "cutoff": 500, "resonance": 62, "drive": 6, "amount": 35 } },
+        "e": { "kind": "envelope", "name": "E", "params": { "attack": 0.003, "decay": 0.3, "sustain": 20, "release": 0.3 } },
+        "v": { "kind": "vca", "name": "V" },
+        "h": { "kind": "sample-hold", "name": "H" },
+        "m": { "kind": "math", "name": "M", "params": { "amountA": 35, "offset": 0.5 } },
+    });
+    let mut b = Bench::new(blocks, &[
+        "s.pitch > o.pitch", "s.gate > e.gate", "s.clockOut > h.trigger", "h.out > m.a", "m.sum > f.pitch", "o.saw > f.in", "e.out > f.cv", "e.out > v.cv", "f.out > v.in",
+        "v.out > out",
+    ]);
+    let sound = b.play(if std::env::var("TUNE").is_ok() { 17.2 } else { 1.1 }).remove(0);
+    // The third step, from its attack on.
+    let step = (RATE as f64 * 60.0 / 112.0 / 4.0) as usize;
+    near(hertz(&sound[2 * step + 600..][..3000]), 130.8 * 2f64.powf(3.0 / 12.0), 1.0);
+    let loud = |i: usize| peak(&sound[i * step + 100..][..2000]);
+    assert!(loud(4) > 3.0 * loud(5), "the sixth is a rest: {} {}", loud(4), loud(5));
+    if let Ok(to) = std::env::var("TUNE") {
+        std::fs::write(format!("{to}.itself"), sound.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<_>>()).unwrap();
+    }
 }

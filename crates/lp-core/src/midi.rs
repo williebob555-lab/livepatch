@@ -5,12 +5,25 @@ use lp_graph::Midi;
 use lp_protocol::Block;
 
 pub const MIDI_IN: &str = "midi-in";
+/// Its jack for a cable, which takes the place of its keyboard.
+pub const MIDI_JACK: &str = "midi";
 /// So many keyboards can be told apart. One that is not connected costs nothing.
 pub const KEYBOARD_PORTS: usize = 8;
 
 /// The keyboard that a block listens to, empty for any.
 pub fn keyboard_of(block: &Block) -> &str {
     block.config.get("keyboard").and_then(|v| v.as_str()).unwrap_or_default()
+}
+
+/// A keyboard on the bench, which is played with [`lp_protocol::Command::Play`].
+pub const KEYBOARD: &str = "keyboard";
+
+/// The port of the graph where a keyboard on the bench is heard. It depends on
+/// nothing but the block, so its keys stay down when others come and go.
+pub fn port_of(block: &str) -> usize {
+    let hash = block.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    // Never one of the ports of our node.
+    hash as usize | 1 << 63
 }
 
 /// What a keyboard sends to let go of everything.
