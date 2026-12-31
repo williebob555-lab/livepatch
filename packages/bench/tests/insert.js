@@ -1,0 +1,37 @@
+// A block that is let go on a cable goes into it.
+(async()=>{const q=await require('./lib.js')({width:1500,height:860},+process.env.DSF||1);const {p,S,ok}=q;const wait=n=>p.waitForTimeout(n);
+const B=(id,kind,name,x,y,m={})=>({edit:'addBlock',id,block:{kind,name,at:{x,y},...m}});
+const C=(id,a,b,more={})=>{const [f,o]=a.split('.');const [t,i]=b.split('.');return {edit:'addCable',id,cable:{from:{block:f,port:o},to:i[0]==='='?{block:t,param:i.slice(1)}:{block:t,port:i},...more}}};
+const patch=()=>S(()=>structuredClone(t.mirror.patch));const undos=()=>S(()=>t.mirror.undos.length);
+const soon=async f=>{for(let i=0;i<40;i++){if(await f())return true;await wait(100)}return false};
+const s=x=>x.port?`${x.block}.${x.port}`:x.param?`${x.block}.=${x.param}`:'loose';const ways=async()=>Object.values((await patch()).cables).map(c=>`${s(c.from)}>${s(c.to)}`).sort().join(' ');
+// Where a cable is halfway, and where a piece is grabbed, in the window.
+const half=id=>S(id=>{t.survey();const l=t.shapeOf(id);const n=t.onPath(l,.5);const v=t.view;return [(n.x-v.x)*v.scale,(n.y-v.y)*v.scale]},id);
+const grip=id=>S(id=>{t.survey();const g=t.list().find(q=>q.id===id);const v=t.view;return {at:[(g.x+g.w/2-v.x)*v.scale,(g.y+9-v.y)*v.scale],down:(g.h/2-9)*v.scale}},id);
+const take=async(id,to,{shift,drop=true}={})=>{const g=await grip(id);await p.mouse.move(...g.at);await p.mouse.down();await p.mouse.move(g.at[0]+20,g.at[1]+20);if(shift)await p.keyboard.down('Shift');await p.mouse.move(to[0],to[1]-g.down,{steps:4});await wait(300);if(drop){await p.mouse.up();if(shift)await p.keyboard.up('Shift');await wait(900)}};
+const lit=()=>S(()=>[...t.wires().keys()].filter(t.lit).join());
+const start=async(...e)=>{await q.reset(e);await wait(900)};
+const row=[B('g','app-in','Guitar',0,0,{config:{channels:2}}),B('o','app-out','Mic',1300,0,{config:{channels:2}}),C('k','g.out','o.in')];
+
+await start(...row,B('e','eq','EQ',600,500));const was=await patch();let n=await undos();let mid=await half('k');
+await take('e',mid,{drop:false});ok('the cable lights up under the block',await lit()==='k',await lit());if(process.env.SHOT)await p.screenshot({path:process.env.SHOT});
+await p.mouse.up();ok('and leads through it after',await soon(async()=>await ways()==='e.out>o.in g.out>e.in'),await ways());ok('as one step',await undos()===n+1);
+await S(()=>t.mirror.step(true));await wait(500);ok('that one undo takes back',JSON.stringify((await patch()).cables)===JSON.stringify(was.cables)&&JSON.stringify((await patch()).blocks.e.at)===JSON.stringify(was.blocks.e.at),await ways());
+await start(...row,B('e','eq','EQ',600,500));await take('e',await half('k'),{shift:true});ok('with Shift it only lies there',await ways()==='g.out>o.in',await ways());
+await start(...row,B('e','eq','EQ',600,500));mid=await half('k');await take('e',[mid[0],mid[1]+150]);ok('beside the cable too',await ways()==='g.out>o.in',await ways());
+await start(...row,B('e','eq','EQ',300,500),B('f','eq','EQ 2',800,500),C('l','e.out','f.in'));await take('e',await half('k'));ok('one with a cable of its own stays as it is',await ways()==='e.out>f.in g.out>o.in',await ways());
+await start(...row,B('v','envelope','Envelope',600,500));await take('v',await half('k'));ok('CV gear does not go into an audio cable',await ways()==='g.out>o.in',await ways());
+
+// CV: how far it moves the control stays at the control.
+await start(B('l','midi-in','MIDI',0,0),B('f','filter','Filter',900,0,{params:{cutoff:900}}),B('v','envelope','Envelope',400,600),C('k','l.gate','f.=cutoff',{amount:.3,highest:4000}));
+await take('v',await half('k'));ok('an envelope goes into a gate',await ways()==='l.gate>v.gate v.out>f.=cutoff',await ways());
+const cs=Object.values((await patch()).cables);ok('and the control moves as far as before',cs.some(c=>c.to.param&&c.amount===.3&&c.highest===4000)&&cs.some(c=>c.to.port&&c.amount===undefined&&c.highest===undefined),JSON.stringify(cs));
+
+// Out of the Library.
+await start(...row);n=await undos();mid=await half('k');const page=await S(([x,y])=>{const r=document.querySelector('canvas').getBoundingClientRect();return {x:x+r.left,y:y+r.top}},mid);
+await S(at=>t.carry('compressor',at),page);await wait(500);ok('one from the Library lights it up as well',await lit()==='k',await lit());
+await S(at=>{t.carry('compressor',null);return t.add('compressor',at)},page);await wait(900);const [id]=Object.entries((await patch()).blocks).find(([,b])=>b.kind==='compressor');
+ok('and goes into it',await ways()===[`${id}.out>o.in`,`g.out>${id}.in`].sort().join(' '),await ways());ok('as one step too',await undos()===n+1);
+if(process.env.SHOT2)await p.screenshot({path:process.env.SHOT2});
+await S(()=>t.mirror.step(true));await wait(500);ok('which undo takes away with its cables',await ways()==='g.out>o.in'&&!(await patch()).blocks[id]);
+await q.end()})().catch(e=>{console.log(e.stack.slice(0,900));process.exit(1)})

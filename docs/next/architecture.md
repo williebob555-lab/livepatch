@@ -386,6 +386,12 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   PipeWire. `packages/bench/tests/faster.js` learns in the window: the simulated core
   takes messages from the file that `LIVEPATCH_SIMULATE_MIDI` names. It also tests
   copying, cutting and duplicating.
+- A block let go with its middle on a cable goes into it (`packages/bench/src/insert.ts`,
+  `tests/insert.js`). It needs an unused way through: `in` or `gate` to `out`, or the
+  first portals of a custom block, with the same kind of signal as the cable. A reset or
+  pitch input is no way through. The amount and limits of a CV cable stay on the half
+  that ends at the control. While a block is carried out of the Library no cable is laid
+  around it, or none would ever run through its middle.
 - `crates/lp-core/tests/keys.py` plays a synth from a MIDI file through a real PipeWire.
 - `crates/lp-core/tests/synth.rs` checks pitch, times and aliasing, and writes a melody
   with `TUNE=<file>` (raw 32-bit float, mono, 48 kHz). `packages/bench/tests/synth.js`
