@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 const FRAMES: usize = 64;
 const RATE: u32 = 48_000;
 
-/// A patch whose cables are `from.port > to.port`. What goes into `out.1`, `out.2`… is recorded.
+/// A patch whose cables are `from.port > to.port`, with `~3` for a wireless module on channel 3. What goes into `out.1`, `out.2`… is recorded.
 struct Bench {
     graph: Graph,
     renderer: Renderer,
@@ -29,6 +29,11 @@ impl Bench {
                 let (block, port) = text.split_once('.').unwrap();
                 json!({ "block": block, "port": port })
             };
+            let loose = json!({ "loose": { "x": 0, "y": 0 } });
+            if let Some((channel, from, to)) = to.strip_prefix('~').map(|c| (c, jack(from), loose.clone())).or_else(|| from.strip_prefix('~').map(|c| (c, loose.clone(), jack(to)))) {
+                patch["cables"][i.to_string()] = json!({ "from": from, "to": to, "wireless": channel.parse::<u32>().unwrap() });
+                continue;
+            }
             let to = if to.starts_with("out") {
                 outs += 1;
                 let id = format!("out{outs}");
@@ -239,6 +244,32 @@ fn a_voice_is_silent_until_a_key_is_pressed() {
 }
 
 /// Writes a tune to the file named in `TUNE`, as raw 32 bit floats: `TUNE=/tmp/tune.f32 cargo test -p lp-core --test synth tune`.
+#[test]
+fn control_goes_through_the_air_unchanged() {
+    let blocks = || json!({
+        "midi": { "kind": "midi-in", "name": "Keys" }, "osc": { "kind": "oscillator", "name": "Osc" },
+        "env": { "kind": "envelope", "name": "Env" }, "vca": { "kind": "vca", "name": "VCA" },
+    });
+    let ends = ["osc.saw > out", "env.out > out", "vca.out > out"];
+    let mut wired = Bench::new(blocks(), &[&["midi.pitch > osc.pitch", "midi.gate > env.gate", "env.out > vca.cv", "osc.saw > vca.in"][..], &ends].concat());
+    let mut air = Bench::new(
+        blocks(),
+        &[&["midi.pitch > ~1", "~1 > osc.pitch", "midi.gate > ~2", "~2 > env.gate", "env.out > ~3", "~3 > vca.cv", "osc.saw > ~4", "~4 > vca.in"][..], &ends].concat(),
+    );
+    for key in [33u8, 96] {
+        for bytes in [[0x90, key, 100], [0x80, key, 0]] {
+            wired.send(bytes);
+            air.send(bytes);
+            let (a, b) = (wired.play(0.2), air.play(0.2));
+            assert!(peak(&a[2]) > 0.05);
+            for (a, b) in a.iter().zip(&b) {
+                let far = a.iter().zip(b).fold(0.0f32, |far, (a, b)| far.max((a - b).abs()));
+                assert!(far < 1e-6, "{far}");
+            }
+        }
+    }
+}
+
 #[test]
 fn tune() {
     let Ok(to) = std::env::var("TUNE") else { return };

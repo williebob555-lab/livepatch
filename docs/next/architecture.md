@@ -148,10 +148,11 @@ generates its controls from it. Values travel in the parameter's own unit, and
   end is loose, and says where the module lies while it is in no jack. For each
   channel with somebody on both sides the compiler adds one node that passes
   everything on (`wireless N`), so any number may send and get, on any level of
-  custom blocks. Sound only: MIDI jacks refuse one. The catalog says how many
+  custom blocks. Sound and control signals pass unchanged; MIDI jacks refuse one. The catalog says how many
   channels the core knows (`wireless`), and an interface that finds 0 there, from
   an older core, offers no modules. The interface's part is `bench/src/wireless.ts`
-  and draws each module as a piece of its own without blocks.
+  and draws each module as a piece of its own without blocks. On a jack in a
+  face it is a round cap (`CAP`), so that it covers no neighbour.
 - **CV limits.** `lowest` and `highest` on a cable are the values, in the
   parameter's own unit, that it may not move the parameter beyond.
 - **Wide mixes.** A mix has 1 to 64 channels. `routes` in a strip says to which of

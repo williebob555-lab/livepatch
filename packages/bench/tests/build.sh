@@ -20,6 +20,6 @@ import { openBench } from './tb/src/index.ts';
 import { connect } from '@livepatch/protocol';
 const core = connect(); (window as any).core = core; (window as any).bench = openBench(document.body, core);
 P
-(cd "$work" && node_modules/.bin/esbuild main.ts --bundle --format=esm --loader:.woff2=binary --alias:@livepatch/bench=./tb/src/index.ts --outfile=app.js --log-level=warning)
+(cd "$work" && NODE_PATH="$work/node_modules" node_modules/.bin/esbuild main.ts --bundle --format=esm --loader:.woff2=binary --alias:@livepatch/bench=./tb/src/index.ts --outfile=app.js --log-level=warning)
 mkdir -p "$page"; cp "$work/app.js" "$page/"; echo '<!doctype html><meta charset="utf-8"><body style="margin:0"><script type="module" src="app.js"></script>' > "$page/index.html"
 rm -r "$work"

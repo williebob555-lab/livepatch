@@ -60,6 +60,8 @@ export interface Word {
   size: number;
   font?: 'plain' | 'heavy';
   align?: 'left' | 'right';
+  /** What can be seen of it has its middle at `x` and `y`, in both directions. */
+  middle?: boolean;
   color: Rgb;
   part?: string;
   /** What a double click on it renames. */
@@ -115,7 +117,9 @@ export interface Gear {
   /** Parts of the form that nobody turns, such as a coloured plate below a name. */
   plates?: { model: string; x: number; y: number; color: Rgb }[];
   /** Of a wireless module: the way its jack faces, what it does there, and the colour of its channel. */
-  pack?: { dx: number; dy: number; way: 'sends' | 'gets' | null; color: Rgb };
+  pack?: { dx: number; dy: number; way: 'sends' | 'gets' | null; color: Rgb;
+    /** How high the face lies that it stands on, in millimetres, if not that of a synth module. */
+    base?: number };
   /** A glass with a workspace behind it. */
   screen?: { x: number; y: number; w: number; h: number };
 }
