@@ -4,7 +4,7 @@ import { toTravel, type Block, type Device, type Edit, type Param, type Source, 
 import { inputSettings, type Room } from './block-settings.ts';
 import type { Mirror } from './core.ts';
 import { nameOfScene } from './scenes.ts';
-import { buildInputs } from './inputs.ts';
+import { buildInputs, isApp, moreKey } from './inputs.ts';
 import { buildMixer, mixerSettings } from './mixer.ts';
 import { POD_GO } from './pod-go.ts';
 import { SKINS, skinOf } from './skins.ts';
@@ -26,7 +26,7 @@ export interface Kind {
 }
 export const KINDS: Record<string, Kind> = {
   'app-in': { title: 'Audio In', about: 'Sound from an app', look: 'green', group: 'Apps', also: 'application music game browser virtual output playback multi channel network dante', settings: (...all) => inputSettings(...all) },
-  'app-out': { title: 'App Mic', about: 'A microphone for an app', look: 'purple', group: 'Apps', also: 'application discord record microphone virtual input stream' },
+  'app-out': { title: 'App Mic', about: 'A microphone for an app', look: 'purple', group: 'Apps', also: 'application discord record microphone virtual input stream multi channel network dante', settings: (...all) => inputSettings(...all) },
   'hardware-in': { title: '828 In', about: 'Inputs of the 828', look: 'rack', group: 'Hardware', also: 'motu microphone line device interface' },
   'hardware-out': { title: '828 Out', about: 'Outputs of the 828', look: 'rack', group: 'Hardware', also: 'motu speakers headphones monitor television device interface' },
   mixer: { title: 'Mixer', about: 'Levels, pan, mute and solo', look: 'crimson', group: 'Mixing', also: 'console fader channel sum', build: (...all) => buildMixer(...all), settings: (...all) => mixerSettings(...all) },
@@ -38,8 +38,8 @@ export const KINDS: Record<string, Kind> = {
   'group-out': { title: 'Portal Out', about: 'Inside a custom block: one of its jacks', look: 'rack', group: 'Custom', also: 'group output jack effects send main', build: (p, id, b, m) => buildPortal(p, id, b, m, saying(p)) },
 };
 export const isHardware = (kind: string) => kind === 'hardware-in' || kind === 'hardware-out';
-/** The 828 on the bench is one block of the core for each of its jacks, and an Audio In one for each channel. `unit` holds them together. */
-export const hasRows = (kind: string) => isHardware(kind) || kind === 'app-in';
+/** The 828 on the bench is one block of the core for each of its jacks, and an Audio In or App Mic one for each channel. `unit` holds them together. */
+export const hasRows = (kind: string) => isHardware(kind) || isApp(kind);
 export const unitOf = (id: string, b: Block) => (hasRows(b.kind) && lookOf(b).unit) || id;
 
 /** What a person changed about how a block looks. It is in the block's `look`, which the core keeps. */
@@ -58,7 +58,7 @@ export interface Style {
 export interface Look {
   unit?: string;
   row?: number;
-  /** By mixer, the strip that the network cable last took this channel to. */
+  /** By mixer, the strip or mix that the network cable last joined this channel with. */
   was?: Record<string, string>;
   /** What a person calls the whole rack. */
   title?: string;
@@ -238,7 +238,7 @@ export function piece(m: Mirror, id: string, blocks: [string, Block][]): Piece {
     controls: [], sockets: [], words: [], meters: [], rules: [], blocks: list.map((q) => q[0]), actions: new Map(), names: new Map(), style, coats: [], parts: new Map(), face: { x: 0, y: 0 },
   };
   if (isHardware(b.kind)) rack(p, list, m);
-  else if (b.kind === 'app-in' && list.length > 1) buildInputs(p, list, m);
+  else if (isApp(b.kind) && list.length > 1) buildInputs(p, list, m);
   else if (KINDS[b.kind]!.build) KINDS[b.kind]!.build!(p, first, b, m);
   else pedal(p, first, b, m, title);
   if (!p.coats.length) {
@@ -367,7 +367,7 @@ export function knob(p: Piece, block: string, b: Block, path: string, spec: Para
 
 function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   const kind = m.kind(b.kind);
-  const app = b.kind === 'app-in' || b.kind === 'app-out';
+  const app = isApp(b.kind);
   if (app) p.h = 160;
   const middle = app ? 60 : 140;
   for (const port of kind?.ports ?? []) {
@@ -380,6 +380,8 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   if (app) {
     p.meters.push({ id: 'level', part: 'level', x: b.kind === 'app-in' ? 20 : 52, y: 42, w: 128, h: 36, upright: false });
     heading(p, id, b.name, title, 16, 124, 168, 26);
+    moreKey(p, m, 172, 21, 12);
+    part(p, 'more', 'One more channel', [172, 21], [157, 7, 187, 35]);
     const x = b.kind === 'app-in' ? 20 : 52;
     part(p, 'level', 'Level', [x, 42], [x - 5, 37, x + 133, 83]);
     part(p, 'name', 'Name', [16, 124], [12, 96, 188, 140]);

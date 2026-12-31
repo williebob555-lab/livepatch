@@ -8,7 +8,7 @@ import { condition, Mirror, newId } from './core.ts';
 import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
 import { hasRows, isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Piece } from './gear.ts';
-import { carry as overNetwork, channelsIn, combine, MOST_INPUTS, pull, single, strands, trunkOf, type Some } from './inputs.ts';
+import { carry as overNetwork, channelsIn, combine, isApp, MOST_INPUTS, pull, single, strands, trunkOf, type Some } from './inputs.ts';
 import { disarm, mixerMenu } from './mixer.ts';
 import { put, takes } from './modules.ts';
 import { scenesOf } from './scenes.ts';
@@ -644,7 +644,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         mirror.peaks(id).forEach((v, i) => (peaks[i] = Math.max(peaks[i] ?? 0, v)));
       }
       // The network cable shows no level of its own, but each channel in it does.
-      if (p.kind === 'app-in' && p.blocks.length > 1) for (const [id, c] of Object.entries(mirror.patch.cables)) if (block && 'block' in c.from && c.from.block === block && trunkOf(mirror, c)) mirror.peaks(id).forEach((v, i) => (peaks[i] = Math.max(peaks[i] ?? 0, v)));
+      if (isApp(p.kind) && p.blocks.length > 1) for (const [id, c] of Object.entries(mirror.patch.cables)) if (trunkOf(mirror, c)?.app === block) mirror.peaks(id).forEach((v, i) => (peaks[i] = Math.max(peaks[i] ?? 0, v)));
     }
     if (!peaks.length) return [0];
     return peaks.slice(0, 8).map((v) => standing(m, 20 * Math.log10(Math.max(v, 1e-6))));
@@ -1013,7 +1013,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const top = tops.has(id);
       // Two blocks of one name would be two devices of one name in other apps.
       const [, stem, n] = b.name.match(/^(.*?)(?: (\d+))?$/)!;
-      if (top || b.kind === 'app-in' || b.kind === 'app-out') for (let k = +(n ?? 1); taken.has(b.name); k++) b.name = `${stem} ${k + 1}`;
+      if (top || isApp(b.kind)) for (let k = +(n ?? 1); taken.has(b.name); k++) b.name = `${stem} ${k + 1}`;
       taken.add(b.name);
       const mine = names.get(id)!;
       if (hasRows(b.kind)) {
@@ -1144,18 +1144,18 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       await mirror.edit(p.blocks.map((id) => ({ edit: 'moveBlock', id, at })));
     }
   }
-  /** Makes one Audio In of several. It stands where the first of them was. */
+  /** Makes one Audio In or App Mic of several. It stands where the first of them was. */
   async function combineAll(those: Piece[]): Promise<void> {
     survey();
     const sorted = [...those].sort((a, b) => a.y - b.y || a.x - b.x);
     const first = sorted[0]!;
     const all: Some = sorted.flatMap((p) => channelsIn(mirror, p.id));
-    if (all.length > MOST_INPUTS) return chrome.say(`One Audio In holds up to ${MOST_INPUTS} channels.`);
+    if (all.length > MOST_INPUTS) return chrome.say(`One ${KINDS[first.kind]!.title} holds up to ${MOST_INPUTS} channels.`);
     const { unit, blocks, edits } = combine(mirror, all, lookOf(mirror.patch.blocks[first.blocks[0]!]!));
     const at = free(piece(mirror, unit, blocks), first.x, first.y, ROOM, [], new Set(those.map((p) => p.id)));
     if (await mirror.edit([...edits, ...all.map(([id]): Edit => ({ edit: 'moveBlock', id, at }))])) pick(unit);
   }
-  /** Gives one channel of an Audio In a block of its own again. */
+  /** Gives one channel of an Audio In or App Mic a block of its own again. */
   async function takeOut(p: Piece, id: string): Promise<void> {
     survey();
     const { block, edits } = single(mirror, id);
@@ -1457,10 +1457,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   });
   function jackNear(p: Point, side: Side): string | null {
     let best: string | null = null;
-    const net = hand?.type === 'cable' && isNet(hand.wire);
+    const wire = hand?.type === 'cable' ? hand.wire : null;
+    const net = !!wire && isNet(wire);
+    const far = wire?.[other(side)];
+    // The network goes between a mixer and apps.
+    const mixer = net && !!far && 'jack' in far && sockets.get(far.jack)?.piece.kind === 'mixer';
     let least = Math.max(46, 26 / view.scale);
     for (const [jack, { piece, socket }] of sockets) {
-      if (socket.output !== (side === 'from') || !!socket.net !== net) continue;
+      if (socket.output !== (side === 'from') || !!socket.net !== net || (net && (piece.kind === 'mixer') === mixer)) continue;
       const d = Math.hypot(p.x - piece.x - socket.x - socket.dx * 14, p.y - piece.y - socket.y - socket.dy * 14);
       if (d < least) [best, least] = [jack, d];
     }
@@ -1532,11 +1536,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   async function network(h: Extract<Hand, { type: 'cable' }>): Promise<void> {
     if (!h.target) return h.fresh ? undefined : remove({ on: 'cable', id: h.id });
     const wire: Wire = { ...h.wire, [h.side]: { jack: h.target } };
-    const [unit, mixer] = [wire.from, wire.to].map((s) => ('jack' in s ? s.jack.slice(0, s.jack.lastIndexOf(':')) : ''));
+    const ends = [wire.from, wire.to].map((s) => ('jack' in s ? s.jack.slice(0, s.jack.lastIndexOf(':')) : ''));
+    const [unit, mixer] = mirror.patch.blocks[ends[1]!]?.kind === 'mixer' ? ends : ends.reverse();
     // In the same two jacks as before, it only takes along what is not there yet.
     const old = h.fresh || h.id === `net ${unit} ${mixer}` ? [] : strands(mirror, h.id);
     const way = overNetwork(mirror, channelsIn(mirror, unit!), mixer!, new Set(old));
-    if (!way) return chrome.say('This mixer has no room for so many channels.');
+    if (!way) return chrome.say(mirror.patch.blocks[unit!]?.kind === 'app-out' ? 'This mixer has no room for so many mixes.' : 'This mixer has no room for so many channels.');
     if (!way.edits.length && !old.length) return h.fresh ? chrome.say('These two are already connected.') : undefined;
     if (!h.fresh) rewired.set(h.id, wire);
     await mirror.edit([...pull(mirror, old), ...way.edits, ...makeWay(mixer!, [[mixer!, way.then]])]);
@@ -1603,7 +1608,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (u?.on === 'cable' || u?.on === 'plug') items.push({ text: 'Remove cable', go: () => remove({ on: 'cable', id: u.id }) });
     if (u?.on === 'gear' && many.has(u.piece.id)) {
       const those = chosen();
-      if (those.every((p) => p.kind === 'app-in')) items.push({ text: `Combine ${those.length} Audio Ins into one`, go: () => void combineAll(those) });
+      if (isApp(those[0]!.kind) && those.every((p) => p.kind === those[0]!.kind)) items.push({ text: `Combine ${those.length} ${KINDS[those[0]!.kind]!.title}s into one`, go: () => void combineAll(those) });
       items.push({ text: `Copy ${those.length} blocks`, go: () => copy(those) }, { text: `Remove ${those.length} blocks`, go: () => removeAll(those) });
     } else if (u?.on === 'gear' || u?.on === 'control') {
       const p = u.piece;
@@ -1623,9 +1628,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       }
       if (u.on === 'control') items.push(...adjust(p, u.id));
       if (key) items.push({ text: 'Rename', go: () => rename(p.id, key, here) });
-      if (hasSettings(mirror.patch.blocks[p.blocks[0]!])) items.push({ text: p.kind === 'mixer' ? 'Channels and mixes…' : isHardware(p.kind) ? 'Jacks…' : p.kind === 'app-in' ? 'Channels…' : 'Settings…', go: () => setUp(p) });
-      const inputs = p.kind === 'app-in' ? list.filter((q) => q.kind === 'app-in' && q !== carried) : [];
-      if (inputs.length > 1) items.push({ text: `Combine all ${inputs.length} Audio Ins into one`, go: () => void combineAll(inputs) });
+      if (hasSettings(mirror.patch.blocks[p.blocks[0]!])) items.push({ text: p.kind === 'mixer' ? 'Channels and mixes…' : isHardware(p.kind) ? 'Jacks…' : isApp(p.kind) ? 'Channels…' : 'Settings…', go: () => setUp(p) });
+      const alike = isApp(p.kind) ? list.filter((q) => q.kind === p.kind && q !== carried) : [];
+      if (alike.length > 1) items.push({ text: `Combine all ${alike.length} ${KINDS[p.kind]!.title}s into one`, go: () => void combineAll(alike) });
       const portal = isUnit(p.kind) ? key : p.id;
       const port = portal ? mirror.patch.blocks[portal] : undefined;
       if (portal && port && isPortal(port.kind)) {
@@ -1633,7 +1638,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         items.push({ text: cv ? 'Use for audio' : 'Use for CV', go: () => void mirror.edit([{ edit: 'setLook', id: portal, look: { ...(port.look as object | undefined), signal: cv ? 'audio' : 'cv' } }]) });
       }
       if (key && key !== 'title' && hasRows(p.kind) && p.blocks.length > 1) {
-        if (p.kind === 'app-in') items.push({ text: `Take ${mirror.patch.blocks[key]?.name} out`, go: () => void takeOut(p, key) });
+        if (isApp(p.kind)) items.push({ text: `Take ${mirror.patch.blocks[key]?.name} out`, go: () => void takeOut(p, key) });
         items.push({ text: `Remove ${mirror.patch.blocks[key]?.name}`, go: () => void mirror.edit([{ edit: 'removeBlock', id: key }]) });
       }
       if (key && p.kind === 'mixer' && mirror.patch.blocks[p.blocks[0]!]?.strips?.some((s) => s.id === key)) items.push({ text: 'Remove this channel', go: () => void mirror.edit([{ edit: 'removeStrip', id: p.blocks[0]!, strip: key }]) });

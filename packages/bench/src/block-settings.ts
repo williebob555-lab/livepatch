@@ -115,7 +115,7 @@ const hardware = (m: Mirror, unit: string, kind: string, room: Room, jack?: stri
   return show;
 };
 
-/** The channels of an Audio In: each is a device with this name for apps. */
+/** The channels of an Audio In or an App Mic: each is a device with this name for apps. */
 export function inputSettings(m: Mirror, id: string, room: Room): () => HTMLElement[] {
   const unit = unitOf(id, m.patch.blocks[id]!);
   return () => {
@@ -127,7 +127,7 @@ export function inputSettings(m: Mirror, id: string, room: Room): () => HTMLElem
     return [
       count('Channels', all.length, all.length > 1 ? () => remove(last[0]) : null, more && (() => void m.edit(oneMore(m, unit, room) ?? []))),
       ...all.map(([one, b]) => line(b.name, b.name, b.name, (name) => name && void m.edit([{ edit: 'renameBlock', id: one, name }]), all.length > 1 ? () => remove(one) : null)),
-      el('small', { textContent: 'Apps can play into each channel by its name.' }),
+      el('small', { textContent: last[1].kind === 'app-in' ? 'Apps can play into each channel by its name.' : 'Apps can pick each one as a microphone by its name.' }),
     ];
   };
 }
