@@ -8,7 +8,8 @@ Needs kglobalaccel5 (Plasma 5, for X11), xdotool and gdbus. For the one of Plasm
 KGLOBALACCEL to its path. On Wayland KWin is the service: a script there with
 `exec kwin_wayland --x11-display $DISPLAY --no-lockscreen` (KWin 6.6.4 passed). It needs
 6 seconds to start, and the pointer over its window. xdotool adds Alt to F-keys there,
-so send those by number, such as 75 for F9.
+so send those by number, such as 75 for F9. F13 is not on the keyboard that xvfb has:
+xdotool adds it for each press, and KDE then misses one now and then.
 """
 import json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time
 
@@ -121,17 +122,17 @@ check('next', core.level() == -10, core.level())
 press('super+ctrl+Prior')
 check('previous', core.level() == -30, core.level())
 
-core.ask('setShortcut', action='scene-1', keys='F13')
-check('another key', core.keys()['scene-1'] == 'F13', core.keys())
-press('F13')
+core.ask('setShortcut', action='scene-1', keys='F9')
+check('another key', core.keys()['scene-1'] == 'F9', core.keys())
+press('F9')
 check('it works', core.level() == -10, core.level())
 press('super+ctrl+2')
 press('super+ctrl+1')
 check('the old one no longer does', core.level() == -30, core.level())
 core.ask('setShortcut', action='scene-1', keys='Meta+Ctrl+2')
-check('one that is taken changes nothing', core.keys()['scene-1'] == 'F13', core.keys())
+check('one that is taken changes nothing', core.keys()['scene-1'] == 'F9', core.keys())
 core.ask('setShortcut', action='scene-1', keys='Hyper+Nonsense')
-check('nor does nonsense', core.keys()['scene-1'] == 'F13', core.keys())
+check('nor does nonsense', core.keys()['scene-1'] == 'F9', core.keys())
 core.ask('setShortcut', action='next', keys='')
 check('none', core.keys()['next'] == '', core.keys())
 
@@ -145,7 +146,7 @@ check('a scene goes and one comes', set(core.keys()) == {'scene-1', 'scene-3', '
 press('super+ctrl+3')
 check('the new one works', core.level() == -5, core.level())
 core.edit(mixer('a'), scenes(scene(1, 'Other', -20), block='a'), {'edit': 'setConfig', 'id': 'm', 'key': 'keys', 'value': True})
-press('F13')
+press('F9')
 check('with two mixers, the chosen one', (core.level(), core.level('a')) == (-10, 0), (core.level(), core.level('a')))
 core.edit({'edit': 'removeBlock', 'id': 'a'}, scenes(scene(1, 'Gaming', -10), scene(2, 'Night', -30)))
 time.sleep(1.2)
@@ -154,8 +155,8 @@ server.terminate()
 server.wait()
 check('KDE is gone', core.keys() == {}, core.keys())
 server = kde_start()
-press('F13')
-kept = {'scene-1': 'F13', 'scene-2': 'Meta+Ctrl+7', 'next': '', 'previous': 'Meta+Ctrl+PgUp'}
+press('F9')
+kept = {'scene-1': 'F9', 'scene-2': 'Meta+Ctrl+7', 'next': '', 'previous': 'Meta+Ctrl+PgUp'}
 check('it is back with the chosen keys', core.keys() == kept, core.keys())
 press('super+ctrl+7')
 check('and they work', core.level() == -30, core.level())
@@ -165,7 +166,7 @@ active = subprocess.run(['gdbus', 'call', '--session', '-d', 'org.kde.kglobalacc
 check('other apps get the keys while the core is off', 'false' in active, active)
 core = Core()
 check('and it has them again afterwards', core.keys() == kept, core.keys())
-press('F13')
+press('F9')
 check('and they work again', core.level() == -10, core.level())
 core.end()
 server.terminate()
