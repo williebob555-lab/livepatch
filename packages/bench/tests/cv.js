@@ -41,6 +41,6 @@ const pan=await plugAt('m:=strip.b/pan');
 const put=(await cables()).find(c=>c.id===f[0].id);await p.mouse.move(...pan);await p.mouse.down();await p.mouse.move(pan[0]-30,pan[1]+60,{steps:4});await p.waitForTimeout(400);
 ok('pulled, it moves nothing any more, still in the hand',(await into('m','strip.b/pan')).length===0);
 await p.keyboard.press('Escape');await p.waitForTimeout(500);await p.mouse.up();ok('Escape puts it back with its amount',JSON.stringify((await cables()).find(c=>c.id===put.id))===JSON.stringify(put));
-await drag(pan,[pan[0],705]);ok('pulled off, its end lies about',(await cables()).some(c=>c.id===f[0].id&&c.to.loose));
+await drag(pan,[pan[0],705]);ok('pulled off and let go, it is gone',!(await cables()).some(c=>c.id===f[0].id));
 await p.keyboard.press('Control+z');await p.waitForTimeout(500);ok('one undo plugs it in again',JSON.stringify((await cables()).find(c=>c.id===put.id))===JSON.stringify(put));
 await end()})().catch(e=>{console.log(e);process.exit(1)});

@@ -13,6 +13,8 @@ interface Panel {
   w: number;
   knobs: Place[];
   jacks: Place[];
+  /** Where its switch is, if it can be turned off. */
+  switch?: [number, number];
   /** What is on its screen. */
   draw?(read: Read, box: Box, color: Rgb): Mark[];
   /** A level in place of a picture. */
@@ -109,6 +111,8 @@ export const PANELS: Record<string, Panel> = {
     },
   },
   vca: { w: 80, knobs: [['level', 40, ONE], ['amount', 40, TWO]], jacks: [['in', 22, UPPER], ['cv', 58, UPPER], ['out', 58, LOWER]], level: 'out' },
+  gain: { w: 60, knobs: [['gain', 30, ONE + 4, 15]], jacks: [['in', 30, UPPER], ['out', 30, LOWER]], level: 'out', switch: [30, 160] },
+  mix: { w: 120, knobs: [['level1', 23, MID, 12], ['level2', 60, MID, 12], ['level3', 97, MID, 12]], jacks: [['in1', 23, UPPER], ['in2', 60, UPPER], ['in3', 97, UPPER], ['out', 97, LOWER]], level: 'out' },
   lfo: {
     w: 110,
     knobs: [['rate', 55, MID, 17]],
@@ -153,8 +157,15 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
   for (const [param, x, y, r = R] of panel.knobs) {
     const spec = kind?.params.find((q) => q.id === param);
     if (!spec) continue;
-    knob(p, id, b, param, spec, x, y, r, Math.min(b.kind === 'envelope' ? 36 : 44, w - 10));
+    knob(p, id, b, param, spec, x, y, r, Math.min(b.kind === 'envelope' || b.kind === 'mix' ? 36 : 44, w - 10));
     part(p, param, p.style.labels?.[param] ?? spec.title, [x, y], [x - 20, y - 20, x + 20, y + 35]);
+  }
+  const on = panel.switch && kind?.params.find((q) => q.id === 'on');
+  if (on) {
+    const [x, y] = panel.switch!;
+    p.controls.push({ id: 'on', type: 'key', x, y, r: 11, length: 21, value: valueOf(b, 'on', on) >= 0.5 ? 1 : 0, lit });
+    p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
+    p.words.push(word(p, 'ON', x, y + 19, 7.5));
   }
   jacksOf(p, id, kind, panel.jacks);
 }
@@ -166,7 +177,7 @@ export function jacksOf(p: Piece, id: string, kind: Kind | undefined, places: Pl
     const output = spec.direction === 'out';
     p.sockets.push({ id: `${id}:${port}`, x, y, dx: 0, dy: 0, output, front: true });
     const key = `jack ${port}`;
-    p.names.set(`label ${key}`, { block: id, label: { id: key, usual: spec.title } });
-    p.words.push(fitted(word(p, p.style.labels?.[key] ?? spec.title, x, y - 15.5, 7.5, { names: `label ${key}`, ...(output ? { color: rgb(p.look.body) } : {}) }), 29, 5.5));
+    p.names.set(`label ${key}`, { block: id, label: { id: key, usual: spec.title || (output ? 'Out' : 'In') } });
+    p.words.push(fitted(word(p, p.style.labels?.[key] ?? (spec.title || (output ? 'Out' : 'In')), x, y - 15.5, 7.5, { names: `label ${key}`, ...(output ? { color: rgb(p.look.body) } : {}) }), 29, 5.5));
   }
 }
