@@ -854,7 +854,10 @@ impl Audio {
         self.settle_devices();
         self.hide();
         self.settle_links();
-        self.unplug_others();
+        // Not while a link of ours is still being set up: that one would stay silent.
+        if self.ready() {
+            self.unplug_others();
+        }
         self.retire();
         if self.next_number == number {
             // Nothing is missing, so nothing was refused the last time.
