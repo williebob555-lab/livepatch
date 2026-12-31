@@ -5,7 +5,10 @@ a session bus of its own, and not those of somebody's desktop:
     LIVEPATCH_TEST=1 xvfb-run -a dbus-run-session -- crates/lp-core/tests/shortcuts.py target/release/livepatch-core
 
 Needs kglobalaccel5 (Plasma 5, for X11), xdotool and gdbus. For the one of Plasma 6 set
-KGLOBALACCEL to its path.
+KGLOBALACCEL to its path. On Wayland KWin is the service: a script there with
+`exec kwin_wayland --x11-display $DISPLAY --no-lockscreen` (KWin 6.6.4 passed). It needs
+6 seconds to start, and the pointer over its window. xdotool adds Alt to F-keys there,
+so send those by number, such as 75 for F9.
 """
 import json, os, re, shutil, socket, struct, subprocess, sys, tempfile, time
 
