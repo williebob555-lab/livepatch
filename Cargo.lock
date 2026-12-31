@@ -275,7 +275,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "lp-core"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "alsa",
  "dbus",
@@ -285,6 +285,7 @@ dependencies = [
  "lp-protocol",
  "pipewire",
  "pipewire-sys",
+ "rtrb",
  "serde",
  "serde_json",
  "thiserror",
@@ -292,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "lp-graph"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "assert_no_alloc",
  "lp-protocol",
@@ -302,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "lp-protocol"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "serde",
  "serde_json",
@@ -311,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "lp-start"
-version = "0.2.15"
+version = "0.2.16"
 
 [[package]]
 name = "memchr"
