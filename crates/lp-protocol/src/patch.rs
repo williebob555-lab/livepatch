@@ -424,7 +424,7 @@ pub enum Edit {
 impl Edit {
     /// Whether it only changes a value or a place, and nothing else with it.
     pub fn is_small(&self) -> bool {
-        matches!(self, Self::SetConfig { key, .. } if key == "cuts") || matches!(
+        matches!(self, Self::SetConfig { key, .. } if key == "cuts" || key == "notes") || matches!(
             self,
             Self::SetParam { .. } | Self::SetAmount { .. } | Self::SetLimits { .. } | Self::MoveBlock { .. } | Self::SetLook { .. }
         )

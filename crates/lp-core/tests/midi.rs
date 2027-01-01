@@ -3,6 +3,7 @@
 mod bench;
 
 use bench::*;
+use lp_core::blocks::roll::Note;
 use serde_json::json;
 
 fn hz(key: u8) -> f64 {
@@ -268,4 +269,53 @@ fn midi_comes_apart() {
     let bent = last(&mut b);
     near(bent[4], 0.5, 0.001);
     near(bent[0], 0.1 + 0.1 / 6.0, 0.001);
+}
+
+fn roll(cables: &[&str], params: serde_json::Value, notes: &[[u32; 4]]) -> Bench {
+    let b = Bench::new(
+        json!({ "k": { "kind": "midi-in", "name": "Keys" }, "c": { "kind": "clock", "name": "C" }, "r": { "kind": "roll", "name": "R", "params": params }, "o": { "kind": "midi-out", "name": "Out" } }),
+        cables,
+    );
+    let notes: Vec<_> = notes.iter().map(|n| Note::read(&json!(n)).unwrap()).collect();
+    b.effects.paper("r", &b.patch.blocks["r"]).unwrap().set(&notes);
+    b
+}
+
+#[test]
+fn a_roll_plays_what_is_drawn() {
+    // Two beats at 120, in one bar.
+    let mut b = roll(&["r.notes > o.midi"], json!({ "bars": 1 }), &[[60, 0, 48, 100], [64, 0, 192, 90], [67, 96, 24, 80]]);
+    b.play(3.9);
+    let all = b.sent();
+    let first = all[0].0;
+    let is: Vec<_> = all.iter().take(6).map(|(at, b)| ((at - first + 20) / 250, b[0], b[1])).collect();
+    assert_eq!(is, [(0, 0x90, 60), (0, 0x90, 64), (48, 0x80, 60), (96, 0x90, 67), (120, 0x80, 67), (192, 0x80, 64)]);
+    assert_eq!(all.len(), 12, "and once more in the next bar");
+    near((all[6].0 - first) as f64, 96_000.0, 2.0);
+}
+
+#[test]
+fn a_roll_follows_clocks() {
+    for cables in [&["c.notes > r.midi", "r.notes > o.midi"][..], &["c.clockOut > r.clock", "c.reset > r.reset", "r.notes > o.midi"]] {
+        let mut b = roll(cables, json!({ "bars": 1, "tempo": 60 }), &[[60, 0, 24, 100], [62, 96, 24, 100], [64, 288, 24, 100]]);
+        b.play(6.7);
+        let ons: Vec<_> = b.sent().into_iter().filter(|(_, b)| b[0] == 0x90).collect();
+        assert_eq!(ons.iter().map(|(_, b)| b[1]).collect::<Vec<_>>(), [60, 62, 64, 60, 62, 64, 60, 62, 64, 60, 62], "{cables:?}");
+        ons.windows(4).for_each(|w| near((w[3].0 - w[0].0) as f64, 96_000.0, 400.0));
+    }
+}
+
+#[test]
+fn a_roll_records() {
+    let mut b = roll(&["k.notes > r.midi", "r.notes > o.midi"], json!({ "bars": 1, "record": 1, "grid": 3 }), &[]);
+    b.play(0.52);
+    b.send([0x90, 60, 77]);
+    b.play(0.5);
+    b.send([0x80, 60, 0]);
+    b.play(0.1);
+    let played = b.effects.paper("r", &b.patch.blocks["r"]).unwrap().played();
+    assert_eq!(played.len(), 1);
+    assert_eq!((played[0].key, played[0].start, played[0].velocity), (60, 96, 77), "on the line");
+    near(f64::from(played[0].length), 96.0, 2.0);
+    assert_eq!(b.sent().iter().map(|(_, b)| b[0]).collect::<Vec<_>>(), [0x90, 0x80], "and it is heard");
 }

@@ -37,6 +37,7 @@ pub mod poly;
 pub mod quantizer;
 pub mod reverb;
 pub mod sample_hold;
+pub mod roll;
 pub mod sampler;
 pub mod sequencer;
 pub mod shifter;
@@ -73,6 +74,7 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(keyboard::Keyboard),
         Box::new(midi_cv::MidiCv),
         Box::new(midi_out::MidiOut),
+        Box::new(roll::Roll),
         Box::new(cv_midi::CvMidi),
         Box::new(clock::Clock),
         Box::new(arp::Arp),

@@ -4,6 +4,7 @@ use crate::document::{find_param, path};
 use crate::blocks::{clock::CLOCK, display::DISPLAY, keypad::KEYPAD, logic::LOGIC, midi_out::MIDI_OUT, sampler::SAMPLER, sequencer::SEQUENCER};
 use crate::names::Names;
 use crate::samples::Held;
+use crate::blocks::roll::Paper;
 use crate::kinds::{APP_IN, APP_OUT, GROUP, HARDWARE_IN, HARDWARE_OUT, Kinds, group_jack};
 use crate::midi::{APPS, APPS_PORT, NOBODY, KEYBOARD, KEYBOARD_PORTS, MIDI_IN, MIDI_JACK, keyboard_of, port_of};
 use lp_graph::{Edge, Effect, End, Io, Node, Processor, Sway, Values, What, Wiring};
@@ -55,6 +56,10 @@ impl Default for Effects {
 impl Effects {
     /// What the sampler with this id has in it.
     pub fn held(&self, id: &str, block: &Block) -> Option<&Held> {
+        self.used.get(&main_node(id, block))?.holds()?.downcast_ref()
+    }
+    /// The same for a Piano Roll.
+    pub fn paper(&self, id: &str, block: &Block) -> Option<&Paper> {
         self.used.get(&main_node(id, block))?.holds()?.downcast_ref()
     }
 }

@@ -16,6 +16,8 @@ pub const RATE: u32 = 48_000;
 pub struct Bench {
     pub graph: Graph,
     renderer: Renderer,
+    pub effects: Effects,
+    pub patch: Patch,
     outs: usize,
     /// What went out through a MIDI Out, with the sample since the beginning.
     pub left: Vec<(usize, [u8; 3])>,
@@ -52,7 +54,8 @@ impl Bench {
         let (patch, lost) = fit(patch, &kinds).unwrap();
         assert!(lost.is_empty(), "{lost:?}");
         let (mut graph, renderer) = Graph::new(RATE);
-        let wiring = compile(&patch, &kinds, &Names::default(), &mut Effects::default(), |_, endpoint| match endpoint {
+        let mut effects = Effects::default();
+        let wiring = compile(&patch, &kinds, &Names::default(), &mut effects, |_, endpoint| match endpoint {
             Endpoint::Hardware { channels, .. } => Some(channels[0]),
             _ => None,
         })
@@ -63,7 +66,7 @@ impl Bench {
             }
         }
         graph.set(wiring).unwrap();
-        Self { graph, renderer, outs, left: Vec::new(), at: 0 }
+        Self { graph, renderer, outs, effects, patch, left: Vec::new(), at: 0 }
     }
 
     pub fn send(&mut self, bytes: [u8; 3]) {

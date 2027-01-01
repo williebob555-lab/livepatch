@@ -4,7 +4,7 @@
 use crate::audio::{self, Audio, Simulation, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
 use crate::calls::{self, Away, Calls};
 use crate::cards::{Cards, Found};
-use crate::blocks::{keypad::KEYPAD, sampler::{BY_HAND, CUTS, SAMPLE, SAMPLER}};
+use crate::blocks::{keypad::KEYPAD, roll::{MOST_NOTES, NOTES, Note, ROLL}, sampler::{BY_HAND, CUTS, SAMPLE, SAMPLER}};
 use crate::midi::{KEYBOARD, port_of};
 use crate::blocks::midi_out::{INSTRUMENT, MIDI_OUT};
 use crate::seq::Post;
@@ -397,8 +397,28 @@ impl Service {
         }
     }
 
+    /// Notes that were played into a Piano Roll since the last look.
+    fn look_for_notes(&mut self) {
+        let rolls = self.patch.blocks.iter().filter(|(_, block)| block.kind == ROLL);
+        let played: Vec<_> = rolls.filter_map(|(id, block)| Some((id.clone(), self.effects.paper(id, block)?.played(), notes(block)))).filter(|(_, played, _)| !played.is_empty()).collect();
+        for (id, played, mut all) in played {
+            for note in played {
+                // Played again on top, it takes the place of the one before.
+                all.retain(|other| (other.key, other.start) != (note.key, note.start));
+                all.push(note);
+            }
+            // A full sheet loses what was there first.
+            all.drain(..all.len().saturating_sub(MOST_NOTES));
+            let value = all.iter().map(Note::write).collect();
+            if let Err(why) = self.edit(vec![Edit::SetConfig { id, key: NOTES.into(), value }], None) {
+                eprintln!("{}", why.message);
+            }
+        }
+    }
+
     /// Recordings that were finished since the last look.
     fn look_for_takes(&mut self) {
+        self.look_for_notes();
         for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == SAMPLER) {
             let Some(held) = self.effects.held(id, block) else { continue };
             let mut main = held.main();
@@ -412,6 +432,11 @@ impl Service {
 
     /// Puts into each Sampler what its config names.
     fn follow_samples(&self) {
+        for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == ROLL) {
+            if let Some(paper) = self.effects.paper(id, block) {
+                paper.set(&notes(block));
+            }
+        }
         for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == SAMPLER) {
             let Some(held) = self.effects.held(id, block) else { continue };
             let mut main = held.main();
@@ -1181,8 +1206,13 @@ fn possible(settings: &Settings) -> bool {
 }
 
 /// Whether the graph or the devices may be others afterwards.
+/// What is drawn on a Piano Roll.
+fn notes(block: &Block) -> Vec<Note> {
+    block.config.get(NOTES).and_then(|notes| notes.as_array()).into_iter().flatten().filter_map(Note::read).collect()
+}
+
 fn changes_structure(edit: &Edit) -> bool {
-    !matches!(edit, Edit::SetConfig { key, .. } if key == CUTS) && !matches!(
+    !matches!(edit, Edit::SetConfig { key, .. } if key == CUTS || key == NOTES) && !matches!(
         edit,
         Edit::SetParam { .. }
             | Edit::SetAmount { .. }
