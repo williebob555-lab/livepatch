@@ -112,11 +112,11 @@ function picture({ box, color, across, up, before, after, bends = [] }: Picture)
 }
 
 // ----------------------------------------------------------------------- EQ
-const [LOWEST, HIGHEST] = [20, 20_000];
+export const [LOWEST, HIGHEST] = [20, 20_000];
 /** Decibels at the upper edge. */
 const MOST = 18;
-const along = (hertz: number) => Math.log(hertz / LOWEST) / Math.log(HIGHEST / LOWEST);
-type Band = { hertz: number; k: number; g: number; m: [number, number, number] };
+export const along = (hertz: number) => Math.log(hertz / LOWEST) / Math.log(HIGHEST / LOWEST);
+export type Band = { hertz: number; k: number; g: number; m: [number, number, number] };
 /** The bands of `eq.rs`, those that do something. `g` moves the corner, `m` is how much of the input, the band and the low part comes out. */
 export function bandsOf(read: Read): Band[] {
   const [cut, low, mid, midFreq, high] = ['lowCut', 'low', 'mid', 'midFreq', 'high'].map(read) as [number, number, number, number, number];

@@ -449,6 +449,23 @@ block is switched off, and until the first sound, although the gate lets everyth
 behind it would play a note whenever a patch is opened. At a depth of 0 the sound stays as it is and the gate out goes
 on, so the block no longer rests there. Inside a mixer the module has no jack for it. `tests/gate-out.js` plugs it in.
 
+## Parametric EQ
+
+`parametric.rs` in `crates/lp-core/src/blocks`, measured by `crates/lp-core/tests/parametric.rs`, and its looks in
+`packages/bench/src/parametric.ts`, tested by `packages/bench/tests/parametric.js` (`BODY=module` for the Eurorack module).
+It stands beside the small EQ, whose filters it uses. It is no module of a mixer: 50 parameters have no room in a strip.
+
+- **A band that goes on or off, or becomes another type or slope, fades** (10 ms). Frequency, gain and Q move while it
+  sounds, but the Q at most one octave in 20 ms: what a narrow band holds is far too loud in a wide one, and clicked.
+- **The curve repeats the sums of the core**, as on the other screens. Both tests have the same table of numbers.
+- **The picture of the sound** is made only while somebody looks. `trace` is called then, and notes it, and until half a
+  second later `is_neutral` says no, so that there is a picture also while nothing is changed. Closed, a flat EQ rests. The
+  Fourier transform does one of its steps in each chunk.
+- **The knobs are for one band at a time**, which is a view and not in the patch. `Piece.stands` says which key stands
+  for a parameter without a knob, so that its CV cable has a place.
+- **`Hold`** can also have a `pick` (a hand took it), `twice` (a double click), `wheel` and `menu`, and `Piece.adds` is a
+  place where a double click puts something new. Any other screen can use them.
+
 ## Delay, Reverb and Looper
 
 `delay.rs`, `reverb.rs` and `looper.rs` in `crates/lp-core/src/blocks`, measured by `crates/lp-core/tests/pedals.rs`.

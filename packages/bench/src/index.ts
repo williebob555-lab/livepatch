@@ -2513,6 +2513,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
 
   on('pointerdown', (e) => {
     if (pressed || trip) return;
+    endWheel();
     pointer = e.pointerId;
     chrome.hide();
     canvas.focus();
@@ -2533,6 +2534,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     else if (u.on === 'grip') {
       const held = holdOf(u);
+      held?.pick?.();
+      if (held?.pick) touch('gear', 'words');
       if (held) hand = { type: 'grip', piece: u.piece.id, held, x: held.grip.at[0], y: held.grip.at[1], reach: held.grip.zero ? freed(held.grip.at[1], held.grip.zero(held.grip.at[0]), notch(held.h * view.scale)) : held.grip.at[1], last: mouse, was: held.now() };
     } else if (u.on === 'control') {
       const c = control(u);
@@ -3021,7 +3024,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   function menu(what: Under | null): void {
     const taken = what?.on === 'grip' ? ({ on: 'gear', piece: what.piece } as const) : what;
     const u = behindJack(taken);
-    const items: Item[] = [];
+    const items: Item[] = what?.on === 'grip' ? (holdOf(what)?.menu?.() ?? []).map(({ text, edits }) => ({ text, go: () => void mirror.edit(edits) })) : [];
     if (u?.on === 'gear' && isPack(u.piece) && !many.has(u.piece.id)) {
       const { id } = u.piece;
       const into = mirror.patch.cables[id]?.to;
@@ -3127,19 +3130,54 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const word = on && wordAt(on, at)?.replace(/^scene .*/, '');
     if (on && word) rename(on.id, word, at);
     else if (u?.on === 'grip') {
+      const held = holdOf(u);
       // Back to the usual, as with a knob.
-      const now = holdOf(u)?.now() ?? [];
-      void mirror.edit(now.map((q) => (q.edit === 'setParam' ? { ...q, value: null } : q)));
+      if (held) void mirror.edit(held.twice?.() ?? held.now().map((q) => (q.edit === 'setParam' ? { ...q, value: null } : q)));
     } else if (u?.on === 'control') {
       const action = u.piece.actions.get(u.id);
       const type = control(u)?.type;
       if (action?.does === 'param' && (type === 'knob' || type === 'fader' || type === 'pedal')) void mirror.edit([action, ...(action.also ?? [])].map((q) => ({ edit: 'setParam', id: q.block, param: q.param, value: null })));
+    } else if (u?.on === 'gear' && addsAt(u.piece, at)) {
+      const edits = addsAt(u.piece, at)!();
+      if (edits) void mirror.edit(edits);
+      else chrome.say(u.piece.adds!.none);
     } else if (u?.on === 'gear' && u.piece === screenAt(at)) go(u.piece.id);
     else if (u?.on === 'gear') {
       const key = named(u.piece, at);
       if (key) rename(u.piece.id, key);
     } else if (!u) fit();
   });
+  /** What a double click there adds, if it is such a place. */
+  function addsAt(p: Piece, at: Point): (() => Edit[] | null) | null {
+    if (!p.adds) return null;
+    const { x, y, w, h } = p.adds;
+    const [left, top] = [(at.x - p.x - x) / w, (at.y - p.y - y + up(p, x + w / 2, y + h / 2)) / h];
+    return left < 0 || left > 1 || top < 0 || top > 1 ? null : () => p.adds!.at(left, 1 - top);
+  }
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  function endWheel(): void {
+    if (settling === undefined) return;
+    clearTimeout(settling);
+    settling = undefined;
+    void mirror.release();
+  }
+  /** The wheel over a place on a screen that it turns. One go of it is one undo. */
+  function wheelOn(e: WheelEvent): boolean {
+    const held = hand?.type === 'grip' ? hand.held : null;
+    if (e.ctrlKey || e.altKey || (hand && !held)) return false;
+    if (!held) survey();
+    const u = held ? null : under(bench(here(e)));
+    const wheel = (held ?? (u?.on === 'grip' ? holdOf(u) : undefined))?.wheel;
+    if (!wheel) return false;
+    const by = -e.deltaY * (e.deltaMode ? 33 : 1) / 400;
+    if (held) void mirror.edit(wheel(by));
+    else {
+      mirror.hold(wheel(by));
+      clearTimeout(settling);
+      settling = setTimeout(endWheel, 600);
+    }
+    return true;
+  }
   let wheeled = 0;
   let spent = false;
   on(
@@ -3153,6 +3191,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (trip) spent = true;
       else if (anew) spent = false;
       if (spent) return;
+      if (wheelOn(e)) return;
       if (e.altKey && !hand) return tiltTo(reached - e.deltaY * (e.deltaMode ? 33 : 1) * LEAN.wheel);
       chrome.hide();
       zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0015)), here(e), anew);

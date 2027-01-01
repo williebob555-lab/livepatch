@@ -1,7 +1,7 @@
 // Every small block as a pedal and as a Eurorack module: the menu changes it, and its values, cables and jacks stay.
 const B=(id,kind,x,y,more={})=>({edit:'addBlock',id,block:{kind,name:id,at:{x,y},...more}});
 (async()=>{const q=await require('./lib.js')({width:1500,height:900});const {p,S,ok,reset,ctl,jack,drag}=q;const wait=ms=>p.waitForTimeout(ms);
-const kinds=process.env.KINDS?.split(',')??['gain','mix','eq','compressor','noise-gate','delay','reverb','looper','tuner','midi-in','keyboard','oscillator','filter','envelope','vca','lfo','sequencer','noise','sample-hold','math','logic','keypad','display','follower','beat'];
+const kinds=process.env.KINDS?.split(',')??['gain','mix','eq','parametric-eq','compressor','noise-gate','delay','reverb','looper','tuner','midi-in','keyboard','oscillator','filter','envelope','vca','lfo','sequencer','noise','sample-hold','math','logic','keypad','display','follower','beat'];
 const look=id=>S(id=>{t.survey();const g=t.list().find(q=>q.id===id);const over=t.list().some(o=>o!==g&&g.x<o.x+o.w&&o.x<g.x+g.w&&g.y<o.y+o.h&&o.y<g.y+g.h);
  const box=w=>{const long=w.text.length*w.size*.5;return w.align==='left'?[w.x,w.x+long]:w.align==='right'?[w.x-long,w.x]:[w.x-long/2,w.x+long/2]};
  return {form:g.form,over,jacks:g.sockets.map(s=>s.id).sort(),odd:g.sockets.filter(s=>!s.front&&(s.x%20||s.y%20||s.y>g.h-20)).map(s=>s.id),controls:[...g.actions].flatMap(([id,a])=>a.does==='param'?[id]:[]).sort(),out:g.words.filter(w=>{const [a,b]=box(w);return a<0||b>g.w||w.y>g.h}).map(w=>w.text),sides:g.sockets.every(s=>!!s.front===(g.form==='module'))}},id);
