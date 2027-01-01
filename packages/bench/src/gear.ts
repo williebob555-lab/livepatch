@@ -1,4 +1,5 @@
 /* What each block looks like. Everything about its controls comes from the core's catalog. */
+import { isPlace } from './workspaces.ts';
 import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
 import { toTravel, type Block, type Device, type Edit, type Param, type Source, type Target } from '@livepatch/protocol';
 import { inputSettings, type Room } from './block-settings.ts';
@@ -272,7 +273,7 @@ export function wideOf(m: Mirror, jack: string): number | undefined {
 export function pieces(m: Mirror, within: string | null = null): Piece[] {
   const units = new Map<string, [string, Block][]>();
   for (const [id, b] of Object.entries(m.patch.blocks)) {
-    if (!KINDS[b.kind] || (b.within ?? null) !== within) continue;
+    if (!KINDS[b.kind] || (b.within ?? null) !== within || isPlace(b)) continue;
     const unit = unitOf(id, b);
     units.set(unit, [...(units.get(unit) ?? []), [id, b]]);
   }
@@ -280,6 +281,8 @@ export function pieces(m: Mirror, within: string | null = null): Piece[] {
   for (const s of all.flatMap((p) => p.sockets)) if (!s.net) s.wide = wideOf(m, s.id);
   return all;
 }
+/** The gear on all levels: every workspace, and the inside of every custom block. */
+export const allPieces = (m: Mirror): Piece[] => [...new Set(Object.values(m.patch.blocks).map((b) => b.within ?? null))].flatMap((level) => pieces(m, level));
 /** The piece of gear that these blocks are, also when they are not in the patch yet. */
 export function piece(m: Mirror, id: string, blocks: [string, Block][]): Piece {
   const row = (b: Block) => lookOf(b).row ?? 0;

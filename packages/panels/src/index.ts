@@ -21,7 +21,8 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
   const sheet = dress();
   const middle = el('div', { className: 'pn-host' });
   const centre = el('div', { className: 'pn-centre' }, middle);
-  const bench = openBench(middle, core, { open: (id) => dock.show(id), pin: (id) => pins.toggle(id), isPinned: (id) => pins.has(id) });
+  const tabs = el('div', { className: 'pn-places' });
+  const bench = openBench(middle, core, { tabs, open: (id) => dock.show(id), pin: (id) => pins.toggle(id), isPinned: (id) => pins.has(id) });
   const pins = new Pins(bench);
   centre.append(pins.element);
   takeDrops(centre, bench);
@@ -36,7 +37,7 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
     { id: 'settings', title: 'Settings', placement: 'floating', size: 440, minimum: 380, height: 640, element: settings.element },
   ];
 
-  const step = (back: boolean) => void bench.mirror?.step(back);
+  const step = (back: boolean) => bench.step(back);
   const status = el('div', { className: 'pn-condition', role: 'status' });
   const toggles = panels.slice(1).map(({ id, title }) => {
     const button = el('button', { type: 'button', className: 'pn-toggle', textContent: title });
@@ -52,7 +53,7 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
     el('div', {}, update, ...toggles.map(({ button }) => button)),
   );
   const area = el('main', { className: 'pn-panels' });
-  const root = el('div', { className: 'pn-frame' }, bar, area);
+  const root = el('div', { className: 'pn-frame' }, tabs, bar, area);
   host.append(root);
 
   const keys = (e: KeyboardEvent) => {

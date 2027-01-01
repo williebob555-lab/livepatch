@@ -1,6 +1,6 @@
 /* How the picked block looks: its shape, its colour, its lettering and where its controls are. */
 import { fitPoints, formOf, Paint, rgb, SHAPES, simplify, Stage, trace, type Mark, type ShapePoint } from '@livepatch/gear';
-import { el, fits, KINDS, lookOf, nameOf, pieces, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
+import { el, fits, KINDS, lookOf, nameOf, allPieces, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
 import type { Edit } from '@livepatch/protocol';
 import { keep, recall } from './store.ts';
 
@@ -103,7 +103,7 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
   function frame(): void {
     cancel = null;
     const { mirror } = bench;
-    p = picked && mirror ? pieces(mirror).find((q) => q.id === picked || q.blocks.includes(picked!)) : undefined;
+    p = picked && mirror ? allPieces(mirror).find((q) => q.id === picked || q.blocks.includes(picked!)) : undefined;
     none.hidden = !!p;
     const w = left.clientWidth;
     const h = left.clientHeight;

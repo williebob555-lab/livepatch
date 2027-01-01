@@ -24,15 +24,17 @@ import { Motors } from './motors.ts';
 import { Lay, limb, PIN, type Box, type Strand } from './lie.ts';
 import { load } from './fonts.ts';
 import { SKINS, skinOf, type Skin } from './skins.ts';
+import { carryOver, contents, fillWith, freshWorkspace, isPlace, placeWorkspace, renameWorkspace, Tabs, TABS, touched, unitAt, workspaceOf, workspaces, type Preset } from './workspaces.ts';
 import { choices, darkJack, freshPortal, idle, isPortal, isUnit, placesOf, portalPlace, portalsOf, retied, seat, signalOf, targetName, tie, tiesOf, turnPage, wear } from './unit.ts';
 
 export { blockSettings } from './block-settings.ts';
 export { fresh } from './blocks.ts';
 export { el } from './chrome.ts';
+export type { Preset } from './workspaces.ts';
 export { onRack, setRack } from './rack.ts';
 export { condition, Mirror } from './core.ts';
 export { load } from './fonts.ts';
-export { fits, isHardware, KINDS, knows, lookOf, nameOf, piece, pieces, say, titleOf, valueOf, type Look, type Piece, type Style } from './gear.ts';
+export { allPieces, fits, isHardware, KINDS, knows, lookOf, nameOf, piece, pieces, say, titleOf, valueOf, type Look, type Piece, type Style } from './gear.ts';
 
 /** Where an end of a cable is: in a jack, called `<block>:<port>`, or lying somewhere. */
 type Spot = { jack: string } | { x: number; y: number };
@@ -53,7 +55,7 @@ interface Pulled {
 type Hand =
   | { type: 'pan'; last: Point; button: number }
   /** `rest` moves along with the piece that was grabbed. */
-  | { type: 'gear'; piece: Piece; off: Point; rest: { piece: Piece; by: Point }[]; into?: string | null; pulled?: Pulled }
+  | { type: 'gear'; piece: Piece; off: Point; rest: { piece: Piece; by: Point }[]; into?: string | null; pulled?: Pulled; /** The workspace whose tab it is held over. */ tab?: string | null | undefined }
   /** Draws a box around what is to be picked, besides what was picked `before`. */
   | { type: 'box'; from: Point; to: Point; before: Set<string> }
   | { type: 'value'; piece: string; action: Extract<Action, { does: 'param' }>; control: string; travel: number; reach: number; long: number; last: Point; was: Edit[] }
@@ -111,11 +113,15 @@ interface Floor {
   /** Its picture behind a glass, and what that was made for. */
   page: Page | null;
   drawn: string;
+  /** Somebody was here, so the view is theirs. */
+  visited: boolean;
   time: number;
 }
 /** A unit in a unit in a unit is still drawn on its small screen. One more is not. */
 const DEEP = 3;
 const FIRST = 'livepatch.first-patch';
+/** The workspace that was shown last. */
+const LAST = 'livepatch.workspace';
 /** `returning`: what is held over the `bay` changed. */
 export type News = 'patch' | 'values' | 'status' | 'settings' | 'picked' | 'levels' | 'returning';
 /** What the panels around the bench can do with it. */
@@ -143,6 +149,11 @@ export interface Bench {
   /** Which group the bench shows the inside of. */
   readonly level: string | null;
   enter(group: string | null): void;
+  /** Opens a patch in a new tab, beside the workspaces that are there. One undo takes all of it back. Gives the id of
+      the workspace, or null when the core refused it. */
+  openTab(name: string, preset: Preset): Promise<string | null>;
+  /** Undo, or redo. Shows the workspace where it changed something. */
+  step(back: boolean): void;
   on(listener: (what: News) => void): () => void;
   close(): void;
 }
@@ -152,6 +163,8 @@ export interface Around {
   /** Keeps the levels of some gear in view, or no longer. */
   pin(id: string): void;
   isPinned(id: string): boolean;
+  /** Where the tabs of the workspaces go. */
+  readonly tabs: HTMLElement;
 }
 /** What was copied last: pieces of gear and the cables between them. */
 let copied: { tops: Set<string>; blocks: [string, Block][]; cables: Cable[]; corner: Point; times: number } | null = null;
@@ -192,6 +205,8 @@ export function openBench(host: HTMLElement, core: Core, around?: Around): Bench
       return now?.level ?? null;
     },
     enter: (group) => now?.enter(group),
+    openTab: async (name, preset) => now?.openTab(name, preset) ?? null,
+    step: (back) => now?.step(back),
     on: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -210,8 +225,8 @@ export function openBench(host: HTMLElement, core: Core, around?: Around): Bench
 const SWAY = 320;
 function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News) => void, around: Around | undefined, again: () => void): Inside {
   const chrome = new Chrome(host, (kind, at) => void add(kind, at), !around);
-  /** What the bar covers. */
-  const top = around ? 0 : 44;
+  /** What the tabs and the bar cover. */
+  const top = around ? 0 : 44 + TABS;
   const { canvas } = chrome;
   let stage = new Stage(canvas);
   const { gl } = stage;
@@ -252,7 +267,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
 
   // ----------------------------------------------------------------- levels
   /* Everything above that is not const belongs to the level that is worked on. `store` and `take` change it for another. */
-  const blank = (id: string | null, on: { stage: Stage; paint: Paint }): Floor => ({ id, ...on, calm: new Calm(), layer: new Lay(), view: { x: 0, y: 0, scale: 1 }, home: null, list: [], sockets: new Map(), wires: new Map(), resting: new Map(), laid: '', shown: new Map(), motors: new Motors(), driving: false, lamps: [], dirty: all(), page: null, drawn: '', time: 0 });
+  const blank = (id: string | null, on: { stage: Stage; paint: Paint }): Floor => ({ id, ...on, calm: new Calm(), layer: new Lay(), view: { x: 0, y: 0, scale: 1 }, home: null, list: [], sockets: new Map(), wires: new Map(), resting: new Map(), laid: '', shown: new Map(), motors: new Motors(), driving: false, lamps: [], dirty: all(), page: null, drawn: '', visited: false, time: 0 });
   let floor = blank(null, { stage, paint });
   const floors = new Map<string | null, Floor>([[null, floor]]);
   const spare: Floor[] = [];
@@ -265,8 +280,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     let f = floors.get(id);
     if (!f) {
       const old = spare.pop();
-      f = blank(id, old ?? { stage: new Stage(floors.get(null)!.stage), paint: new Paint(gl) });
+      f = blank(id, old ? { stage: old.stage, paint: old.paint } : { stage: new Stage(floors.get(null)!.stage), paint: new Paint(gl) });
       if (old) f.page = old.page;
+      f.stage.lay(!isPlace(mirror.patch.blocks[id ?? '']));
       floors.set(id, f);
     }
     return f;
@@ -289,6 +305,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
   }
   /** The levels that are only seen through a glass have to look again. */
+  const looked = new WeakMap<Floor, Mirror['patch']>();
   function stale(): void {
     for (const [id, f] of floors) {
       if (id !== null && f !== floor && !mirror.patch.blocks[id]) {
@@ -302,6 +319,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     core,
     (what) => {
       if (what === 'patch' && floor.id && !mirror.patch.blocks[floor.id]) climb();
+      else if (what === 'patch' || what === 'values') where();
       if (what !== 'status') stale();
       if (what === 'status') tellStatus();
       else touch('gear', 'words', 'marks', ...(what === 'patch' ? (['cables'] as const) : []));
@@ -969,11 +987,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     hearing = true;
     while (!document.hidden && !signal.aborted && mirror.up && mirror.status?.running && (await mirror.listen())) {
       touch();
+      shelf.light(mirror);
       news('levels');
       await new Promise((go) => setTimeout(go, 33));
     }
     hearing = false;
     mirror.levels = new Float32Array(0);
+    shelf.light(mirror);
     if (shown.size) touch();
     news('levels');
     // Between two layouts there are no levels for a moment.
@@ -1146,15 +1166,112 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     take(floorOf(id));
     hand = hover = picked = pressed = null;
     chrome.hide();
+    space = workspaceOf(mirror, id);
     touch('gear', 'cables', 'words', 'marks');
     where();
   }
-  /** Up from a unit that is gone, to the next level that is still there. */
+  /** Up from a unit that is gone, to the bench of its workspace, or to the first one if that is gone too. */
   function climb(): void {
     trip = null;
-    change(null);
+    change(space && mirror.patch.blocks[space] ? space : null);
     fit();
   }
+
+  // ----------------------------------------------------------- workspaces
+  /** The workspace that is shown, or the one around the inside of a custom block. */
+  let space: string | null = null;
+  const shelf = new Tabs({
+    go: (id) => visit(id),
+    add: () => void addWorkspace(),
+    close: (id) => void removeWorkspace(id),
+    rename: (id, name) => void mirror.edit(renameWorkspace(mirror, id, name)),
+    put: (id, place) => {
+      const edits = placeWorkspace(mirror, id, place);
+      if (edits.length) void mirror.edit(edits);
+    },
+  });
+  // At the top of the window, or of the bench if that is all there is.
+  if (around) around.tabs.replaceChildren(shelf.element);
+  else chrome.root.append(shelf.element);
+  /** Shows the bench of a workspace, as it was left. */
+  function visit(id: string | null): void {
+    if (hand || (id && !isPlace(mirror.patch.blocks[id]))) return;
+    trip = null;
+    if (id !== floor.id) change(id);
+    if (!floor.visited) fit();
+    floor.visited = true;
+    try {
+      localStorage.setItem(LAST, id ?? '');
+    } catch {
+      // Then it opens in the first one.
+    }
+    chrome.bare(bareness());
+    canvas.focus();
+  }
+  async function addWorkspace(): Promise<void> {
+    if (hand || !mirror.up) return;
+    const { id, edit } = freshWorkspace(mirror);
+    if (!(await mirror.edit([edit]))) return;
+    visit(id);
+    shelf.name(id);
+  }
+  /** A new workspace with something in it, as one step to undo. */
+  async function openTab(name: string, preset: Preset): Promise<string | null> {
+    if (hand || !mirror.up) return null;
+    const { id, edit } = freshWorkspace(mirror, name);
+    if (!(await mirror.edit([edit, ...fillWith(mirror, preset, id)]))) return null;
+    visit(id);
+    return id;
+  }
+  async function removeWorkspace(id: string): Promise<void> {
+    const { name } = mirror.patch.blocks[id]!;
+    const n = contents(mirror, id).length;
+    if (await mirror.edit([{ edit: 'removeBlock', id }])) chrome.say(`Closed ${name}${n ? ` with ${n} block${n > 1 ? 's' : ''}` : ''}. Ctrl+Z brings it back.`);
+  }
+  /** Takes gear to another workspace. What it was connected to stays connected, through wireless modules. */
+  async function moveTo(picks: Piece[], to: string | null): Promise<void> {
+    const packs = picks.filter((p) => isPack(p) && !p.pack!.way);
+    const gear = picks.filter((p) => !isPack(p));
+    const all = [...gear, ...packs];
+    const [first, ...rest] = all;
+    if (!first) return;
+    if (all.some((p) => isPortal(p.kind))) return chrome.say('Portals stay in their custom block.');
+    const at = through(floorOf(to), () => {
+      survey();
+      return free(first, first.x, first.y, ROOM, rest);
+    });
+    const by = { x: at.x - first.x, y: at.y - first.y };
+    const where = new Map(gear.flatMap((p) => p.blocks.map((id) => [id, { x: p.x + by.x, y: p.y + by.y }] as const)));
+    const { edits, cut, sent } = carryOver(mirror, new Set(where.keys()), to, (id) => where.get(id)!);
+    const lying = packs.flatMap((p) => plugPack(mirror, p.id, { loose: { x: p.x + by.x, y: p.y + by.y }, ...(to ? { within: to } : {}) }, false));
+    if (!(await mirror.edit([...edits, ...lying]))) return;
+    picked = hover = null;
+    many = new Set();
+    touch('gear', 'cables', 'marks');
+    const name = workspaces(mirror).find((w) => w.id === to)?.name;
+    const cables = (n: number) => (n > 1 ? `${n} cables` : 'One cable');
+    chrome.say(`Moved to ${name}.${sent ? ` ${cables(sent)} became wireless, so it sounds the same.` : ''}${cut ? ` ${cables(cut)} could not go along.` : ''} Ctrl+Z takes it back.`);
+  }
+  async function moveToNew(picks: Piece[]): Promise<void> {
+    const { id, edit } = freshWorkspace(mirror);
+    if (await mirror.edit([edit])) await moveTo(picks, id);
+  }
+  /** Undo and redo reach every workspace, so the one where something changed is shown. */
+  async function step(back: boolean): Promise<void> {
+    const before = mirror.patch;
+    const edits = await mirror.step(back);
+    if (!edits) return;
+    const places = touched(edits, [mirror.patch, before]);
+    if (places.size && !places.has(space)) visit([...places][0]!);
+  }
+  /** What to say on an empty bench. The inside of a custom block says nothing. */
+  function bareness(): 'first' | 'more' | null {
+    if (unitAt(mirror, floor.id) || Object.values(mirror.patch.blocks).some((b) => KINDS[b.kind] && !isPlace(b) && (b.within ?? null) === floor.id)) return null;
+    return floor.id ? 'more' : 'first';
+  }
+  /** The level that a piece of gear is on. */
+  const levelOf = (id: string): string | null => Object.entries(mirror.patch.blocks).find(([q, b]) => q === id || unitOf(q, b) === id)?.[1].within ?? null;
+
   const [across, down] = [() => canvas.clientWidth, () => canvas.clientHeight];
   function enter(p: Piece): void {
     const area = glassOf(p);
@@ -1168,8 +1285,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     view = next;
   }
   function leave(): void {
-    if (!floor.id) return;
-    const unit = floor.id;
+    const unit = unitAt(mirror, floor.id);
+    if (!unit) return;
     const inner = bounds();
     const from = view;
     change(mirror.patch.blocks[unit]?.within ?? null);
@@ -1181,7 +1298,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** The piece of this level that its unit's glass shows. Its middle is where one goes out. */
   function outlet(): Rect | null {
-    const unit = floor.id;
+    const unit = unitAt(mirror, floor.id);
     if (!unit) return null;
     survey();
     route();
@@ -1295,12 +1412,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   function where(): void {
     const way: { name: string; go(): void }[] = [];
     let up = 0;
-    for (let id = floor.id; id; id = mirror.patch.blocks[id]?.within ?? null) {
+    for (let id = unitAt(mirror, floor.id); id; id = unitAt(mirror, mirror.patch.blocks[id]?.within ?? null)) {
       const n = up++;
       way.unshift({ name: mirror.patch.blocks[id]?.name ?? '', go: () => climbTo(n) });
     }
-    if (up) way.unshift({ name: 'Bench', go: () => climbTo(up) });
+    const all = workspaces(mirror);
+    if (up) way.unshift({ name: all.find((w) => w.id === space)?.name ?? '', go: () => climbTo(up) });
     chrome.where(way);
+    shelf.show(all, space);
   }
   /** Out by so many levels: the last one as a trip, and the others at once. */
   function climbTo(levels: number): void {
@@ -1314,10 +1433,11 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** After each new patch. */
   function arrived(): void {
     if (!mirror.up) return;
-    const bare = !Object.values(mirror.patch.blocks).some((b) => KINDS[b.kind]);
-    chrome.bare(bare);
+    const bare = !Object.values(mirror.patch.blocks).some((b) => KINDS[b.kind] && !isPlace(b));
+    chrome.bare(bareness());
     if (seen) return;
     seen = true;
+    floor.visited = true;
     let first = false;
     try {
       first = bare && !localStorage.getItem(FIRST);
@@ -1328,6 +1448,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (first) void begin();
     else void tidy().then(makeRoom).then(fit);
     fit();
+    let last: string | null = null;
+    try {
+      last = localStorage.getItem(LAST);
+    } catch {
+      // Then it stays in the first one.
+    }
+    if (last) visit(last);
   }
   /** Older versions kept cables with a loose end, and one stays when the window ends with a plug in the hand. */
   async function tidy(): Promise<void> {
@@ -1425,9 +1552,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     let { blocks, cables, tops } = what;
     const portals = blocks.filter(([id, b]) => tops.has(id) && isPortal(b.kind));
     if (portals.length) {
-      const there = floor.id ? [...portalsOf(mirror, floor.id), ...portals.map(([id, b]): [string, Block] => [`copy ${id}`, b])] : [];
-      if (!floor.id || seat(skinOf(mirror.patch.blocks[floor.id]), there).size < there.length) {
-        chrome.say(floor.id ? 'This block has too few free jacks for these portals.' : 'Portals only go inside a custom block.');
+      const unit = unitAt(mirror, floor.id);
+      const there = unit ? [...portalsOf(mirror, unit), ...portals.map(([id, b]): [string, Block] => [`copy ${id}`, b])] : [];
+      if (!unit || seat(skinOf(mirror.patch.blocks[unit]), there).size < there.length) {
+        chrome.say(unit ? 'This block has too few free jacks for these portals.' : 'Portals only go inside a custom block.');
         const left = new Set(portals.map(([id]) => id));
         blocks = blocks.filter(([id]) => !left.has(id));
         cables = cables.filter((c) => ![c.from, c.to].some((e) => 'block' in e && left.has(e.block)));
@@ -1500,9 +1628,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     const id = newId('b');
     const block = fresh(mirror, kind, id);
-    if (isPortal(kind) && !floor.id) return chrome.say('A portal is the inside of a jack. Go into a custom block first.');
+    const unit = unitAt(mirror, floor.id);
+    if (isPortal(kind) && !unit) return chrome.say('A portal is the inside of a jack. Go into a custom block first.');
     if (isPortal(kind)) {
-      const portal = freshPortal(mirror, floor.id!, kind);
+      const portal = freshPortal(mirror, unit!, kind);
       if (!portal) return chrome.say('All jacks of this block are taken.');
       Object.assign(block, portal);
     }
@@ -2026,6 +2155,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (isPack(hand.piece) && hand.piece.pack!.way && !hand.pulled) hand.pulled = pullModule(hand.piece);
       if (isPack(hand.piece)) hand.into = inBay(e) ? null : packJack({ ...hand.piece, ...lying }, hand.piece.id);
       give(inBay(e) ? hand.piece : null);
+      const tab = isPack(hand.piece) ? undefined : shelf.at(e.clientX, e.clientY);
+      hand.tab = tab === floor.id ? undefined : tab;
+      shelf.aim(hand.tab);
       rack = onRack() !== e.ctrlKey;
       touch('gear', 'cables');
     } else if (hand.type === 'value') {
@@ -2139,7 +2271,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         packPanel(h.piece.id);
       }
     } else if (h?.type === 'gear' && returning) removeAll([h.piece, ...h.rest.map((q) => q.piece)], h.pulled);
-    else if (h?.type === 'gear' && isPack(h.piece)) void plugModule(h.piece.id, h.into ? { jack: h.into } : bare(h.piece), h.pulled);
+    else if (h?.type === 'gear' && h.tab !== undefined) {
+      const to = h.tab;
+      // It was held over the tab, and keeps its place.
+      survey();
+      const ids = new Set([h.piece, ...h.rest.map((q) => q.piece)].map((q) => q.id));
+      void moveTo(list.filter((q) => ids.has(q.id)), to);
+    } else if (h?.type === 'gear' && isPack(h.piece)) void plugModule(h.piece.id, h.into ? { jack: h.into } : bare(h.piece), h.pulled);
     else if (h?.type === 'gear') {
       rack = onRack() !== e.ctrlKey;
       void drop(h.piece, h.rest);
@@ -2148,6 +2286,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     else if (h?.type === 'cable') void plugIn(h);
     if (h?.type === 'value' || (h && (h.type === 'grip' || h.type === 'sway') && moved)) void mirror.release();
     give(null);
+    shelf.aim(undefined);
     hover = null;
     touch('gear', 'cables', 'marks');
   });
@@ -2155,6 +2294,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const h = hand;
     pressed = hand = null;
     give(null);
+    shelf.aim(undefined);
     if (h?.type === 'value' || h?.type === 'grip' || h?.type === 'sway') {
       mirror.hold(h.was);
       void mirror.release();
@@ -2363,10 +2503,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (moves) items.push({ text: 'How far it moves…', go: () => swayPanel(moves) });
     if (u?.on === 'cable' || u?.on === 'plug') items.push({ text: 'Remove cable', go: () => remove({ on: 'cable', id: u.id }) });
     if (what?.on === 'plug' && jack && !sockets.get(jack)?.socket.net) items.push({ text: 'Another cable from this jack', go: () => another(jack) });
+    const elsewhere = (those: Piece[]): Item[] =>
+      those.some((p) => isPortal(p.kind)) ? [] : [...workspaces(mirror).filter((w) => w.id !== floor.id).map((w) => ({ text: `Move to ${w.name}`, go: () => void moveTo(those, w.id) })), { text: 'Move to a new workspace', go: () => void moveToNew(those) }];
     if (u?.on === 'gear' && many.has(u.piece.id)) {
       const those = chosen();
       if (isApp(those[0]!.kind) && those.every((p) => p.kind === those[0]!.kind)) items.push({ text: `Combine ${those.length} ${KINDS[those[0]!.kind]!.title}s into one`, go: () => void combineAll(those) });
-      items.push({ text: `Copy ${those.length} blocks`, go: () => copy(those) }, { text: `Duplicate ${those.length} blocks`, go: () => duplicate(those) }, { text: `Remove ${those.length} blocks`, go: () => removeAll(those) });
+      items.push({ text: `Copy ${those.length} blocks`, go: () => copy(those) }, { text: `Duplicate ${those.length} blocks`, go: () => duplicate(those) }, ...elsewhere(those), { text: `Remove ${those.length} blocks`, go: () => removeAll(those) });
     } else if (u?.on === 'gear' || u?.on === 'control') {
       const p = u.piece;
       const here = bench(mouse);
@@ -2381,8 +2523,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       }
       const own = mirror.patch.blocks[p.blocks[0]!];
       for (const body of BODIES[p.kind] ?? []) if (own && body !== bodyOf(own)) items.push({ text: `Change to a ${body.title}`, go: () => rebody(p, own, body) });
-      if (action?.does === 'param' && floor.id && !isUnit(p.kind)) {
-        const unit = floor.id;
+      const unit = unitAt(mirror, floor.id);
+      if (action?.does === 'param' && unit && !isUnit(p.kind)) {
         const about = { block: action.block, param: action.param, steps: action.spec.unit === 'switch' };
         items.push({ text: `Put on ${mirror.patch.blocks[unit]?.name}`, go: () => tiesPanel(unit, about) });
       }
@@ -2415,7 +2557,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         });
         if (p.meters.length) items.push({ text: around.isPinned(p.id) ? 'Stop keeping its levels in view' : 'Keep its levels in view', go: () => around.pin(p.id) });
       }
-      items.push({ text: 'Copy', go: () => copy([p]) }, { text: 'Duplicate', go: () => duplicate([p]) });
+      items.push({ text: 'Copy', go: () => copy([p]) }, { text: 'Duplicate', go: () => duplicate([p]) }, ...elsewhere([p]));
       const name = p.names.has('title') ? titleOf(mirror.patch.blocks[p.blocks[0]!]!) : mirror.patch.blocks[p.blocks[0]!]?.name;
       items.push({ text: `Remove ${name}`, go: () => remove({ on: 'gear', piece: p }) });
     }
@@ -2486,13 +2628,21 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           chrome.hide();
           canvas.focus();
         } else if (disarm()) touch('gear', 'words');
-        else if (!picked && floor.id) go(null);
+        else if (!picked && unitAt(mirror, floor.id)) go(null);
         else {
           picked = null;
           many = new Set();
           touch('marks', 'cables');
         }
-      } else if (command && (key === 'z' || key === 'y')) hand || void mirror.step(key === 'z' && !e.shiftKey);
+      } else if (command && (key === 'z' || key === 'y')) hand || void step(key === 'z' && !e.shiftKey);
+      else if (command && e.key === 'Tab') {
+        const all = workspaces(mirror);
+        visit(all[(all.findIndex((w) => w.id === space) + (e.shiftKey ? all.length - 1 : 1)) % all.length]!.id);
+      } else if (command && key === 't') void addWorkspace();
+      else if (command && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const to = workspaces(mirror)[+e.key - 1];
+        if (to) visit(to.id);
+      }
       else if (command && !chrome.open && key === 'c' && chosen().length) copy(chosen());
       else if (command && !chrome.open && key === 'x' && chosen().length) hand || cut(chosen());
       else if (command && !chrome.open && key === 'd') hand || duplicate(chosen());
@@ -2517,8 +2667,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     },
     { signal },
   );
-  chrome.undo.onclick = () => void mirror.step(true);
-  chrome.redo.onclick = () => void mirror.step(false);
+  chrome.undo.onclick = () => void step(true);
+  chrome.redo.onclick = () => void step(false);
   chrome.fit.onclick = fit;
   chrome.start.onclick = () => void begin();
   document.addEventListener(
@@ -2554,6 +2704,11 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     add: (kind, at) => void add(kind, at && onCanvas(at)),
     carry,
     show: (id) => {
+      const level = levelOf(id);
+      if (level !== floor.id) {
+        if (isPlace(mirror.patch.blocks[level ?? '']) || !level) visit(level);
+        else change(level);
+      }
       pick(id);
       const p = list.find((q) => q.id === id);
       if (!p) return;
@@ -2575,9 +2730,22 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       change(group);
       fit();
     },
+    openTab,
+    step: (back) => void step(back),
     levels: (id) => {
-      const p = list.find((q) => q.id === id);
-      return p ? p.meters.map((meter) => ({ meter, rows: rows(p, meter) })) : [];
+      const read = () => {
+        const p = list.find((q) => q.id === id);
+        return p ? p.meters.map((meter) => ({ meter, rows: rows(p, meter) })) : [];
+      };
+      if (list.some((q) => q.id === id)) return read();
+      // It plays in another workspace.
+      const other = floorOf(levelOf(id));
+      if (other === floor) return [];
+      return through(other, () => {
+        if (looked.get(other) !== mirror.patch) survey();
+        looked.set(other, mirror.patch);
+        return read();
+      });
     },
     close,
   };
