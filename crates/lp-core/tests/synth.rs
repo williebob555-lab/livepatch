@@ -243,6 +243,25 @@ fn a_voice_is_silent_until_a_key_is_pressed() {
     assert!(peak(&bench.play(0.2)[0]) < 1e-5);
 }
 
+#[test]
+fn gain_and_mix_add_up_what_goes_in() {
+    let blocks = |params: Value, gain: f64| json!({
+        "o": { "kind": "oscillator", "name": "O" }, "mix": { "kind": "mix", "name": "Mix", "params": params },
+        "g": { "kind": "gain", "name": "Gain", "params": { "gain": gain } },
+    });
+    let sounds = |params: Value, gain: f64, cables: &[&str]| peak(&Bench::new(blocks(params, gain), cables).play(0.3)[0][4000..]);
+    let near = |is: f32, should: f32| assert!((is - should).abs() < 0.01, "{is}, not {should}");
+    let plain = sounds(json!({}), 0.0, &["o.sine > out"]);
+    assert!(plain > 0.4);
+    near(sounds(json!({}), 0.0, &["o.sine > g.in", "g.out > out"]), plain);
+    near(sounds(json!({}), 6.0206, &["o.sine > g.in", "g.out > out"]), 2.0 * plain);
+    near(sounds(json!({}), -60.0, &["o.sine > g.in", "g.out > out"]), 0.0);
+    near(sounds(json!({}), 0.0, &["o.sine > g.in", "o.saw > g.in", "g.out > mix.in1", "o.sine > mix.in2", "o.saw > mix.in3", "mix.out > out"]), 2.0 * sounds(json!({}), 0.0, &["o.sine > g.in", "o.saw > g.in", "g.out > out"]));
+    near(sounds(json!({}), 0.0, &["o.sine > mix.in1", "o.sine > mix.in3", "mix.out > out"]), 2.0 * plain);
+    near(sounds(json!({ "level2": -100.0 }), 0.0, &["o.sine > mix.in1", "o.sine > mix.in2", "mix.out > out"]), 0.0);
+    near(sounds(json!({ "level1": -50.0 }), 0.0, &["o.sine > mix.in1", "mix.out > out"]), 0.5 * plain);
+}
+
 /// Writes a tune to the file named in `TUNE`, as raw 32 bit floats: `TUNE=/tmp/tune.f32 cargo test -p lp-core --test synth tune`.
 #[test]
 fn control_goes_through_the_air_unchanged() {
