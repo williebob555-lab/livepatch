@@ -471,11 +471,19 @@ export class Stage {
     if (!this.seen) {
       this.seen = true;
       r.resetState();
+      // Light and shadow, such as the glow of a lamp, hide nothing.
+      const airy: THREE.Object3D[] = [];
+      scene.traverseVisible((o) => {
+        const { material } = o as THREE.Mesh;
+        if (material && !Array.isArray(material) && !material.depthWrite) airy.push(o);
+      });
+      for (const o of airy) o.visible = false;
       scene.overrideMaterial = PLAIN;
       r.setRenderTarget(this.target);
       r.render(scene, this.camera);
       r.setRenderTarget(null);
       scene.overrideMaterial = null;
+      for (const o of airy) o.visible = true;
       r.resetState();
     }
     const { __webglTexture: depth } = r.properties.get(this.target.depthTexture!) as { __webglTexture?: WebGLTexture };

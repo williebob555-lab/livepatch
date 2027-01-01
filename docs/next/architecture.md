@@ -169,6 +169,15 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   go along. `Bench.openTab` opens a ready patch in a tab of its own, with new ids.
   Undo is one list for all of them and shows the workspace where it changed something, so
   use `Bench.step` and not `Mirror.step`. `packages/bench/tests/workspaces.js` tests this.
+- **Saved workspaces** (`crates/lp-core/src/saved.rs`, `bench/src/saved.ts`). The core keeps each
+  as a file in `saved/` beside `patch.json`. The name of the file is the name of the workspace,
+  and its content is a patch with a picture added, so it can be copied to another computer. The
+  window takes the workspace out of the patch (`packed`) and puts it in again with ordinary
+  edits (`fillWith`, `replaceWith`), so undo needs nothing special. Opening makes a file fit
+  this version (`document::fit`), as loading does. Blocks keep their ids and names where those are
+  free, so that apps find their devices again. A workspace goes by the name on its tab; which tab
+  came from which file is only in localStorage (`livepatch.saved`), to ask before another
+  one of the same name is replaced. `packages/bench/tests/saved.js` tests this.
 - **A custom block is not its body.** What it is: the blocks inside it, its
   portals, and what its controls are for (`look.board`, under the names `k1`…,
   `s1`… and `pedal`). What it wears is a skin (`look.skin`, `bench/src/skins.ts`):

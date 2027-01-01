@@ -56,6 +56,22 @@ pub enum Command {
     /// Another patch in place of this one, also one from an older version.
     /// Answered with [`Answer::Loaded`].
     Load { patch: Patch },
+    /// Keeps a workspace under a name, in place of the one that had it before. The
+    /// patch has only that workspace, on its first level. `picture` is a data URL.
+    /// Answered with [`Answer::Done`], and [`Event::Saved`] goes to all windows.
+    SaveWorkspace {
+        name: String,
+        patch: Patch,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        picture: Option<String>,
+    },
+    /// Changes nothing. Answered with [`Answer::Opened`], and the window adds it to
+    /// the patch with edits of its own.
+    OpenWorkspace { name: String },
+    RenameWorkspace { name: String, to: String },
+    /// Removes what was saved under this name. What is open stays.
+    RemoveWorkspace { name: String },
     SetSettings { settings: Settings },
     /// Answered with a binary frame of levels, not with a reply. Ask for the
     /// next one when this one is drawn: a slow window then skips, and a hidden
@@ -93,6 +109,8 @@ pub enum Answer {
         shortcuts: Vec<Shortcut>,
         #[serde(default)]
         keyboards: Vec<Keyboard>,
+        #[serde(default)]
+        saved: Vec<SavedWorkspace>,
         status: Status,
         layout: LevelsLayout,
     },
@@ -100,6 +118,8 @@ pub enum Answer {
     Edited { revision: u32, undo: Vec<Edit> },
     /// What did not fit and was left out or changed, in words for people.
     Loaded { revision: u32, left_out: Vec<String> },
+    /// A saved workspace, made to fit this version. `left_out` as above.
+    Opened { patch: Patch, left_out: Vec<String>, picture: Option<String> },
     Done,
 }
 
@@ -154,6 +174,8 @@ pub enum Event {
     },
     Loaded { revision: u32, patch: Patch },
     Settings { settings: Settings },
+    /// All workspaces that are saved under a name, sorted by it.
+    Saved { saved: Vec<SavedWorkspace> },
     Devices { devices: Vec<Device> },
     /// The sound cards that are there, sorted by name.
     Cards { cards: Vec<Card> },
@@ -188,6 +210,15 @@ pub struct Settings {
     /// The [`Card::id`] of each sound card that LivePatch leaves to the desktop and
     /// other apps. It takes all others for itself.
     pub leave: Vec<String>,
+}
+
+/// A workspace that was saved under a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SavedWorkspace {
+    pub name: String,
+    pub blocks: u32,
+    /// What it looked like, as a data URL.
+    pub picture: Option<String>,
 }
 
 /// A sound card, with everything on it that plays or records.
