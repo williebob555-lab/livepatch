@@ -371,9 +371,14 @@ export function portalBody(g: Gear): THREE.Object3D {
     const a = ((i + 0.5) / 6) * Math.PI * 2;
     still.add(solid(new THREE.CylinderGeometry(1.5, 1.5, 1, 6), m.chrome, mid + Math.cos(a) * 25.4, 19.7, mid + Math.sin(a) * 25.4));
   }
+  const s = g.sockets[0];
+  if (s) {
+    // The jack sits in a block on the ring. Bare, it hangs off the round side, with a shadow of its own beside the ring's.
+    const block = shapes.slab(12.4, 21, 23.5, 3, 1.4);
+    still.add(solid(block, m.plate, mid + s.dx * 24.5, 0, mid));
+  }
   const all = new THREE.Group();
   all.add(...shapes.merged(still).children.slice());
-  const s = g.sockets[0];
   const color = css(s?.color ?? g.look.cable);
   // It closes the ring, so that the tip of a plug is under it.
   const light = shapes.print(38, 38, (pen: CanvasRenderingContext2D) => {
@@ -401,7 +406,15 @@ export function portalBody(g: Gear): THREE.Object3D {
     pen.fill();
   }, { lit: true });
   light.position.set(mid, 20.4, mid);
-  const ground = shapes.dim(110, 110, (pen: CanvasRenderingContext2D) => shapes.blob(pen, 1, 2, 44, 0.85));
+  const ground = shapes.dim(80, 80, (pen: CanvasRenderingContext2D) => {
+    // Only close around the ring: the lamp's own shadow does the rest.
+    const near = pen.createRadialGradient(0, 0, 27, 0, 0, 38);
+    near.addColorStop(0, 'rgb(0 0 0 / 0.75)');
+    near.addColorStop(0.4, 'rgb(0 0 0 / 0.28)');
+    near.addColorStop(1, 'rgb(0 0 0 / 0)');
+    pen.fillStyle = near;
+    pen.fillRect(-40, -40, 80, 80);
+  });
   ground.position.set(mid, 0.05, mid);
   all.add(ground, light);
   return all;
