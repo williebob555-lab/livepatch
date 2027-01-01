@@ -348,7 +348,7 @@ export class Mirror {
     return this.catalog.kinds.find((k) => k.id === id);
   }
 }
-const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit === 'setLook' ? `${e.id} look` : e.edit === 'setConfig' ? `${e.id} config ${e.key}` : e.edit === 'setAmount' ? `${e.id} amount` : e.edit);
+const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit === 'setLook' ? `${e.id} look` : e.edit === 'setConfig' ? `${e.id} config ${e.key}` : e.edit === 'setAmount' ? `${e.id} amount` : e.edit === 'setLimits' ? `${e.id} limits` : e.edit);
 
 /** How the sound is doing, in a line. */
 export function condition(m: Mirror): { text: string; bad: boolean } {
