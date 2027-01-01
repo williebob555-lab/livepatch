@@ -24,6 +24,7 @@ export class Chrome {
   readonly undo = el('button', { textContent: 'Undo', title: 'Ctrl+Z' });
   readonly redo = el('button', { textContent: 'Redo', title: 'Ctrl+Shift+Z' });
   readonly fit = el('button', { textContent: 'Show all', title: 'F' });
+  readonly tilt = el('button', { textContent: 'Tilt', title: 'T' });
   readonly start = el('button', { className: 'lp-main', textContent: 'Play my apps through the 828' });
   readonly root: HTMLDivElement;
   private readonly way = el('nav', { className: 'lp-way', hidden: true, ariaLabel: 'Where you are' });
@@ -43,7 +44,7 @@ export class Chrome {
     const more = el('button', { className: 'lp-main', textContent: '+ Add block', title: 'A' });
     more.onclick = () => this.blocks();
     this.empty = el('div', { className: 'lp-empty', hidden: true }, this.hint, this.start);
-    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE + CV_STYLE + LEARN_STYLE + TABS_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.way, this.status)] : [this.way]), this.empty, this.said);
+    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE + CV_STYLE + LEARN_STYLE + TABS_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.tilt, this.way, this.status)] : [this.way]), this.empty, this.said);
     host.append(this.root);
   }
   tell(text: string, bad: boolean): void {
