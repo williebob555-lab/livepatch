@@ -21,3 +21,4 @@ pub mod server;
 pub mod service;
 pub mod shortcuts;
 pub mod tray;
+pub mod volume;
