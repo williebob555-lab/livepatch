@@ -93,20 +93,20 @@ impl Effect for Room {
 }
 
 /// The last sounds, in frames ago.
-struct Ring {
-    past: Vec<f32>,
+pub(super) struct Ring {
+    pub(super) past: Vec<f32>,
     at: usize,
 }
 
 impl Ring {
-    fn new(frames: usize) -> Self {
+    pub(super) fn new(frames: usize) -> Self {
         Self { past: super::memory(frames.next_power_of_two(), 0.0), at: 0 }
     }
     /// 1 is the newest.
-    fn get(&self, ago: usize) -> f32 {
+    pub(super) fn get(&self, ago: usize) -> f32 {
         self.past[self.at.wrapping_sub(ago) & (self.past.len() - 1)]
     }
-    fn push(&mut self, sample: f32) {
+    pub(super) fn push(&mut self, sample: f32) {
         self.past[self.at] = sample;
         self.at = (self.at + 1) & (self.past.len() - 1);
     }

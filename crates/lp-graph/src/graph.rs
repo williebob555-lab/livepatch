@@ -462,6 +462,8 @@ impl Graph {
         for (id, edge) in &next.edges {
             into.entry(edge.to.node()).or_default().push((id, edge));
         }
+        // A cable that is fading out is already pulled.
+        let leaving: BTreeSet<(&str, usize)> = next.edges.iter().filter(|(id, e)| !next.leaving.contains(*id) && !matches!(e.to, End::Midi(..))).map(|(_, e)| (e.from.0.as_str(), e.from.1)).collect();
         for id in &order {
             let node = &next.nodes[*id];
             let stays = was.nodes.get(*id);
@@ -546,7 +548,8 @@ impl Graph {
             let midi = self.midi(next, id, arriving, stays.is_some(), &jacks_of);
             let reading = self.readings[&node.name].clone();
             let trace = self.traces[&node.name].clone();
-            plan.nodes.push(PlanNode { work, inputs, outputs, input_edges, params, values, reading, trace, midi });
+            let output_wired = (0..node.outputs.len()).map(|output| leaving.contains(&(*id, output))).collect();
+            plan.nodes.push(PlanNode { work, inputs, outputs, input_edges, output_wired, params, values, reading, trace, midi });
         }
         for (name, (node, output)) in &next.taps {
             if let Some(meter) = self.meters.get(name) {
