@@ -428,7 +428,7 @@ export function buildQuantizer(p: Piece, id: string, b: Block, m: Mirror, pedal 
   });
 
   // The twelve notes, as the keys of a piano. The one that it plays has a ring.
-  const pitch = pedal ? 30 : 27;
+  const pitch = pedal ? 28 : 27;
   const [blacks, whites] = pedal ? [140, 172] : [121, 147];
   const first = plan.w / 2 - 3 * pitch;
   const spots = ROOTS.map((_, note): [number, number] => {

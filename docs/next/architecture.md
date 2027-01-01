@@ -579,6 +579,25 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   checks patching with the mouse, `piano.js` the Keyboard, and `sequence.js` the
   Sequencer and the modules beside it.
 
+## Modules that move others
+
+XY Pad, Curves, Chance, Dice and Quantizer: `xy.rs`, `curves.rs`, `chance.rs`, `dice.rs` and `quantizer.rs`, measured by
+`crates/lp-core/tests/modulation.rs`. Both bodies of all five are in `packages/bench/src/modulation.ts`, tested by
+`packages/bench/tests/modulation.js` (`BODY=pedal` for the pedals). Each file in Rust says at `trace` what its screen gets.
+
+- **A screen that is drawn on** has a `Hold` with `draws`: it is taken anywhere in its box, on the press already, and gets the
+  whole way of the hand each time. It must always set the same parameters, or one stroke would become several undos.
+- **Curves** has 64 points, `point1` to `point64`. They have no controls, so Customize and the pins leave them out (`isPoint`).
+  A default outside a parameter's limits is not caught anywhere, and then the first stroke changes points it never touched.
+- **With a cable in its Clock** Curves counts pulses for a round (`length`) and shows that knob in the place of Time.
+- **Dice** rolls whenever `roll` changes, either way, so the switch is no state. Its loop shows each throw in a fixed
+  place, and the light goes through them.
+- **The Quantizer's** `tone1` to `tone12` count from the root, and its keys are printed with real notes. So another root
+  moves the scale and its name along.
+- **The XY Pad** mixes with equal power, or sounds would dip in the middle. For CV, Sound has to be off: then the shares add up to one.
+- **A double click on a screen** waits for `Mirror.release` before it edits. Otherwise the value in the hand stays on the screen
+  although the core has the other one.
+
 ## Modules after real ones
 
 Maths, STO, Plaits, Clouds, Ripples and Pamela's PRO Workout, and two of our own, Follower and Beat
