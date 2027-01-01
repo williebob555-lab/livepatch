@@ -32,12 +32,18 @@ export const clears = (mine: Lump[], others: Lump[], by: Point, gap: number): bo
 
 const between = (a: Box, b: Box) => Math.max(a.x - b.x - b.w, b.x - a.x - a.w, a.y - b.y - b.h, b.y - a.y - a.h, 0);
 
+/** The module of `others` whose grid counts for one that is held here. */
+function nearest(here: Box, others: Lump[]): Box | null {
+  let near: Box | null = null;
+  for (const { module, boxes: [b] } of others) if (module && between(here, b!) <= NEAR && (!near || between(here, b!) < between(here, near))) near = b!;
+  return near;
+}
+
 /** The place on the rack nearest to `want`. The boxes of `mine` are measured from there. Null when all is full. */
 export function rackPlace(mine: Lump[], others: Lump[], want: Point, gap: number): Point | null {
   const lead = mine.find((m) => m.module)!.boxes[0]!;
   const here = { ...lead, x: lead.x + want.x, y: lead.y + want.y };
-  let near: Box | null = null;
-  for (const { module, boxes: [b] } of others) if (module && between(here, b!) <= NEAR && (!near || between(here, b!) < between(here, near))) near = b!;
+  const near = nearest(here, others);
   // Alone, a module begins a grid of its own.
   const grid = near ?? { x: 0, y: 0 };
   const [stepX, stepY] = [HP, near ? ROW : HP * 2];
@@ -58,6 +64,63 @@ export function rackPlace(mine: Lump[], others: Lump[], want: Point, gap: number
   return places.sort((a, b) => a[0] - b[0]).find(([, p]) => clears(mine, others, p, gap))?.[1] ?? null;
 }
 
+/** Where modules go that are held over a row, and how far each of `others` there steps aside for them. */
+export interface Gap {
+  at: Point;
+  /** By the place of a module in `others`. */
+  aside: Map<number, number>;
+}
+/** Opens a row between the two modules that `mine` are held over. The middle of `mine` says between which. `left` is where
+    `mine` were taken from: a row that had them closes that hole first, and only grows when it has none. Null when `mine` are
+    over no row, or something that is no module is in the way. */
+export function openRow(mine: Lump[], others: Lump[], want: Point, gap: number, left: Box[] = []): Gap | null {
+  const bodies = mine.map((m) => m.boxes[0]!);
+  const lead = bodies[0]!;
+  if (mine.some((m, i) => !m.module || Math.abs(bodies[i]!.y - lead.y) > 0.5)) return null;
+  const near = nearest({ ...lead, x: lead.x + want.x, y: lead.y + want.y }, others);
+  if (!near) return null;
+  const y = near.y + Math.round((lead.y + want.y - near.y) / ROW) * ROW;
+  const x0 = Math.min(...bodies.map((b) => b.x));
+  const wide = Math.max(...bodies.map((b) => b.x + b.w)) - x0;
+  const [start, end] = [x0 + want.x, x0 + want.x + wide];
+  const row = others.flatMap(({ module, boxes: [b] }, i) => (module && Math.abs(b!.y - y) <= 0.5 ? [{ i, x: b!.x, end: b!.x + b!.w }] : [])).sort((a, b) => a.x - b.x);
+  if (!row.some((b) => b.x < end && b.end > start)) return null;
+  const middle = (start + end) / 2;
+  const before = row.filter((b) => (b.x + b.end) / 2 < middle);
+  const after = row.slice(before.length);
+  const [low, high] = [before.at(-1)?.end ?? -Infinity, after[0]?.x ?? Infinity];
+  // There is room already.
+  if (high - low >= wide && before.length && after.length) return null;
+  /** The ends of the row as it stood, with what was taken out of it. */
+  const stood = [...row, ...left.filter((b) => Math.abs(b.y - y) <= 0.5).map((b) => ({ x: b.x, end: b.x + b.w }))].sort((a, b) => a.x - b.x);
+  const reach = (way: 1 | -1): number => {
+    let at = way > 0 ? low : high;
+    for (const b of way > 0 ? stood : [...stood].sort((a, b) => b.end - a.end)) {
+      if (way > 0 ? b.end > at && b.x - at <= wide : b.x < at && at - b.end <= wide) at = way > 0 ? b.end : b.x;
+    }
+    return at;
+  };
+  const ways = ([1, -1] as const).flatMap((way) => {
+    if (way > 0 ? !before.length : !after.length) return [];
+    const x = way > 0 ? low : high - wide;
+    let edge = way > 0 ? x + wide : x;
+    const aside = new Map<number, number>();
+    for (const b of way > 0 ? after : [...before].reverse()) {
+      const by = way > 0 ? edge - b.x : edge - b.end;
+      if (by * way <= 1e-6) break;
+      aside.set(b.i, by);
+      edge = way > 0 ? b.end + by : b.x + by;
+    }
+    const at = { x: x - x0, y: y - lead.y };
+    const moved = [...aside].map(([i, by]): Lump => ({ ...others[i]!, boxes: others[i]!.boxes.map((b) => ({ ...b, x: b.x + by })) }));
+    const rest = others.filter((_, i) => !aside.has(i));
+    if (!clears(mine, [...rest, ...moved], at, gap) || !clears(moved, rest, { x: 0, y: 0 }, gap)) return [];
+    const grows = aside.size > 0 && (edge - reach(way)) * way > 1e-6;
+    return [{ at, aside, cost: (grows ? (way > 0 ? 1e6 : 2e6) : 0) + [...aside.values()].reduce((sum, by) => sum + Math.abs(by), 0) }];
+  });
+  return ways.sort((a, b) => a.cost - b.cost)[0] ?? null;
+}
+
 /** Right there, or, when something is in the way, touching it at the nearest side. */
 export function freePlace(mine: Lump[], others: Lump[], want: Point, gap: number): Point | null {
   if (clears(mine, others, want, gap)) return want;
@@ -67,8 +130,8 @@ export function freePlace(mine: Lump[], others: Lump[], want: Point, gap: number
     xs.add(b.x - g - a.w - a.x).add(b.x + b.w + g - a.x);
     ys.add(b.y - g - a.h - a.y).add(b.y + b.h + g - a.y);
   }));
-  const nearest = (all: Set<number>, to: number) => [...all].sort((a, b) => Math.abs(a - to) - Math.abs(b - to)).slice(0, 60);
-  const places = nearest(xs, want.x).flatMap((x) => nearest(ys, want.y).map((y): Point => ({ x, y })));
+  const closest = (all: Set<number>, to: number) => [...all].sort((a, b) => Math.abs(a - to) - Math.abs(b - to)).slice(0, 60);
+  const places = closest(xs, want.x).flatMap((x) => closest(ys, want.y).map((y): Point => ({ x, y })));
   const far = (p: Point) => Math.hypot(p.x - want.x, p.y - want.y);
   return places.sort((a, b) => far(a) - far(b)).find((p) => clears(mine, others, p, gap)) ?? null;
 }

@@ -502,6 +502,11 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   of 1 HP, no gap of one step. An outline shows where it will stand. Shift while moving,
   or the switch in Settings (kept in `localStorage`), leaves it anywhere instead. The
   sums are in `packages/bench/src/rack.ts`.
+- **Between two modules:** modules held over a row open it at the seam nearest to their
+  middle (`openRow` in `rack.ts`, `gapFor` in `index.ts`), and the others slide aside. Until
+  they are let go that is only seen (`aside`), and all sums go by where the others belong
+  (`homes`), or the row would flee from the pointer. A hole that they left in the row closes
+  before the row grows. With Shift, or off the rack, nobody moves. `tests/between.js` checks it.
 - **Jacks in the face:** a socket with `front: true` has no direction (`dx` and `dy` 0).
   Its cable hangs over the gear and its plug stands upright. The plug is taken in the
   middle of the jack, a new cable begins on the ring around it.
