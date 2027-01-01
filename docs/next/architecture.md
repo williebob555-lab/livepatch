@@ -527,6 +527,30 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   checks patching with the mouse, `piano.js` the Keyboard, and `sequence.js` the
   Sequencer and the modules beside it.
 
+## Modules after real ones
+
+Maths, STO, Plaits, Clouds, Ripples and Pamela's PRO Workout, and two of our own, Follower and Beat
+(`crates/lp-core/src/blocks`; panels in `packages/bench/src/eurorack.ts`, the parts on them in `packages/gear/src/eurorack.ts`).
+What they do is after their manuals, and no code of theirs is in here. Places on the panels were measured on pictures of them.
+
+- **Only what the real one prints is on a panel.** So these modules are `plain`: no scales around the knobs, and no
+  plates at the outputs but their own. The lines, arrows and plates of a maker are `Gear.art`. A value that is not printed is in
+  `Piece.tells`, and is shown beside the pointer.
+- **Lamps** are `Piece.lamps`, made from the reading of the core without building the gear anew. A kind that has them
+  must be in `SAYS` in `compile.rs`, or its reading never leaves the core and its lamps stay dark.
+- **An empty jack can mean something.** `Inputs::is_wired` and `Outputs::is_wired` say so: a patched output of Maths leaves the
+  sum, its empty inputs 2 and 3 are 10 V and 5 V, and Plaits plays on without a trigger.
+- **Plaits** has sixteen models in `models.rs`. Gate colour and Decay are in its settings, because the real one hides them
+  behind its buttons.
+- **Clouds** is the granular mode. The slots for saved sounds and the other modes are left out.
+- **Pamela's** has eight outputs with fourteen settings each, all on its little screen: a lamp shows its output, and the left and the right
+  half of the screen go through the settings. It works out its outputs at every fourth sample.
+- **Beat** needs about three seconds. An even row of clicks fits itself three at a time as well as four, so 120 was once heard as 160:
+  a beat with something at its half and quarters now counts for more. Its tests play songs and plain clocks.
+- `crates/lp-core/tests/eurorack.rs` checks their sound, and `packages/bench/tests/eurorack.js` the panels: every jack, every
+  setting, the room between them, buttons and lamps. `cargo run --release -p lp-core --example cost` measures them.
+  At 96 kHz Clouds took the most, 6 % of one core.
+
 ## Logic, and patches that come with the app
 
 Logic, Keypad and Display (`logic.rs`, `keypad.rs`, `display.rs` in `crates/lp-core/src/blocks`;

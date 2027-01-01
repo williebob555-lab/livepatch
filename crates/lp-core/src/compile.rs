@@ -334,11 +334,15 @@ pub fn tap(block: &str, path: &str) -> String {
     format!("level {block}/{path}")
 }
 
+/// The kinds besides those with a place in a mixer that say something about
+/// their work.
+const SAYS: [&str; 11] = [KEYBOARD, SEQUENCER, LOGIC, KEYPAD, DISPLAY, "maths", "plaits", "clouds", "pamela", "follower", "beat"];
+
 /// Every effect that can say something about its work, with its node.
 pub fn readings(patch: &Patch, kinds: &Kinds) -> Vec<(Reading, String)> {
     let mut all = Vec::new();
     for (id, block) in &patch.blocks {
-        if kinds.get(&block.kind).is_some_and(|k| k.as_module || [KEYBOARD, SEQUENCER, LOGIC, KEYPAD, DISPLAY].contains(&k.id.as_str())) {
+        if kinds.get(&block.kind).is_some_and(|k| k.as_module || SAYS.contains(&k.id.as_str())) {
             all.push((Reading { block: id.clone(), path: String::new() }, main_node(id, block)));
         }
         for strip in &block.strips {

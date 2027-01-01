@@ -55,6 +55,13 @@ export const LOOKS = {
   glow: { body: '#1b1c1e', metal: false, ink: WHITE, soft: rgb('#c3c7cb'), knob: 'black', cable: rgb('#ff3b2f') },
   sky: { body: '#4db3d6', metal: false, ink: DARK, soft: rgb('#0f3442'), knob: 'black', cable: rgb('#7fdcf7') },
   violet: { body: '#7a55e0', metal: true, ink: WHITE, soft: rgb('#e3d8ff'), knob: 'black', cable: rgb('#a98bff') },
+  // Panels after real modules. All are pale, so their cables tell them apart.
+  maths: { body: '#dfe0dd', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ffd34a') },
+  sto: { body: '#d3d5d4', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ff9f5a') },
+  plaits: { body: '#dddfe0', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#35cdbb') },
+  clouds: { body: '#dddfe0', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ff6a57') },
+  ripples: { body: '#dddfe0', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#8fb4ff') },
+  pamela: { body: '#f2f2ef', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#5b94ff') },
   red: { body: '#cf2f26', metal: true, ink: WHITE, soft: rgb('#ffd2cd'), knob: 'black', cable: rgb('#ff5a48') },
 } satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;

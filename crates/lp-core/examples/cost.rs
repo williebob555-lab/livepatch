@@ -20,6 +20,16 @@ fn main() {
             println!("{channels:>8} {mixes:>5}  {:<28} {:5.2} %", modules.join(" "), cost(&kinds, channels, mixes, modules));
         }
     }
+    for (kind, params) in [("maths", json!({ "cycle1": 1.0 })), ("sto", json!({})), ("ripples", json!({})), ("pamela", json!({})), ("follower", json!({})), ("beat", json!({})), ("clouds", json!({ "density": 100.0, "size": 1.0, "texture": 100.0 }))]
+        .into_iter()
+        .chain((0..16).map(|model| ("plaits", json!({ "model": model }))))
+    {
+        let blocks = json!({ "x": { "kind": kind, "name": "X", "params": params }, "n": { "kind": "noise", "name": "N" }, "out": { "kind": "hardware-out", "name": "Out", "config": { "channels": [1] } } });
+        let port = match kind { "maths" => "sum", "sto" => "shaped", "ripples" => "low", "pamela" => "out1", "beat" => "clock", "clouds" => "outLeft", _ => "out" };
+        let into = match kind { "ripples" => "in1", "clouds" => "left", "maths" => "in1", "sto" => "linear", "pamela" => "cv1", "plaits" => "fm", _ => "in" };
+        let cables = json!({ "a": { "from": { "block": "x", "port": port }, "to": { "block": "out", "port": "in" } }, "b": { "from": { "block": "n", "port": "white" }, "to": { "block": "x", "port": into } } });
+        println!("{kind} {params}: {:.2} %", run(&kinds, &blocks, &cables, 0, 2, false));
+    }
     let gates: Value = serde_json::from_str(include_str!("../../../packages/bench/presets/calculator.json")).unwrap();
     for (seen, text) in [(false, "the window is closed"), (true, "and its lamps are looked at")] {
         println!("a calculator of {} blocks, {text}: {:.2} %", gates["blocks"].as_object().unwrap().len(), run(&kinds, &gates["blocks"], &gates["cables"], 0, 0, seen));
