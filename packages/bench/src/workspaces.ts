@@ -1,7 +1,7 @@
 /* Several workspaces in one patch. All of them play at the same time, and the bench shows one. To the core a workspace is
    a `group` without jacks, so nothing about the sound has to know of it. Only its `look` says that it is no custom
    block. The first workspace is the level that was always there and has no block, so older patches open in it. */
-import type { Block, Cable, Edit, Jack, Target } from '@livepatch/protocol';
+import type { Binding, Block, Cable, Edit, Jack, Target } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import { newId, type Mirror } from './core.ts';
 import { isApp } from './inputs.ts';
@@ -35,7 +35,7 @@ export function workspaceOf(m: Patched, level: string | null): string | null {
 }
 /** The custom block whose inside a level is. None on the bench of a workspace. */
 export const unitAt = (m: Patched, level: string | null): string | null => (level && !isPlace(m.patch.blocks[level]) ? level : null);
-export const contents = (m: Patched, id: string) => Object.entries(m.patch.blocks).filter(([q, b]) => q !== id && !isPlace(b) && workspaceOf(m, q) === id);
+export const contents = (m: Patched, id: string | null) => Object.entries(m.patch.blocks).filter(([q, b]) => q !== id && !isPlace(b) && workspaceOf(m, q) === id);
 
 export function freshWorkspace(m: Patched, wanted?: string): { id: string; edit: Edit } {
   const all = workspaces(m);
@@ -52,11 +52,53 @@ export function freshWorkspace(m: Patched, wanted?: string): { id: string; edit:
 export interface Preset {
   blocks: Record<string, Block>;
   cables: Record<string, Cable>;
+  bindings?: Record<string, Binding>;
 }
-/** The edits that put a preset into a workspace, with ids of its own. */
-export function fillWith(m: Patched, { blocks, cables }: Preset, within: string): Edit[] {
-  const ids = new Map(Object.keys(blocks).map((id) => [id, newId('b')]));
-  const wires = new Map(Object.entries(cables).map(([id, c]) => [id, newId(c.wireless ? 'w' : 'c')]));
+/** A workspace alone, as a patch of its own. What it is connected to elsewhere by wireless modules finds it again by the channel. */
+export function packed(m: Patched, id: string | null): Required<Preset> {
+  const blocks = Object.fromEntries(contents(m, id).map(([q, b]) => [q, structuredClone(b)]));
+  const home = <T extends object>(o: T): T => {
+    if (id && 'within' in o && o.within === id) delete o.within;
+    return o;
+  };
+  const cables: Record<string, Cable> = {};
+  for (const [q, c] of Object.entries(m.patch.cables)) if (liesIn(c, blocks, id)) cables[q] = { ...structuredClone(c), from: home(structuredClone(c.from)), to: home(structuredClone(c.to)) };
+  for (const b of Object.values(blocks)) home(b);
+  const bindings = Object.fromEntries(Object.entries(m.patch.bindings ?? {}).filter(([, b]) => blocks[b.block]).map(([q, b]) => [q, structuredClone(b)]));
+  return { blocks, cables, bindings };
+}
+/** One that hangs on no block lies somewhere by itself. */
+function liesIn({ from, to }: Cable, blocks: Record<string, Block>, id: string | null): boolean {
+  const on = [from, to].flatMap((end) => ('block' in end ? [end.block] : []));
+  const level = ('within' in from ? from.within : undefined) ?? ('within' in to ? to.within : undefined) ?? null;
+  return on.length ? on.every((q) => blocks[q]) : level === id || !!(level && blocks[level]);
+}
+/** The edits that put `preset` in place of everything that is in a workspace. */
+export function replaceWith(m: Patched, preset: Preset, id: string | null): Edit[] {
+  const { blocks, cables } = m.patch;
+  const gone = new Set(contents(m, id).map(([q]) => q));
+  const own = Object.fromEntries([...gone].map((q) => [q, blocks[q]!]));
+  // A block takes its cables along, and a custom block what is in it.
+  const loose = Object.entries(cables).filter(([, c]) => !('block' in c.from) && !('block' in c.to) && liesIn(c, own, id)).map(([q]) => q);
+  const tops = [...gone].filter((q) => !gone.has(blocks[q]!.within ?? ''));
+  const left = {
+    patch: {
+      ...m.patch,
+      blocks: Object.fromEntries(Object.entries(blocks).filter(([q]) => !gone.has(q))),
+      cables: Object.fromEntries(Object.entries(cables).filter(([q, c]) => !loose.includes(q) && ![c.from, c.to].some((end) => 'block' in end && gone.has(end.block)))),
+      bindings: Object.fromEntries(Object.entries(m.patch.bindings ?? {}).filter(([, b]) => !gone.has(b.block))),
+    },
+  };
+  return [...loose.map((q): Edit => ({ edit: 'removeCable', id: q })), ...tops.map((q): Edit => ({ edit: 'removeBlock', id: q })), ...fillWith(left, preset, id)];
+}
+/** The edits that put a preset into a workspace. Its ids stay where they are free, so that one that is opened again is the same as before. */
+export function fillWith(m: Patched, { blocks, cables, bindings = {} }: Preset, within: string | null): Edit[] {
+  const ids = new Map(Object.keys(blocks).map((id) => [id, m.patch.blocks[id] ? newId('b') : id]));
+  const wires = new Map(Object.entries(cables).map(([id, c]) => [id, m.patch.cables[id] ? newId(c.wireless ? 'w' : 'c') : id]));
+  const inside = (was: string | undefined) => {
+    const level = ids.get(was ?? '') ?? within;
+    return level ? { within: level } : {};
+  };
   const taken = new Set(Object.values(m.patch.blocks).map((b) => b.name));
   const edits: Edit[] = [];
   const put = (id: string) => {
@@ -66,25 +108,26 @@ export function fillWith(m: Patched, { blocks, cables }: Preset, within: string)
     done.add(id);
     // What a block lies in has to be there before it.
     if (was.within) put(was.within);
-    const b = structuredClone(was);
+    const { within: _, ...b } = structuredClone(was);
     // Two blocks of one name would be two devices of one name in other apps.
     if (isApp(b.kind)) for (let k = 2; taken.has(b.name); k++) b.name = `${was.name} ${k}`;
     taken.add(b.name);
     const look = (isUnit(b.kind) ? retied(b.look, ids) : b.look) as { unit?: string } | undefined;
     if (look?.unit) look.unit = ids.get(look.unit) ?? look.unit;
-    edits.push({ edit: 'addBlock', id: mine, block: { ...b, ...(look ? { look } : {}), within: ids.get(was.within ?? '') ?? within } });
+    edits.push({ edit: 'addBlock', id: mine, block: { ...b, ...(look ? { look } : {}), ...inside(was.within) } });
   };
   const done = new Set<string>();
   for (const id of Object.keys(blocks)) put(id);
   // A jack of a custom block is named by the portal inside. Others keep their name, also when a block here has the same id.
   const moved = <E extends Cable['from'] | Cable['to']>(end: E): E =>
-    'block' in end ? { ...end, block: ids.get(end.block) ?? end.block, ...('port' in end && isUnit(blocks[end.block]?.kind ?? '') ? { port: ids.get(end.port) ?? end.port } : {}) } : { ...end, within: ids.get(end.within ?? '') ?? within };
+    'block' in end ? { ...end, block: ids.get(end.block) ?? end.block, ...('port' in end && isUnit(blocks[end.block]?.kind ?? '') ? { port: ids.get(end.port) ?? end.port } : {}) } : { loose: end.loose, ...inside(end.within) } as E;
   for (const [id, was] of Object.entries(cables)) {
     const c = structuredClone(was);
     const { taps } = (c.look ?? {}) as { taps?: Record<string, { of: string } | undefined> };
     for (const tap of Object.values(taps ?? {})) if (tap) tap.of = wires.get(tap.of) ?? tap.of;
     edits.push({ edit: 'addCable', id: wires.get(id)!, cable: { ...c, from: moved(c.from), to: moved(c.to) } });
   }
+  for (const [id, b] of Object.entries(bindings)) edits.push({ edit: 'addBinding', id: m.patch.bindings?.[id] ? newId('k') : id, binding: { ...structuredClone(b), block: ids.get(b.block) ?? b.block } });
   return edits;
 }
 export function renameWorkspace(m: Patched, id: string | null, name: string): Edit[] {
@@ -198,7 +241,7 @@ export class Tabs {
   /** A name is being typed, or a tab is in the hand. Both would be lost if the tabs were drawn anew. */
   private busy = false;
   private later: (() => void) | null = null;
-  constructor(private readonly hands: { go(id: string | null): void; add(): void; close(id: string): void; rename(id: string | null, name: string): void; /** Puts a tab at this place, where 1 is right behind the first. */ put(id: string, place: number): void }) {
+  constructor(private readonly hands: { go(id: string | null): void; add(): void; close(id: string): void; /** What can be done with a tab, below this place of the page. */ menu(id: string | null, x: number, y: number): void; /** The saved ones. */ saved(x: number, y: number): void; rename(id: string | null, name: string): void; /** Puts a tab at this place, where 1 is right behind the first. */ put(id: string, place: number): void }) {
     // The keys go on working on the bench after a click here.
     this.element.onmousedown = (e) => e.target instanceof HTMLInputElement || e.preventDefault();
   }
@@ -214,7 +257,7 @@ export class Tabs {
     const tabs = all.map(({ id, name }, i) => {
       const old = before.get(id);
       const lamp = el('i', { className: old?.lamp.className ?? '' });
-      const open = el('button', { className: 'lp-open', title: `${name}${i < 9 ? ` (Ctrl+${i + 1})` : ''}. Double-click to rename` }, lamp, el('span', { textContent: name }));
+      const open = el('button', { className: 'lp-open', title: `${name}${i < 9 ? ` (Ctrl+${i + 1})` : ''}. Double-click to rename, right-click for more` }, lamp, el('span', { textContent: name }));
       open.ariaCurrent = String(id === now);
       const tab = el('div', { className: 'lp-tab' }, open);
       tab.classList.toggle('lp-now', id === now);
@@ -229,12 +272,23 @@ export class Tabs {
         tab.onauxclick = (e) => e.button === 1 && this.hands.close(id);
       }
       open.onpointerdown = (e) => e.button === 0 && this.press(id, e);
+      tab.oncontextmenu = (e) => {
+        e.preventDefault();
+        if (this.busy) return;
+        const r = tab.getBoundingClientRect();
+        this.hands.menu(id, r.left, r.bottom);
+      };
       this.tabs.set(id, { tab, lamp, until: old?.until ?? 0 });
       return tab;
     });
     const more = el('button', { className: 'lp-more', textContent: '+', title: 'New workspace (Ctrl+T)', ariaLabel: 'New workspace' });
     more.onclick = () => this.hands.add();
-    this.element.replaceChildren(...tabs, more);
+    const saved = el('button', { className: 'lp-more lp-saved', title: 'Saved workspaces (Ctrl+O)', ariaLabel: 'Saved workspaces' }, 'Saved');
+    saved.onclick = () => {
+      const r = saved.getBoundingClientRect();
+      this.hands.saved(r.left, r.bottom);
+    };
+    this.element.replaceChildren(...tabs, more, saved);
     this.tabs.get(now)?.tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   private free(): void {
@@ -271,6 +325,11 @@ export class Tabs {
     };
     on('pointerup', end);
     on('pointercancel', end);
+  }
+  /** Where the list of the saved ones belongs, or the menu of a tab. */
+  below(id?: string | null): { x: number; y: number } {
+    const r = (id === undefined ? this.element.querySelector('.lp-saved') : this.tabs.get(id)?.tab)?.getBoundingClientRect();
+    return { x: r?.left ?? 0, y: r?.bottom ?? 0 };
   }
   /** Lets the name be typed in the tab. */
   name(id: string | null): void {
@@ -354,4 +413,6 @@ export const TABS_STYLE = `
 .lp-tabs i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #ffffff2b; }
 .lp-tabs i.lp-on { background: #3ddc84; box-shadow: 0 0 6px #3ddc84aa; }
 .lp-tabs .lp-more { flex: none; width: 28px; height: 26px; margin: 0 0 3px 6px; padding: 0; font-size: 18px; line-height: 22px; }
+.lp-tabs .lp-saved { width: auto; margin-left: auto; padding: 0 10px; font-size: 13px; }
+.lp-tabs .lp-saved::after { content: '▾'; margin-left: 6px; opacity: .7; }
 `;

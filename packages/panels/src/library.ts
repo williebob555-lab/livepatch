@@ -21,6 +21,8 @@ interface Found {
   picture: string;
   /** A whole patch, which opens in a tab of its own. */
   preset?: Preset;
+  /** One that was saved under this name. */
+  saved?: string;
 }
 
 export class Library {
@@ -39,6 +41,7 @@ export class Library {
     bench.bay = this.element;
     this.stop = bench.on((what) => {
       if (what === 'patch') this.stock();
+      else if (what === 'saved') this.show();
       else if (what === 'returning') this.offer();
     });
     this.input.oninput = () => this.show();
@@ -73,11 +76,16 @@ export class Library {
     const known = new Set(this.kinds.split(','));
     const blocks = Object.entries(KINDS).flatMap(([id, { title, about, group, also }]) => (known.has(id) ? [{ id, title, about, group, picture: id, also: [...also.split(' '), ...(BODIES[id] ?? []).flatMap(({ title }) => title.toLowerCase().split(' ')), group] }] : []));
     const patches = PRESETS.filter(({ preset }) => Object.values(preset.blocks).every(({ kind }) => known.has(kind)));
-    return [...blocks, ...patches.map(({ id, title, about, also, shows, preset }) => ({ id: `preset ${id}`, title, about, group: 'Patches', picture: shows, also: also.split(' '), preset }))];
+    return [...blocks, ...patches.map(({ id, title, about, also, shows, preset }) => ({ id: `preset ${id}`, title, about, group: 'Patches', picture: shows, also: also.split(' '), preset })), ...this.kept()];
+  }
+  private kept(): Found[] {
+    if (!this.kinds) return [];
+    return (this.bench.mirror?.saved ?? []).map(({ name, blocks, picture }) => ({ id: `saved ${name}`, title: name, about: `Saved by you, with ${blocks} block${blocks === 1 ? '' : 's'}. Opens in a tab of its own, or shows its tab when it is open.`, group: 'Patches', also: ['saved', 'workspace', 'patch'], picture: picture?.startsWith('data:image/') ? picture : '', saved: name }));
   }
   private opening = false;
   /** Puts a block on the bench, or opens a patch beside what is there. */
-  private async take({ id, title, preset }: Found): Promise<void> {
+  private async take({ id, title, preset, saved }: Found): Promise<void> {
+    if (saved !== undefined) return this.bench.openSaved(saved);
     if (!preset) return this.bench.add(id);
     if (this.opening) return;
     this.opening = true;
@@ -138,11 +146,12 @@ export class Library {
 
   private tile(found: Found): HTMLElement {
     const { id, title, about } = found;
-    const picture = el('img', { src: this.pictures.get(found.picture) ?? '', alt: '', draggable: false });
+    const picture = el('img', { src: this.pictures.get(found.picture) ?? found.picture, alt: '', draggable: false });
     const tile = el('button', { type: 'button', className: 'pn-tile' }, picture, el('span', { textContent: title }));
     tile.dataset['kind'] = id;
     tip(tile, title, about);
-    if (found.preset) {
+    if (found.saved !== undefined) tile.classList.add('pn-kept');
+    if (found.preset || found.saved !== undefined) {
       tile.onclick = () => void this.take(found);
       return tile;
     }

@@ -1,4 +1,4 @@
-import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Program, type Settings, type Keyboard, type Shortcut, type Status } from '@livepatch/protocol';
+import { follow, indexLayout, PROTOCOL, type Answer, type Card, type Catalog, type Command, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Program, type SavedWorkspace, type Settings, type Keyboard, type Shortcut, type Status } from '@livepatch/protocol';
 import type { Hear } from './learn.ts';
 import { TRAVEL_SECONDS } from './motors.ts';
 
@@ -21,6 +21,8 @@ export class Mirror {
   keyboards: Keyboard[] = [];
   /** Apps that have played or recorded since the window is open, and which of them are on a call. Null with an older core. */
   programs: Program[] | null = null;
+  /** Workspaces that were saved under a name. Null with a core that can't save them yet. */
+  saved: SavedWorkspace[] | null = null;
   status: Status | null = null;
   settings: Settings = { rate: null, quantum: null, leave: [] };
   up = false;
@@ -43,7 +45,7 @@ export class Mirror {
 
   constructor(
     private readonly core: Core,
-    private readonly changed: (what: 'patch' | 'values' | 'status' | 'settings') => void,
+    private readonly changed: (what: 'patch' | 'values' | 'status' | 'settings' | 'saved') => void,
     private readonly failed: (message: string) => void,
   ) {
   }
@@ -59,7 +61,7 @@ export class Mirror {
       try {
         const w = await this.core.request({ command: 'hello', protocol: PROTOCOL });
         if (w.answer !== 'welcome') return;
-        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, apps: w.apps ?? [], cards: w.cards ?? [], shortcuts: w.shortcuts ?? [], keyboards: w.keyboards ?? [], programs: w.programs ?? null, status: w.status, settings: w.settings, revision: w.revision });
+        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, apps: w.apps ?? [], cards: w.cards ?? [], shortcuts: w.shortcuts ?? [], keyboards: w.keyboards ?? [], saved: w.saved ?? null, programs: w.programs ?? null, status: w.status, settings: w.settings, revision: w.revision });
         this.undos = [];
         this.redos = [];
         this.arrange(w.layout);
@@ -69,6 +71,7 @@ export class Mirror {
     }
     this.changed('patch');
     this.changed('settings');
+    this.changed('saved');
     this.changed('status');
   }
   private fail(e: unknown): void {
@@ -122,6 +125,9 @@ export class Mirror {
     } else if (e.event === 'settings') {
       this.settings = e.settings;
       this.changed('settings');
+    } else if (e.event === 'saved') {
+      this.saved = e.saved;
+      this.changed('saved');
     } else if (e.event === 'layout') {
       this.arrange(e.layout);
       this.changed('patch');
@@ -256,6 +262,19 @@ export class Mirror {
       if (hear) this.fail(e);
     }
     clearTimeout(old);
+  }
+  /** Does something with the saved workspaces. Null when it did not work, which has been said then. */
+  async keep(command: Extract<Command, { command: 'saveWorkspace' | 'openWorkspace' | 'renameWorkspace' | 'removeWorkspace' }>): Promise<Answer | null> {
+    if (!this.saved) {
+      this.failed('Restart LivePatch first. Its sound is still on the version before saved workspaces.');
+      return null;
+    }
+    try {
+      return await this.core.request(command);
+    } catch (e) {
+      this.fail(e);
+      return null;
+    }
   }
   async set(settings: Partial<Settings>): Promise<void> {
     const before = this.settings;
