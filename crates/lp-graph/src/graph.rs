@@ -3,6 +3,7 @@ use crate::plan::{Amount, Late, Plan, PlanEdge, PlanMidi, PlanNode, PlanParam, P
 use crate::processor::{Effect, MOST_MIDI, Midi, Place, Value};
 use crate::render::{self, Renderer};
 use crate::{CHUNK, LOOP_DELAY, MAX_CHANNELS};
+use lp_protocol::OneWay;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -63,12 +64,24 @@ pub struct Sway {
     pub amount: f32,
     pub lowest: f32,
     pub highest: f32,
+    /// Only to this side of where the knob is now. This counts before the limits.
+    pub only: Option<OneWay>,
 }
 
 impl Sway {
     /// Without limits.
     pub fn by(amount: f32) -> Self {
-        Self { amount, lowest: f32::NEG_INFINITY, highest: f32::INFINITY }
+        Self { amount, lowest: f32::NEG_INFINITY, highest: f32::INFINITY, only: None }
+    }
+
+    /// Where this cable alone has a parameter that is set to `travel`.
+    pub fn moves(&self, travel: f32, cv: f32) -> f32 {
+        let to = (travel + cv * self.amount).max(self.lowest).min(self.highest);
+        match self.only {
+            None => to,
+            Some(OneWay::Up) => to.max(travel),
+            Some(OneWay::Down) => to.min(travel),
+        }
     }
 }
 

@@ -36,7 +36,8 @@ await w.keyboard.press('f');await w.waitForTimeout(300);ok('F shows all again',f
 await w.setViewportSize({width:700,height:600});await w.waitForTimeout(500);ok('it follows the size of the window',fits(await seen()),JSON.stringify(await seen()));await w.setViewportSize({width:1200,height:720});
 // CV shows, though the cable does not.
 await S(()=>t.mirror.edit([{edit:'addCable',id:'cv',cable:{from:{block:'lfo',port:'sine'},to:{block:'mix',param:'strip.s2/pan'},amount:0.5}}]));await w.waitForTimeout(900);
-ok('CV shows at its knob',await W(()=>[...t.shown.keys()].some(k=>/ cv /.test(k))));a=await seen();ok('without a cable',a.wires===0&&a.n===1);
+ok('CV shows at its knob',await W(()=>[...t.shown.keys()].some(k=>/ cv /.test(k))));a=await seen();ok('without a cable or a tray',a.wires===0&&a.n===1);
+await w.mouse.click(...await spot('strip.s2/pan'));await w.waitForTimeout(300);ok('a click on that knob opens what the CV does',await w.locator('.lp-pop').count()===1);await w.keyboard.press('Escape');
 // More channels, set here: the window fits again, and on the bench it makes room.
 await choose('Channels and mixes…');await w.waitForTimeout(200);for(let i=0;i<3;i++){await w.click('[aria-label="Add a channel"]');await w.waitForTimeout(500)}
 if(shots)await w.screenshot({path:shots+'/settings.png'});await w.keyboard.press('Escape');await w.waitForTimeout(500);a=await seen();ok('three channels more, and all in view',fits(a)&&await W(()=>t.mirror.patch.blocks.mix.strips.length)===9,JSON.stringify(a));
