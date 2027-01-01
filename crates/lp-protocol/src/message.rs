@@ -200,8 +200,8 @@ pub enum Event {
     Layout { layout: LevelsLayout },
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     /// Samples per second for the whole system. `null`: leave it to PipeWire.
     pub rate: Option<u32>,
@@ -210,6 +210,15 @@ pub struct Settings {
     /// The [`Card::id`] of each sound card that LivePatch leaves to the desktop and
     /// other apps. It takes all others for itself.
     pub leave: Vec<String>,
+    /// The system's default output, which is what the volume keys of a keyboard turn,
+    /// is always the Audio In that plays.
+    pub follow_sound: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { rate: None, quantum: None, leave: Vec::new(), follow_sound: true }
+    }
 }
 
 /// A workspace that was saved under a name.

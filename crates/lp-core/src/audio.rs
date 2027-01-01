@@ -9,7 +9,9 @@ use crate::cards::{self, Found, Line};
 use crate::compile::Endpoint;
 use crate::controls::{Moved, Ringer, ring};
 use crate::midi::{self, KEYBOARD_PORTS, LET_GO};
+use crate::files;
 use crate::put_back::Note;
+use crate::volume::{Home, Sounds};
 use lp_graph::{Midi, Renderer};
 use lp_protocol::{Card, Device, DeviceDirection, Keyboard, Program, Settings};
 use pipewire as pw;
@@ -18,6 +20,8 @@ use pw::node::NodeState;
 use pw::permissions::{Permission, PermissionFlags};
 use pw::properties::PropertiesBox;
 use pw::proxy::{ProxyListener, ProxyT};
+use pw::spa::param::ParamType;
+use pw::spa::pod::{Pod, Value, ValueArray, deserialize::PodDeserializer};
 use pw::spa::utils::dict::DictRef;
 use pw::registry::GlobalObject;
 use pw::types::ObjectType;
@@ -27,7 +31,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// How many channels our node has at first in each direction. One that is not
@@ -72,8 +76,10 @@ pub enum Event {
     Quantum { forced: bool, value: u32 },
     /// From PipeWire's metadata: which device a stream was sent to.
     Target { stream: u32, key: String, value: Option<String> },
-    /// What a stream of an app says about it.
-    Stream(u32, Program),
+    /// What a stream of an app says about it. `aim`: the device that it asks for itself.
+    Stream { id: u32, program: Option<Program>, aim: Option<String> },
+    /// The loudest channel of a device of ours, as somebody has set it. 0 when muted.
+    Volume(u32, f32),
     /// From PipeWire's settings: the rate it uses if nobody asks for another.
     Rate(u32),
     /// All that there is on the sound cards that are ours alone.
@@ -93,7 +99,6 @@ pub enum Event {
 pub type Tell = Rc<dyn Fn(Event)>;
 
 /// Written by the audio thread, read by the main thread.
-#[derive(Default)]
 pub struct Meter {
     /// Share of the last cycle that was needed, as the bits of an f32.
     load: AtomicU32,
@@ -102,9 +107,37 @@ pub struct Meter {
     cycles: AtomicU32,
     rate: AtomicU32,
     quantum: AtomicU32,
+    /// Whether anybody wants to know `heard`.
+    listens: AtomicBool,
+    /// The highest level at each input since the last look, as the bits of an f32.
+    /// Without their sign, those have the same order as the numbers.
+    heard: Vec<AtomicU32>,
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        let zero = AtomicU32::default;
+        Self {
+            load: zero(),
+            overloads: zero(),
+            skipped: zero(),
+            cycles: zero(),
+            rate: zero(),
+            quantum: zero(),
+            listens: AtomicBool::default(),
+            heard: (0..MOST_PORTS).map(|_| zero()).collect(),
+        }
+    }
 }
 
 impl Meter {
+    pub fn listen(&self, on: bool) {
+        self.listens.store(on, Relaxed);
+    }
+    /// The highest level at these inputs since the last call.
+    pub fn take_heard(&self, inputs: std::ops::Range<usize>) -> f32 {
+        f32::from_bits(self.heard[inputs].iter().map(|one| one.swap(0, Relaxed)).max().unwrap_or(0))
+    }
     pub fn load(&self) -> f32 {
         f32::from_bits(self.load.load(Relaxed))
     }
@@ -306,6 +339,8 @@ struct Made<T> {
 }
 
 struct OwnNode {
+    /// The loudest of its channels.
+    volume: f32,
     // Before the object that it listens to.
     _listener: pw::node::NodeListener,
     made: Made<pw::node::Node>,
@@ -320,6 +355,16 @@ struct Link {
     /// How often it was made anew because that circle was gone.
     renewed: u8,
     _listener: pw::link::LinkListener,
+}
+
+struct Stream {
+    // Before the object that it listens to.
+    _listener: pw::node::NodeListener,
+    _node: pw::node::Node,
+    program: Option<Program>,
+    plays: bool,
+    /// The device that it asks for itself, if it does, once that is known.
+    aim: Option<Option<String>>,
 }
 
 /// Everything in here is gone from PipeWire when this is dropped.
@@ -365,7 +410,15 @@ pub struct Audio {
     /// Every other app, and what it is not to see.
     apps: BTreeMap<u32, (pw::client::Client, BTreeSet<u32>)>,
     /// What apps play and record, and whose it is once that is known.
-    streams: BTreeMap<u32, (pw::node::NodeListener, pw::node::Node, Option<Program>)>,
+    streams: BTreeMap<u32, Stream>,
+    /// The default output that another one of ours stands in for.
+    home: Home,
+    /// The same from before a restart, until it is known whether it still holds.
+    was_home: Option<Home>,
+    picked: bool,
+    /// Our devices by their numbers in PipeWire, and those of the core before us.
+    numbers: BTreeMap<String, String>,
+    old_numbers: BTreeMap<String, String>,
     // The rest goes in this order.
     metadata: BTreeMap<u32, (pw::metadata::MetadataListener, pw::metadata::Metadata)>,
     filter: Option<Filter>,
@@ -386,6 +439,7 @@ impl Audio {
         settings: Settings,
         real: [String; 2],
         lines: Vec<Line>,
+        home: Home,
         tell: Tell,
     ) -> Result<Self, pw::Error> {
         let mut props = PropertiesBox::new();
@@ -445,6 +499,11 @@ impl Audio {
             noted_hidden: false,
             apps: BTreeMap::new(),
             streams: BTreeMap::new(),
+            home: Home::default(),
+            was_home: Some(home).filter(Home::is_away),
+            picked: false,
+            numbers: BTreeMap::new(),
+            old_numbers: numbers_file().and_then(|file| files::load(&file)).unwrap_or_default(),
             lines,
             metadata: BTreeMap::new(),
             filter: None,
@@ -502,13 +561,19 @@ impl Audio {
                 let circle = self.wires.remove(&id).is_some() && self.links.values().any(|link| link.circle);
                 return circle || self.nodes.remove(&id).is_some() || self.ports.remove(&id).is_some();
             }
-            Event::Default { direction, chosen: true, name } => self.chosen[direction as usize] = name,
+            Event::Default { direction, chosen: true, name } => {
+                let had = std::mem::replace(&mut self.chosen[direction as usize], name);
+                if direction == DeviceDirection::Output {
+                    self.chosen_anew(&had);
+                }
+            }
             Event::Default { direction, chosen: false, name } => self.now[direction as usize] = name,
             Event::Rate(rate) => self.usual_rate = rate,
             Event::Cards(found) => self.lines = found.lines,
             Event::Target { stream, key, value: Some(value) } => {
+                let old = self.old_numbers.contains_key(&value);
                 self.targets.insert((stream, key), value);
-                return false;
+                return old;
             }
             Event::Target { stream, key, value: None } => {
                 self.targets.remove(&(stream, key));
@@ -534,9 +599,19 @@ impl Audio {
             Event::Circle(number) => {
                 self.links.values_mut().filter(|l| l.made.number == number).for_each(|l| l.circle = true);
             }
-            Event::Stream(id, program) => {
-                let Some((.., had)) = self.streams.get_mut(&id) else { return false };
-                return had.replace(program.clone()) != Some(program);
+            Event::Stream { id, program, aim } => {
+                let Some(stream) = self.streams.get_mut(&id) else { return false };
+                stream.aim = Some(aim);
+                let new = program.is_some() && stream.program != program;
+                if new {
+                    stream.program = program;
+                }
+                self.hold();
+                return new;
+            }
+            Event::Volume(number, volume) => {
+                self.devices.values_mut().filter(|d| d.made.number == number).for_each(|d| d.volume = volume);
+                return false;
             }
             Event::Running(_) => {}
             Event::Failed(_) | Event::Disconnected(_) => return false,
@@ -615,6 +690,7 @@ impl Audio {
         if global.type_ == ObjectType::Link {
             let (Some(from), Some(to)) = (number("link.output.port"), number("link.input.port")) else { return false };
             self.wires.insert(id, (from, to));
+            self.hold();
             // Ours say by themselves when they are ready.
             return !self.links.contains_key(&(from, to));
         }
@@ -644,18 +720,19 @@ impl Audio {
         let listener = node
             .add_listener_local()
             .info(move |info| {
-                if let Some(program) = info.props().and_then(|props| program(records, |key| props.get(key))) {
-                    tell(Event::Stream(id, program));
-                }
+                // Each change of its state arrives without them.
+                let Some(props) = info.props().filter(|props| props.get("media.class").is_some()) else { return };
+                let aim = ["target.object", "node.target"].iter().find_map(|key| props.get(key)).map(Into::into);
+                tell(Event::Stream { id, program: program(records, |key| props.get(key)), aim });
             })
             .register();
-        self.streams.insert(id, (listener, node, None));
+        self.streams.insert(id, Stream { _listener: listener, _node: node, program: None, plays: !records, aim: None });
     }
 
     /// The apps that play or record, sorted by name.
     pub fn list_programs(&self) -> Vec<Program> {
         let mut list: Vec<Program> = Vec::new();
-        for program in self.streams.values().filter_map(|(.., program)| program.as_ref()) {
+        for program in self.streams.values().filter_map(|stream| stream.program.as_ref()) {
             match list.iter_mut().find(|had| had.id == program.id) {
                 Some(had) => had.calls |= program.calls,
                 None => list.push(program.clone()),
@@ -946,6 +1023,7 @@ impl Audio {
     /// Before the end. The next one to use the system finds it as it was.
     pub fn release(&mut self) {
         self.set_clock(Clock::default());
+        self.go_home();
         // The cards have to be free when others are told that they are.
         self.links.clear();
         self.devices.retain(|name, _| !name.starts_with(TAKEN));
@@ -1000,6 +1078,7 @@ impl Audio {
             self.unplug_others();
         }
         self.retire();
+        self.call_back();
         if self.next_number == number {
             // Nothing is missing, so nothing was refused the last time.
             self.refusals = 0;
@@ -1077,6 +1156,175 @@ impl Audio {
     /// Whether this node of the session manager is on a card that other apps keep.
     fn is_left(&self, name: &str) -> bool {
         self.settings.leave.iter().any(|id| cards::is_on_card(name, DeviceDirection::Input, id) || cards::is_on_card(name, DeviceDirection::Output, id))
+    }
+
+    // ---- the output that the volume keys are for -----------------------------
+
+    pub fn home(&self) -> &Home {
+        self.was_home.as_ref().unwrap_or(&self.home)
+    }
+
+    /// Whether somebody has picked another output since the last call.
+    pub fn take_picked(&mut self) -> bool {
+        std::mem::take(&mut self.picked)
+    }
+
+    /// What we choose is in `chosen` at once, so this is somebody else, or the start.
+    fn chosen_anew(&mut self, had: &str) {
+        let now = self.chosen_output().to_string();
+        if now == had {
+            return;
+        }
+        let was = self.was_home.take();
+        if let Some(was) = was.filter(|was| was.shown == now) {
+            // We ended without giving it back, or nobody remembered that we did.
+            self.home = was;
+            Note::Home.write();
+            self.hold();
+            return;
+        }
+        self.picked = !had.is_empty();
+        if self.home.is_away() {
+            // Who follows the default, follows that.
+            let home = std::mem::take(&mut self.home);
+            self.let_loose(&home);
+            Note::Home.remove();
+        }
+    }
+
+    /// The output that somebody has picked last, or we. Empty if nobody ever did.
+    pub fn chosen_output(&self) -> &str {
+        &self.chosen[DeviceDirection::Output as usize]
+    }
+
+    /// The one in use.
+    pub fn output(&self) -> &str {
+        &self.now[DeviceDirection::Output as usize]
+    }
+
+    /// How loud it is in this one of our devices, if `heard` arrives from there.
+    pub fn sounds(&self, endpoint: &Endpoint, heard: f32) -> Option<(String, Sounds)> {
+        let Endpoint::Own { direction: direction @ DeviceDirection::Input, name, .. } = endpoint else { return None };
+        let node = own_node(*direction, name);
+        let volume = self.devices.get(&node)?.volume;
+        // 1% in the desktop is a millionth, and there is no more than noise left.
+        let sounds = if volume < 2e-6 { Sounds::Unknown } else { Sounds::Level(heard / volume) };
+        Some((node, sounds))
+    }
+
+    /// Makes one of our devices the system's default output. Whoever plays to the
+    /// default goes on where it is.
+    pub fn show(&mut self, node: &str) {
+        if self.metadata.is_empty() {
+            return;
+        }
+        self.was_home = None;
+        if !self.home.is_away() {
+            let chosen = self.chosen_output().to_string();
+            // What is in use follows what is chosen a moment later.
+            let is_there = self.nodes.values().any(|props| props.get("node.name") == Some(&chosen));
+            self.home.node = if is_there { chosen.clone() } else { self.output().into() };
+            self.home.chosen = chosen;
+        }
+        if node == self.home.node {
+            return self.go_home();
+        }
+        self.home.shown = node.into();
+        Note::Home.write();
+        // First those, or they would jump there and back.
+        self.hold();
+        self.choose(node);
+    }
+
+    /// Puts the default output back that somebody had picked.
+    pub fn go_home(&mut self) {
+        if self.home.is_away() && !self.metadata.is_empty() {
+            let home = std::mem::take(&mut self.home);
+            self.choose(&home.chosen);
+            self.let_loose(&home);
+        }
+    }
+
+    fn choose(&mut self, node: &str) {
+        for (_, metadata) in self.metadata.values() {
+            choose_output(metadata, node);
+        }
+        // It is said again by PipeWire, and is no news then.
+        self.chosen[DeviceDirection::Output as usize] = node.into();
+    }
+
+    /// Sends apps that play to the default output to the one it was, for as long as
+    /// another one stands in for it. Whoever asks for a device by itself is sent to
+    /// that one: when it becomes the default, the session manager takes that for a
+    /// wish to follow the default from then on (`linking.follow-default-target`).
+    ///
+    /// By the name of the node and not by its number, as everybody else does: the
+    /// session manager remembers only numbers for an app. So nobody is sent there
+    /// next time, and it shows which ones we have sent.
+    fn hold(&self) {
+        if !self.home.is_away() || self.home.node.is_empty() {
+            return;
+        }
+        for (&id, stream) in self.streams.iter().filter(|(_, stream)| stream.plays) {
+            let Some(aim) = &stream.aim else { continue };
+            // -1 is the default one.
+            let sent = |key: &str| self.targets.get(&(id, key.into())).is_some_and(|to| to != "-1");
+            if sent("target.object") || sent("target.node") {
+                continue;
+            }
+            // Before it is connected, the session manager may still know where it was last.
+            if !self.wires.values().any(|(from, _)| self.ports.get(from).is_some_and(|port| port.node == id)) {
+                continue;
+            }
+            let to = match aim {
+                Some(aim) => self.nodes.values().find(|p| p.get("object.serial") == Some(aim)).and_then(|p| p.get("node.name")).unwrap_or(aim),
+                None => &self.home.node,
+            };
+            self.send(id, Some(to));
+        }
+    }
+
+    /// An app that was sent to one of our devices, and played on while we restarted,
+    /// still has the number of the device that is gone. It gets the new one, but only
+    /// once that is connected: the session manager remembers "nowhere" for an app that
+    /// is sent to a device which it has not heard of yet.
+    fn call_back(&mut self) {
+        let ours = self.nodes.values().filter_map(|p| Some((p.get("object.serial")?, p.get("node.name")?)));
+        let ours: BTreeMap<String, String> = ours.filter(|(_, name)| name.starts_with(OWN)).map(|(number, name)| (number.into(), name.into())).collect();
+        for ((stream, key), number) in &self.targets {
+            if key == "target.object"
+                && !self.nodes.values().any(|props| props.get("object.serial") == Some(number))
+                && let Some(name) = self.old_numbers.get(number)
+                && let Some((&id, new)) = self.nodes.iter().find(|(_, props)| props.get("node.name") == Some(name)).map(|(id, _)| (id, self.prop(*id, "object.serial")))
+                && self.ready()
+                && self.is_connected(id)
+            {
+                for (_, metadata) in self.metadata.values() {
+                    metadata.set_property(*stream, key, Some("Spa:Id"), Some(new));
+                }
+            }
+        }
+        if ours != self.numbers {
+            self.numbers = ours;
+            if let Some(Err(error)) = numbers_file().map(|file| files::save(&file, &self.numbers)) {
+                eprintln!("The numbers of the devices could not be saved: {error}");
+            }
+        }
+    }
+
+    fn let_loose(&self, home: &Home) {
+        for ((stream, key), to) in &self.targets {
+            let asks = self.streams.get(stream).is_some_and(|stream| matches!(stream.aim, Some(Some(_))));
+            if key == "target.object" && !asks && (*to == home.node || to.starts_with(OWN)) {
+                self.send(*stream, None);
+            }
+        }
+    }
+
+    fn send(&self, stream: u32, to: Option<&str>) {
+        for (_, metadata) in self.metadata.values() {
+            metadata.set_property(stream, "target.object", to.map(|_| "Spa:String"), to);
+        }
     }
 
     /// Sends whoever uses a device with an old title to the one with the new title,
@@ -1194,7 +1442,7 @@ impl Audio {
         for (name, of) in wanted {
             if !self.devices.contains_key(&name)
                 && let Some(made) = self.make::<pw::node::Node>("adapter", of) {
-                    let (tell, number) = (self.tell.clone(), made.number);
+                    let (tell, told, number) = (self.tell.clone(), self.tell.clone(), made.number);
                     let listener = made
                         .object
                         .add_listener_local()
@@ -1203,8 +1451,14 @@ impl Audio {
                                 tell(Event::Lost(number, Some(why.into())));
                             }
                         })
+                        .param(move |_, _, _, _, param| {
+                            if let Some(volume) = param.and_then(volume_of) {
+                                told(Event::Volume(number, volume));
+                            }
+                        })
                         .register();
-                    self.devices.insert(name, OwnNode { _listener: listener, made });
+                    made.object.subscribe_params(&[ParamType::Props]);
+                    self.devices.insert(name, OwnNode { volume: 1.0, _listener: listener, made });
                 }
         }
     }
@@ -1460,6 +1714,47 @@ pub fn free_clock() {
             }
         }
     });
+}
+
+/// PipeWire's numbers are only good until the next login.
+fn numbers_file() -> Option<std::path::PathBuf> {
+    Some(files::runtime()?.join("devices.json"))
+}
+
+/// An empty name for none.
+fn choose_output(metadata: &pw::metadata::Metadata, node: &str) {
+    let value = serde_json::json!({ "name": node }).to_string();
+    let value = (!node.is_empty()).then_some(value.as_str());
+    metadata.set_property(0, "default.configured.audio.sink", value.map(|_| "Spa:String:JSON"), value);
+}
+
+/// Gives the default output back, after a core that could not.
+pub fn put_home(home: &Home) {
+    let found = Rc::new(std::cell::RefCell::new(None));
+    let each = {
+        let found = found.clone();
+        move |registry: &pw::registry::RegistryRc, global: &GlobalObject<&DictRef>| {
+            let name = global.props.and_then(|p| p.get("metadata.name"));
+            if global.type_ == ObjectType::Metadata && name == Some("default") {
+                *found.borrow_mut() = registry.bind::<pw::metadata::Metadata, _>(global).ok();
+            }
+        }
+    };
+    visit(each, || {
+        // The handles must not outlive the connection.
+        if let Some(metadata) = found.take() {
+            choose_output(&metadata, &home.chosen);
+        }
+    });
+}
+
+/// The loudest channel's volume in the properties of a device, if they say so.
+fn volume_of(param: &Pod) -> Option<f32> {
+    let Ok((_, Value::Object(object))) = PodDeserializer::deserialize_any_from(param.as_bytes()) else { return None };
+    let of = |key| object.properties.iter().find(|one| one.key == key).map(|one| &one.value);
+    let Value::ValueArray(ValueArray::Float(volumes)) = of(libspa_sys::SPA_PROP_channelVolumes)? else { return None };
+    let muted = of(libspa_sys::SPA_PROP_mute) == Some(&Value::Bool(true));
+    Some(if muted { 0.0 } else { volumes.iter().copied().fold(0.0, f32::max) })
 }
 
 /// Lets all apps see everything again that [`Audio::hide`] took from them.
@@ -1837,6 +2132,14 @@ unsafe extern "C" fn process(data: *mut c_void, position: *mut libspa_sys::spa_i
         engine.renderer.process(frames as usize, rate, &engine.inputs, &engine.outputs);
     }
     let meter = &engine.meter;
+    if meter.listens.load(Relaxed) {
+        for (heard, &input) in meter.heard.iter().zip(&engine.inputs).filter(|(_, input)| !input.is_null()) {
+            // SAFETY: as above, and nobody writes there before the next cycle.
+            let samples = unsafe { std::slice::from_raw_parts(input, frames as usize) };
+            let most = samples.iter().fold(0, |most, sample| sample.abs().to_bits().max(most));
+            heard.fetch_max(most, Relaxed);
+        }
+    }
     let load = started.elapsed().as_secs_f32() * rate as f32 / frames as f32;
     meter.load.store(load.to_bits(), Relaxed);
     if load > 1.0 {
