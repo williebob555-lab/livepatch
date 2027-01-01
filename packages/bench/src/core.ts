@@ -77,6 +77,20 @@ export class Mirror {
   private fail(e: unknown): void {
     this.failed((e as Problem | undefined)?.message ?? String(e));
   }
+  /** Tells the person what did not work. */
+  complain(why: string): void {
+    this.failed(why);
+  }
+  /** Keeps a recording, and gives the name of its file. Null when that did not work, which has been said then. */
+  async sample(name: string, rate: number, left: Float32Array, right: Float32Array): Promise<string | null> {
+    try {
+      const a = await this.core.sample(name, rate, left, right);
+      return a.answer === 'sampled' ? a.sample : null;
+    } catch (e) {
+      this.fail(e);
+      return null;
+    }
+  }
   private arrange(layout: LevelsLayout): void {
     this.layout = layout;
     this.index = indexLayout(layout);
@@ -331,7 +345,7 @@ export class Mirror {
     return this.catalog.kinds.find((k) => k.id === id);
   }
 }
-const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit === 'setLook' ? `${e.id} look` : e.edit === 'setAmount' ? `${e.id} amount` : e.edit);
+const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit === 'setLook' ? `${e.id} look` : e.edit === 'setConfig' ? `${e.id} config ${e.key}` : e.edit === 'setAmount' ? `${e.id} amount` : e.edit);
 
 /** How the sound is doing, in a line. */
 export function condition(m: Mirror): { text: string; bad: boolean } {

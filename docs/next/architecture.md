@@ -45,7 +45,8 @@ what to draw and answers what is under the pointer.
   can not be the source of truth. The interface shows a copy, sends edits and
   applies the `edited` events that come back. Two windows then agree by themselves.
 - **Closing the window ends the interface completely.** Sound, routing and devices stay.
-- **No sample passes through JavaScript.** The interface gets levels, never audio.
+- **No live sound passes through JavaScript.** The interface gets levels, never audio. The one exception is a file for the
+  Sampler: the window decodes it and sends it over once, and the core keeps it.
 
 ## Talking to the core
 
@@ -489,6 +490,26 @@ Each is a pedal or a Eurorack module. They are no modules of a mixer, because th
   last in a frame of levels, so a window from before them still reads the rest. The looper's has its state, head, seconds and 128
   bars. `Piece.wave` draws it.
 - `packages/bench/tests/pedals.js` drags on their screens and records a loop, with `BODY=module` as Eurorack modules.
+
+## Sampler
+
+`sampler.rs` in `crates/lp-core/src/blocks` plays, `crates/lp-core/src/samples.rs` has the tapes, the files and the search for
+hits. Measured by `tests/sampler.rs`, by `tests/samples.py` through the socket, and its face by `packages/bench/tests/sampler.js`.
+
+- **The config names the recording** (`sample`, a file in `<state>/samples`), and the service follows it after every edit
+  (`follow_samples`). So undo, a saved workspace and a restart need nothing of their own. A file is named after its content,
+  and `tidy` removes what no file in the state folder has named for a month, never sooner: undo may want it back.
+- **The audio thread never waits for a file.** A new tape goes over in a queue (`Hand`), the voices fade out first, and the old
+  tape comes back to be freed by the main thread. Until a file is read the one before goes on playing.
+- **The tape outlives the processor.** It belongs to the effect (`Held`, reached with `Effect::holds`), because a change of rate
+  builds the processor anew.
+- **A recording is written on the tape that is there**, by the audio thread, with room for a minute that was taken before.
+  `takes` counts up when one ends. The service looks for that whenever a window asks for levels, and twice a second
+  without one, and a thread finds the hits and writes the file. That edit is no step to undo.
+- **Slices and hits are shares of the recording**, so they are right at any rate. Hits are found where many bands get louder at
+  once, and then placed to the millisecond where the sound is steepest. Looking past the end finds a false one.
+- Loops and slices that follow each other take the part of a sample that they overshot along, or they drift off the beat.
+- A file arrives as a frame of its own kind (`wire::SAMPLE`), which is why `MAX_FRAME` is above five minutes of sound.
 
 ## Tuner
 

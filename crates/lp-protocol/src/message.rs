@@ -120,6 +120,9 @@ pub enum Answer {
     Loaded { revision: u32, left_out: Vec<String> },
     /// A saved workspace, made to fit this version. `left_out` as above.
     Opened { patch: Patch, left_out: Vec<String>, picture: Option<String> },
+    /// The recording is a file now. This name goes into `sample` in the config of a
+    /// Sampler.
+    Sampled { sample: String },
     Done,
 }
 
@@ -359,6 +362,11 @@ pub struct Reading {
 /// sample in each of `count - 3` equal parts of its loop. The 3 are what it does (0 empty,
 /// 1 stopped, 2 playing, 3 recording the loop, 4 adding to it), where it is in the loop, from 0 to
 /// 1, and how many seconds the loop has.
+///
+/// A sampler has what it does (0 empty, 1 ready, 2 recording, 3 reading its file, 4 its
+/// file is missing), seconds, and how many slices there are. Then where each of 64 slices
+/// begins, as a share of the recording. Then 32 pairs for what sounds: a place, or -1, and
+/// for a grain its side from -1 to 1, for a whole voice 2. The rest is the picture.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Trace {
     pub block: BlockId,
