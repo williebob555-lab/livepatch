@@ -11,6 +11,8 @@ export const ANGLE = { out: 16, along: 81 };
     millimetres. From straight above one could not tell which is higher, so they are drawn as if seen a little from the
     front: what is higher stands farther up, by `lean`, and shows its front. `small` is the size of those in a face. */
 export const STACK = { out: 27, along: 81, short: 32, high: 21, lean: 0.62, arm: 7.5, small: 0.56 };
+/** How high a plug that stands alone in a face is, up to where its cable leaves, in millimetres. */
+export const UPRIGHT = 46 * STACK.small;
 /** How much farther up the cable of such a plug begins, in units. */
 export const riseOf = (level: number, front = false) => ((front ? (level * STACK.high + STACK.arm) * STACK.small : level * STACK.high) * STACK.lean) / MM;
 /** The Y where a cable branches off another, or joins it: from its middle to where that cable begins, and to

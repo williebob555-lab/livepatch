@@ -250,7 +250,7 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
   const { w } = panel;
   Object.assign(p, { form: 'module', w, h: HIGH });
   p.names.set('name', { block: id });
-  p.words.push(fitted(word(p, b.name, w / 2, 22, 17, { font: 'heavy', names: 'name', part: 'name' }), w - 14, 8));
+  p.words.push(fitted(word(p, b.name, w / 2, 18, 17, { font: 'heavy', names: 'name', part: 'name' }), w - 14, 8));
 
   const read = (param: string) => {
     const spec = kind?.params.find((q) => q.id === param);
