@@ -39,7 +39,7 @@ export function buildSequencer(p: Piece, id: string, b: Block, m: Mirror, pedal 
   } else {
     Object.assign(p, { form: 'module', w: W, h: HIGH });
     p.names.set('name', { block: id });
-    p.words.push(fitted(word(p, b.name, W / 2, 22, 17, { font: 'heavy', names: 'name', part: 'name' }), W - 60, 8));
+    p.words.push(fitted(word(p, b.name, W / 2, 18, 17, { font: 'heavy', names: 'name', part: 'name' }), W - 60, 8));
   }
 
   p.panes = [{ part: 'screen', ...PANE }];

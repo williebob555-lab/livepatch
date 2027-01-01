@@ -295,7 +295,7 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
 /** What a module is called, above everything else on it. */
 export function moduleName(p: Piece, id: string, name: string): void {
   p.names.set('name', { block: id });
-  p.words.push(fitted(word(p, name, p.w / 2, 22, 17, { font: 'heavy', names: 'name', part: 'name' }), p.w - 14, 8));
+  p.words.push(fitted(word(p, name, p.w / 2, 18, 17, { font: 'heavy', names: 'name', part: 'name' }), p.w - 14, 8));
 }
 /** Jacks in the face, each with its name above it. */
 export function jacksOf(p: Piece, id: string, kind: Kind | undefined, places: Place[]): void {

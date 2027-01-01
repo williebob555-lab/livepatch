@@ -41,6 +41,22 @@ export function materials() {
   };
 }
 
+/* The lit bench is reflected too, in what does not face up. Without it upright sides are black when the camera leans. It
+   comes with the lean, which the view matrix tells, so nothing changes seen from straight above. Low down there is less of
+   it, because there the gear stands in its own way. */
+const BENCH = `
+  float benchLight() {
+    float lean = sqrt(max(0., 1. - viewMatrix[1].z * viewMatrix[1].z)), high = cameraPosition.y - dot(viewMatrix[1].xyz, vViewPosition);
+    return min(1., lean * 1.8) * mix(.55, 1., smoothstep(-2., 30., high));
+  }`;
+const pars = THREE.ShaderChunk.envmap_physical_pars_fragment;
+const edited = pars
+  .replace('vec3 getIBLIrradiance', `${BENCH}\n  vec3 getIBLIrradiance`)
+  .replace('return PI * envMapColor.rgb * envMapIntensity;', 'return PI * (envMapColor.rgb * envMapIntensity + vec3(.2, .22, .26) * max(0., .5 - .5 * worldNormal.y) * benchLight());')
+  .replace('return envMapColor.rgb * envMapIntensity;', 'return envMapColor.rgb * envMapIntensity + vec3(.46, .48, .52) * smoothstep(.3, -.45, (envMapRotation * reflectVec).y) * max(.1, 1. - 1.1 * reflectVec.x) * benchLight();');
+if (edited.split('benchLight()').length !== 4) throw new Error('three.js has changed how it reflects.');
+THREE.ShaderChunk.envmap_physical_pars_fragment = edited;
+
 /** One lamp at the upper left that throws the shadows, and a room to be reflected. */
 export function light(renderer, scene) {
   const room = new THREE.Scene(), glow = (color, power, w, h, at) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide })); m.position.set(...at); m.lookAt(0, 0, 0); room.add(m); };
@@ -108,7 +124,7 @@ export function socket(nut) {
     all.add(mesh(once('jn', () => { const s = new THREE.Shape(); for (let k = 0; k < 6; k++) s[k ? 'lineTo' : 'moveTo'](7.3 * Math.cos(k * Math.PI / 3), 7.3 * Math.sin(k * Math.PI / 3)); s.holes = [roundHole(0, 0, 4.9)]; const g = new THREE.ExtrudeGeometry(s, { depth: 1.5, bevelEnabled: true, bevelThickness: .5, bevelSize: .5, bevelSegments: 2 }); g.rotateX(-Math.PI / 2); return g; }), m.chrome, 0, 1.2, 0));
   } else all.add(mesh(once('jr', () => lathe([[6.6, 0], [6.6, 1.3], [6.2, 1.8], [5.2, 1.8], [4.6, 1.1], [4.4, -4]], 48)), m.nickel));
   all.add(mesh(once('jt', () => lathe([[5, 2], [4.7, 3.6], [4.2, 3.6], [3.7, 3], [3.6, -3], [3.6, -12]], 40)), nut ? m.chrome : m.dark, 0, nut ? 0 : -2.6, 0));
-  all.add(mesh(once('jh', () => lathe([[0, 0], [4.4, 0]])), m.recess, 0, nut ? .95 : -2, 0), mesh(once('jg', () => new THREE.BoxGeometry(1, .5, 1.6)), m.gold, 0, nut ? 1 : -1.8, 2.3)); return all;
+  all.add(mesh(once('jh', () => lathe([[0, 0], [4.7, 0]].reverse())), m.recess, 0, nut ? .95 : .3, 0), mesh(once('jg', () => new THREE.BoxGeometry(1, .5, 1.6)), m.gold, 0, nut ? 1 : .35, 2.3)); return all;
 }
 /** The DIG's footswitch. */
 export function footSwitch() {

@@ -193,6 +193,12 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   A piece that is still being carried has a glass too, but nothing may go through it
   (`isOpen`): the core doesn't know it. `bench/tests/custom-block-place.js` tests
   this, on a page built with `PANELS=1`.
+- **Gear has to look right from a leaning camera too.** Upright sides see only the
+  bench, so `gear/src/shapes.ts` adds its light to three's reflections (`BENCH`),
+  by how far the camera leans: straight on, nothing changes. The room that is
+  reflected turns along (`Stage.render`), or colours go pale in front and dark at the
+  back. Check a new body at lean 0.85 and -0.85, and keep what stands up behind a
+  name low, or it covers the name.
 - **The camera tilts, and the patch stays where it is** (`lean` in `bench/src/index.ts`,
   `tilt.ts`). A tilted picture is sheared, not shortened: everything at the height
   of jacks (`JACK`) keeps its place, and what is higher moves up by `lift`. So cables

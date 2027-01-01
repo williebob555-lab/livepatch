@@ -1,5 +1,5 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
-import { dress, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, Page, Paint, seatOf, Stage, standing as standsOn, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
+import { dress, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, UPRIGHT, Page, Paint, seatOf, Stage, standing as standsOn, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
 import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Jack, type Loose, type Source, type Target } from '@livepatch/protocol';
 import { BODIES, bodyOf, type Body } from './bodies.ts';
 import { Calm } from './calm.ts';
@@ -830,12 +830,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     return path;
   }
-  /** The line of a cable in the picture. When the camera leans, the ends in a face go up with it. */
-  function hung(path: Path, wire: Wire): Path {
+  /** The line of a cable in the picture. When the camera leans, the ends in a face go up with it, and to the top of a
+      plug that stands there. */
+  function hung(path: Path, id: string, wire: Wire): Path {
     if (!view.lean) return path;
-    const [a, b] = [wire.from, wire.to].map((s) => {
+    const [a, b] = (['from', 'to'] as const).map((side) => {
+      const s = wire[side];
       const q = 'jack' in s ? sockets.get(s.jack) : null;
-      return q ? (q.socket.front ? up(q.piece, q.socket.x, q.socket.y) : lift(JACK + raise(q.piece.id), view.lean)) : 0;
+      if (!q) return 0;
+      if (!q.socket.front) return lift(JACK + raise(q.piece.id), view.lean);
+      return up(q.piece, q.socket.x, q.socket.y) + lift(JACK + (q.pack ? CAP.high : 0) + (end(id, side).stack ? 0 : UPRIGHT), view.lean);
     }) as [number, number];
     return a || b ? path.map(([x, y], i) => [x, y - a - ((b - a) * i) / (path.length - 1)]) : path;
   }
@@ -917,7 +921,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const over = hangs(wire);
         // It goes into a Y on it, and comes out again behind that.
         const gaps = forks.get(id)?.map((at): [number, number] => [at, (TEE.body - 4) * (over ? TEE.thin : 1)]) ?? [];
-        for (const path of without(hung(shapeOf(id), wire), gaps)) (lit(id) ? front : over ? above : rest).push({ path, color: tone(wire), front: lit(id), thin: over, net: isNet(wire) });
+        for (const path of without(hung(shapeOf(id), id, wire), gaps)) (lit(id) ? front : over ? above : rest).push({ path, color: tone(wire), front: lit(id), thin: over, net: isNet(wire) });
       }
       paint.cables('cables', rest);
       paint.cables('over', above);
@@ -2360,7 +2364,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     let best: string | null = null;
     for (const [id, wire] of wires) {
       if (!which(id)) continue;
-      const d = off(hung(shapeOf(id), wire), p);
+      const d = off(hung(shapeOf(id), id, wire), p);
       if (d < least) [best, least] = [id, d];
     }
     return best;
