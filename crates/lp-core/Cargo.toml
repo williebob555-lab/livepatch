@@ -26,3 +26,6 @@ rtrb = "0.4"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+assert_no_alloc = "1.1"

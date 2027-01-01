@@ -263,7 +263,7 @@ pub struct Status {
 
 /// The order of the numbers in a frame of levels: a peak for every channel of
 /// every cable and of every meter, then the readings, then for every parameter
-/// where it stands now with its CV, as travel from 0 to 1.
+/// where it stands now with its CV, as travel from 0 to 1, and last the traces.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 pub struct LevelsLayout {
     pub id: u32,
@@ -272,6 +272,8 @@ pub struct LevelsLayout {
     pub readings: Vec<Reading>,
     /// Only parameters that a CV cable moves.
     pub params: Vec<ParamPlace>,
+    #[serde(default)]
+    pub traces: Vec<Trace>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -303,6 +305,16 @@ pub struct Reading {
     pub block: BlockId,
     /// `strip.<id>/mod.<id>`, or empty for a block of its own.
     pub path: String,
+}
+
+/// What a block holds, as a picture. A looper has 3 numbers and then the loudest
+/// sample in each of `count - 3` equal parts of its loop. The 3 are what it does (0 empty,
+/// 1 stopped, 2 playing, 3 recording the loop, 4 adding to it), where it is in the loop, from 0 to
+/// 1, and how many seconds the loop has.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Trace {
+    pub block: BlockId,
+    pub count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

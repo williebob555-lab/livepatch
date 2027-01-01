@@ -17,6 +17,7 @@ mod processor;
 mod render;
 
 pub use graph::{Edge, End, Graph, GraphError, Layout, Node, Sway, What, Wire, Wiring};
+pub use params::AtomicF32;
 pub use processor::{Effect, Inputs, Io, MOST_MIDI, Midi, Outputs, Processor, Value, Values};
 pub use render::Renderer;
 

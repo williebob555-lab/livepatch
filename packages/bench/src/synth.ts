@@ -5,7 +5,8 @@ import { rgb, type Mark, type Rgb } from '@livepatch/gear';
 import type { Block, Kind } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
-import { fitted, glass, gripsOf, knob, part, valueOf, word, type Piece } from './gear.ts';
+import { asTape } from './bodies.ts';
+import { fitted, glass, gripsOf, key, knob, part, valueOf, word, type Piece } from './gear.ts';
 import { rings, type Box, type Grip, type Read } from './screens.ts';
 
 type Place = [id: string, x: number, y: number, r?: number];
@@ -21,6 +22,8 @@ interface Panel {
   grips?(read: Read): Grip[];
   /** Its screen is that of the pedal. */
   glass?: true;
+  /** Other keys that it has. */
+  keys?: [id: string, x: number, y: number][];
   /** What is on its screen. */
   draw?(read: Read, box: Box, color: Rgb): Mark[];
   /** A level in place of a picture. */
@@ -52,6 +55,9 @@ const MID = 114;
 /** Rows of knobs below a higher screen. */
 const [FIRST, SECOND] = [121, 180];
 const R = 10;
+
+/** Five knobs side by side below a large screen. */
+const row = (...ids: string[]): Place[] => ids.map((id, i) => [id, 26 + 37 * i, 128]);
 
 export const PANELS: Record<string, Panel> = {
   'midi-in': {
@@ -174,6 +180,30 @@ export const PANELS: Record<string, Panel> = {
       ];
     },
   },
+  delay: {
+    w: 200,
+    high: 64,
+    glass: true,
+    knobs: row('time', 'repeats', 'tone', 'wobble', 'mix'),
+    jacks: [['in', 26, LOWER], ['out', 174, LOWER]],
+    keys: [['on', 100, 196]],
+  },
+  reverb: {
+    w: 200,
+    high: 64,
+    glass: true,
+    knobs: row('decay', 'preDelay', 'size', 'tone', 'mix'),
+    jacks: [['in', 26, LOWER], ['out', 174, LOWER]],
+    keys: [['freeze', 78, 196], ['on', 122, 196]],
+  },
+  looper: {
+    w: 200,
+    high: 64,
+    glass: true,
+    knobs: row('start', 'end', 'speed', 'keep', 'mix'),
+    jacks: [['in', 26, LOWER], ['out', 174, LOWER]],
+    keys: [['record', 62, 196], ['play', 100, 196], ['clear', 138, 196]],
+  },
   lfo: {
     w: 110,
     knobs: [['rate', 55, MID, 17]],
@@ -225,7 +255,7 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
   for (const [param, x, y, r = R] of panel.knobs) {
     const spec = kind?.params.find((q) => q.id === param);
     if (!spec) continue;
-    knob(p, id, b, param, spec, x, y, r, Math.min(['envelope', 'mix', 'math'].includes(b.kind) ? 36 : 44, w - 10));
+    knob(p, id, b, param, spec, x, y, r, Math.min(['envelope', 'mix', 'math', 'delay', 'reverb', 'looper'].includes(b.kind) ? 36 : 44, w - 10));
     part(p, param, p.style.labels?.[param] ?? spec.title, [x, y], [x - 20, y - 20, x + 20, y + 35]);
   }
   const on = panel.switch && kind?.params.find((q) => q.id === 'on');
@@ -234,6 +264,12 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     p.controls.push({ id: 'on', type: 'key', x, y, r: 11, length: 21, value: valueOf(b, 'on', on) >= 0.5 ? 1 : 0, lit });
     p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
     p.words.push(word(p, 'ON', x, y + 19, 7.5));
+  }
+  for (const [param, x, y] of panel.keys ?? []) {
+    const spec = kind?.params.find((q) => q.id === param);
+    if (!spec) continue;
+    key(p, id, b, spec, x, y, lit);
+    if (b.kind === 'looper') asTape(p, param);
   }
   jacksOf(p, id, kind, panel.jacks);
 }
@@ -244,8 +280,8 @@ export function jacksOf(p: Piece, id: string, kind: Kind | undefined, places: Pl
     if (!spec) continue;
     const output = spec.direction === 'out';
     p.sockets.push({ id: `${id}:${port}`, x, y, dx: 0, dy: 0, output, front: true });
-    const key = `jack ${port}`;
-    p.names.set(`label ${key}`, { block: id, label: { id: key, usual: spec.title || (output ? 'Out' : 'In') } });
-    p.words.push(fitted(word(p, p.style.labels?.[key] ?? (spec.title || (output ? 'Out' : 'In')), x, y - 15.5, 7.5, { names: `label ${key}`, ...(output ? { color: rgb(p.look.body) } : {}) }), 29, 5.5));
+    const label = `jack ${port}`;
+    p.names.set(`label ${label}`, { block: id, label: { id: label, usual: spec.title || (output ? 'Out' : 'In') } });
+    p.words.push(fitted(word(p, p.style.labels?.[label] ?? (spec.title || (output ? 'Out' : 'In')), x, y - 15.5, 7.5, { names: `label ${label}`, ...(output ? { color: rgb(p.look.body) } : {}) }), 29, 5.5));
   }
 }
