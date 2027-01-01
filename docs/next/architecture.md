@@ -184,6 +184,20 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   A piece that is still being carried has a glass too, but nothing may go through it
   (`isOpen`): the core doesn't know it. `bench/tests/custom-block-place.js` tests
   this, on a page built with `PANELS=1`.
+- **The camera tilts, and the patch stays where it is** (`lean` in `bench/src/index.ts`,
+  `tilt.ts`). A tilted picture is sheared, not shortened: everything at the height
+  of jacks (`JACK`) keeps its place, and what is higher moves up by `lift`. So cables
+  need no second layout, and every place on gear that is drawn or clicked goes through
+  `up(piece, x, y)`. Words, lamps, screens and cables are drawn flat over the picture, so
+  while it is tilted `Stage.sight` also draws the depth of everything, and their shaders
+  (`SIGHT`) leave out what something taller hides. For that they say how `high` they
+  lie, and that has to be the true height of the face (`seatOf`), or of the key or
+  plate that they are written on (`standing`), or they vanish.
+  Gear nearer to the camera is hit first (`nearest`), and plugs behind a raised face not
+  at all (`screened`). Near a glass and on the way through it the camera is straight, and
+  the inside of a unit is always seen straight from outside. A piece can still ask
+  for a tilt of its own (`Piece.lean`, the Pod Go's back), which counts only while
+  nobody has tilted the camera. `bench/tests/tilt.js` tests this.
 - **Feedback is allowed.** In every circle one cable arrives 32 frames late
   (`LOOP_DELAY`), whatever the buffer size, so a patch sounds the same on every
   machine. `layout` says which one (`lags`). What goes round is held below +12 dB
@@ -497,6 +511,34 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   with `TUNE=<file>` (raw 32-bit float, mono, 48 kHz). `packages/bench/tests/synth.js`
   checks patching with the mouse, `piano.js` the Keyboard, and `sequence.js` the
   Sequencer and the modules beside it.
+
+## Logic, and patches that come with the app
+
+Logic, Keypad and Display (`logic.rs`, `keypad.rs`, `display.rs` in `crates/lp-core/src/blocks`;
+looks in `packages/bench/src/logic.ts`) work with the gates of the synth modules: above
+1 V is on. They make no sound, so they alone would leave the node asleep. A kind that
+shows something by itself says so (`KindOf::shows`), and then the node runs while a
+window is open, and sleeps again when the last one closes.
+
+- A kind with keys needs a port for them in `compile.rs` (`listens`), or its presses are dropped.
+- The Keypad holds the digit's four bits until the next key. Each press lasts at least
+  20 ms with a gap after it, and up to 16 wait in line, so quick typing loses nothing.
+- **Ready patches** are in `packages/bench/presets`, listed in `src/presets.ts`, and stand in
+  the Library under Patches. One opens with `Bench.openTab`, never in the workspace that is open.
+- The Calculator has 74 blocks and 152 cables, made by `presets/calculator.mjs`.
+  `crates/lp-core/tests/calculator.rs` tries all 200 sums of two digits, and
+  `packages/panels/tests/preset.js` opens it in the window. It is also the big patch to measure with.
+
+## Drawing big patches
+
+- Bodies with the same look are one `Bodies` in `stage.ts`: made once, and drawn together
+  wherever they stand. What shares one is its key, so whatever `body()` or a form paints has
+  to be in that key, and nothing that differs from block to block without being seen, such as
+  the id of a jack. The Calculator takes about 130 draw calls a frame, and 700 without this.
+- While something is dragged, all cables are written anew for each frame. `Paint.cables`
+  writes straight into one array: lists made per corner took a third of the frame.
+- To ask for the channels of every jack, `pieces` sorts the cables by block once.
+- Settings shows how much of its time a processor core spends on the sound (`Mirror.load`).
 
 ## Pressing faster than the core answers
 

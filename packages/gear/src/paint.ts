@@ -198,7 +198,7 @@ export class Paint {
     this.letters = new Letters(gl);
   }
 
-  private fill(name: List, data: number[], fields: number, corner: boolean): void {
+  private fill(name: List, data: number[] | Float32Array, fields: number, corner: boolean): void {
     const { gl } = this;
     let list = this.lists.get(name);
     if (!list) {
@@ -220,7 +220,7 @@ export class Paint {
       gl.bindVertexArray(null);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, list.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, data instanceof Float32Array ? data : new Float32Array(data), gl.DYNAMIC_DRAW);
     list.count = data.length / list.step;
   }
 
@@ -234,23 +234,45 @@ export class Paint {
     this.fill('hide', data, 1, false);
   }
   cables(name: 'cables' | 'over' | 'front', list: CableShape[]): void {
-    const data: number[] = [];
+    // Two corners at each point of a path, and six for each stretch between two. All of it is made anew while
+    // anything moves, so it is written straight into place.
+    const data = new Float32Array(list.reduce((n, { path }) => n + Math.max(0, path.length - 1), 0) * 6 * 12);
+    let k = 0;
     for (const { path, color, front, thin, net } of list) {
-      let far = 0;
-      const row = (i: number) => {
-        const [x, y] = path[i]!;
-        const a = path[Math.max(0, i - 1)]!;
-        const b = path[Math.min(path.length - 1, i + 1)]!;
-        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-        if (i) far += Math.hypot(x - path[i - 1]![0], y - path[i - 1]![1]);
-        const here = far;
-        return (side: number) => [x, y, -(b[1] - a[1]) / l, (b[0] - a[0]) / l, ...color, front ? 1 : 0, here, side, net ? NET_WIDTH : thin ? THIN_CABLE : CABLE_WIDTH, net ? 1 : 0];
+      const wide = net ? NET_WIDTH : thin ? THIN_CABLE : CABLE_WIDTH;
+      const corner = (x: number, y: number, nx: number, ny: number, far: number, side: number) => {
+        data[k] = x;
+        data[k + 1] = y;
+        data[k + 2] = nx;
+        data[k + 3] = ny;
+        data[k + 4] = color[0];
+        data[k + 5] = color[1];
+        data[k + 6] = color[2];
+        data[k + 7] = front ? 1 : 0;
+        data[k + 8] = far;
+        data[k + 9] = side;
+        data[k + 10] = wide;
+        data[k + 11] = net ? 1 : 0;
+        k += 12;
       };
-      let last = row(0);
-      for (let i = 1; i < path.length; i++) {
-        const next = row(i);
-        data.push(...last(-1), ...last(1), ...next(-1), ...last(1), ...next(1), ...next(-1));
-        last = next;
+      let [x0, y0, nx0, ny0, far0] = [0, 0, 0, 0, 0];
+      for (let i = 0; i < path.length; i++) {
+        const p = path[i]!;
+        const a = path[i ? i - 1 : 0]!;
+        const b = path[i + 1] ?? p;
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const nx = -(b[1] - a[1]) / l;
+        const ny = (b[0] - a[0]) / l;
+        const far = i ? far0 + Math.hypot(p[0] - a[0], p[1] - a[1]) : 0;
+        if (i) {
+          corner(x0, y0, nx0, ny0, far0, -1);
+          corner(x0, y0, nx0, ny0, far0, 1);
+          corner(p[0], p[1], nx, ny, far, -1);
+          corner(x0, y0, nx0, ny0, far0, 1);
+          corner(p[0], p[1], nx, ny, far, 1);
+          corner(p[0], p[1], nx, ny, far, -1);
+        }
+        [x0, y0, nx0, ny0, far0] = [p[0], p[1], nx, ny, far];
       }
     }
     this.fill(name, data, 3, false);

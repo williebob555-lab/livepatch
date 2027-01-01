@@ -17,7 +17,7 @@ export * from './looks.ts';
 export * from './outline.ts';
 export * from './paint.ts';
 export { BLACK_KEY, KEY_BED, SINK, WHITE_KEY } from './piano.ts';
-export { FADER, RAISED, Stage, type Sight, type View } from './stage.ts';
+export { FADER, RAISED, Stage, standing, type Sight, type View } from './stage.ts';
 export { TURN } from './shapes.ts';
 export { CAP, PACK } from './pack.ts';
 export { UNIT } from './unit.ts';

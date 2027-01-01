@@ -57,6 +57,9 @@ export class SettingsPanel {
   private readonly rate = el('select', { className: 'pn-field', ariaLabel: 'Sample rate' });
   private readonly delay = el('select', { className: 'pn-field', ariaLabel: 'Delay' });
   private readonly rows: HTMLElement[];
+  private readonly load = el('output', { className: 'pn-value' });
+  private readonly loadRow = row('Work for the processor', 'The share of its time that one core spends on the sound. Close to 100%, the sound gets gaps.', this.load);
+  private shownAt = 0;
   private readonly cards = el('div');
   private readonly cardsAll = section('Sound cards', el('p', { className: 'pn-note', textContent: 'LivePatch keeps the ones that are on for itself, so other apps are heard only through your patch.' }), this.cards);
   private readonly stops: (() => void)[] = [];
@@ -70,7 +73,7 @@ export class SettingsPanel {
     const rack = onOff('Rack for synth modules', onRack(), setRack);
     const workspace = section('Workspace', row('Rack for synth modules', 'They line up in rows, as in a real case. Hold Shift while you move one to do the opposite.', rack));
     const computer = section('Computer', row('Windows', 'Puts the panels back where they were at first.', again));
-    this.element.append(section('Sound', this.now, ...this.rows), this.cardsAll, workspace, computer);
+    this.element.append(section('Sound', this.now, this.loadRow, ...this.rows), this.cardsAll, workspace, computer);
     this.updates();
     void window.livepatchApp?.startAtLogin?.().then((is) => {
       const login = onOff('Start at login', is, (on) => void window.livepatchApp?.setStartAtLogin?.(on).catch(() => (login.ariaChecked = String(!on))));
@@ -78,6 +81,7 @@ export class SettingsPanel {
     }, () => {});
     this.stops.push(bench.on((what) => {
       if (what === 'patch' || what === 'status' || what === 'settings') this.show();
+      else if (what === 'levels') this.showLoad();
     }));
     this.show();
   }
@@ -148,7 +152,18 @@ export class SettingsPanel {
     // The keyboard stays where it was.
     this.cards.querySelectorAll('button')[at]?.focus();
   }
+  /** A number that can be read: not more than two a second. */
+  private showLoad(): void {
+    const m = this.bench.mirror;
+    const on = !!m?.up && m.levels.length > 0;
+    this.loadRow.hidden = !on;
+    if (!on || performance.now() - this.shownAt < 500) return;
+    this.shownAt = performance.now();
+    const part = m.load * 100;
+    this.load.textContent = `${part.toFixed(part < 10 ? 1 : 0)}%`;
+  }
   private show(): void {
+    this.showLoad();
     const m = this.bench.mirror;
     for (const one of this.rows) one.hidden = !m?.up;
     this.showCards(m?.up ? m.cards : [], m?.settings.leave ?? []);

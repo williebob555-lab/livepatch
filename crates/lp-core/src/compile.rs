@@ -1,7 +1,7 @@
 //! From the patch to what the graph computes and which devices it needs.
 
 use crate::document::{find_param, path};
-use crate::blocks::sequencer::SEQUENCER;
+use crate::blocks::{display::DISPLAY, keypad::KEYPAD, logic::LOGIC, sequencer::SEQUENCER};
 use crate::names::Names;
 use crate::kinds::{APP_IN, APP_OUT, GROUP, HARDWARE_IN, HARDWARE_OUT, Kinds, group_jack};
 use crate::midi::{KEYBOARD, KEYBOARD_PORTS, MIDI_IN, MIDI_JACK, keyboard_of, port_of};
@@ -65,6 +65,8 @@ pub struct Compiled {
     /// Has to run also when no app plays or records, because sound goes from
     /// hardware or a synth to hardware.
     pub awake: bool,
+    /// Has to run while somebody has a window open, because there is something to see in it.
+    pub shows: bool,
 }
 
 /// Every kind and path in the patch has been checked when it was edited.
@@ -85,6 +87,7 @@ pub fn compile(
     let mut in_use: BTreeSet<String> = BTreeSet::new();
     let mut keyboards: Vec<String> = Vec::new();
     let mut sources = BTreeSet::new();
+    let mut shows = false;
     let own = own_names(patch);
     let through = effects.through.clone();
     for (id, block) in &patch.blocks {
@@ -120,6 +123,7 @@ pub fn compile(
         let main = main_node(id, block);
         let entry = code.entry();
         nodes_of.insert(id, main.clone());
+        shows |= code.shows();
         if code.sounds_alone() {
             sources.insert(main.clone());
         }
@@ -127,7 +131,7 @@ pub fn compile(
             wiring.nodes.insert(from.clone(), Node { what: What::MidiIn { port }, params: vec![] });
             wiring.edges.insert(format!("keys of {id}"), Edge { from: (from, 0), to: End::Midi(main.clone(), 0), may_lag: false });
         };
-        if block.kind == KEYBOARD {
+        if block.kind == KEYBOARD || block.kind == KEYPAD {
             listens(port_of(id), format!("{id} keys"));
         }
         let cabled = |c: &Cable| matches!(&c.to, Target::Jack(jack) if jack.block == *id && jack.port == MIDI_JACK) && c.from.jack().is_some();
@@ -226,7 +230,7 @@ pub fn compile(
     effects.used.retain(|key, _| in_use.contains(key));
     let awake = awake(&wiring, &endpoints, &sources);
     let direct = direct(patch, &wiring, &endpoints);
-    Compiled { wiring, endpoints, titles, direct, keyboards, awake }
+    Compiled { wiring, endpoints, titles, direct, keyboards, awake, shows }
 }
 
 /// Where a single cable leads right from hardware to an app's sockets, or from
@@ -334,7 +338,7 @@ pub fn tap(block: &str, path: &str) -> String {
 pub fn readings(patch: &Patch, kinds: &Kinds) -> Vec<(Reading, String)> {
     let mut all = Vec::new();
     for (id, block) in &patch.blocks {
-        if kinds.get(&block.kind).is_some_and(|k| k.as_module || k.id == KEYBOARD || k.id == SEQUENCER) {
+        if kinds.get(&block.kind).is_some_and(|k| k.as_module || [KEYBOARD, SEQUENCER, LOGIC, KEYPAD, DISPLAY].contains(&k.id.as_str())) {
             all.push((Reading { block: id.clone(), path: String::new() }, main_node(id, block)));
         }
         for strip in &block.strips {

@@ -1,4 +1,4 @@
-//! What a mixer costs: `cargo run --release -p lp-core --example cost`.
+//! What a mixer costs, and a calculator made of single gates: `cargo run --release -p lp-core --example cost`.
 //! In percent of one processor core, at 96 kHz with 256 samples at a time.
 
 use lp_core::names::Names;
@@ -6,7 +6,7 @@ use lp_core::compile::{Effects, Endpoint, compile};
 use lp_core::kinds::Kinds;
 use lp_graph::Graph;
 use lp_protocol::Patch;
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 use std::time::Instant;
 
 const RATE: u32 = 96_000;
@@ -19,6 +19,10 @@ fn main() {
         for modules in [&[][..], &["eq"], &["compressor"], &["noise-gate"], &["noise-gate", "eq", "compressor"]] {
             println!("{channels:>8} {mixes:>5}  {:<28} {:5.2} %", modules.join(" "), cost(&kinds, channels, mixes, modules));
         }
+    }
+    let gates: Value = serde_json::from_str(include_str!("../../../packages/bench/presets/calculator.json")).unwrap();
+    for (seen, text) in [(false, "the window is closed"), (true, "and its lamps are looked at")] {
+        println!("a calculator of {} blocks, {text}: {:.2} %", gates["blocks"].as_object().unwrap().len(), run(&kinds, &gates["blocks"], &gates["cables"], 0, 0, seen));
     }
 }
 
@@ -49,6 +53,10 @@ fn cost(kinds: &Kinds, channels: usize, mixes: usize, modules: &[&str]) -> f64 {
         "kind": "mixer", "name": "Desk", "params": params, "modules": ids(modules),
         "strips": list("s", channels), "mixes": list("m", mixes),
     }));
+    run(kinds, &Value::Object(blocks), &Value::Object(cables), channels, mixes, false)
+}
+
+fn run(kinds: &Kinds, blocks: &Value, cables: &Value, channels: usize, mixes: usize, seen: bool) -> f64 {
     let patch: Patch =
         serde_json::from_value(json!({ "format": "livepatch", "version": 1, "blocks": blocks, "cables": cables })).unwrap();
     let (mut graph, mut renderer) = Graph::new(RATE);
@@ -57,6 +65,7 @@ fn cost(kinds: &Kinds, channels: usize, mixes: usize, modules: &[&str]) -> f64 {
         Endpoint::Own { .. } | Endpoint::App { .. } => None,
     });
     graph.set(compiled.wiring).unwrap();
+    graph.set_metering(seen);
     let mut random = 1u32;
     let mut noise = || {
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -66,7 +75,7 @@ fn cost(kinds: &Kinds, channels: usize, mixes: usize, modules: &[&str]) -> f64 {
     let inputs = vec![input.as_ptr(); channels];
     let mut output = vec![[0.0f32; FRAMES]; 2 * mixes];
     let outputs: Vec<_> = output.iter_mut().map(|o| o.as_mut_ptr()).collect();
-    let mut run = |cycles: usize| {
+    let mut play = |cycles: usize| {
         let start = Instant::now();
         for _ in 0..cycles {
             graph.poll();
@@ -75,7 +84,7 @@ fn cost(kinds: &Kinds, channels: usize, mixes: usize, modules: &[&str]) -> f64 {
         }
         start.elapsed().as_secs_f64()
     };
-    run(200);
+    play(200);
     let cycles = 400;
-    100.0 * run(cycles) * RATE as f64 / (cycles * FRAMES) as f64
+    100.0 * play(cycles) * RATE as f64 / (cycles * FRAMES) as f64
 }

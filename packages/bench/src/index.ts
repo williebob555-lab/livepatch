@@ -1,5 +1,5 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
-import { dress, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, Page, Paint, seatOf, Stage, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
+import { dress, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, Page, Paint, seatOf, Stage, standing as standsOn, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
 import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Jack, type Loose, type Source, type Target } from '@livepatch/protocol';
 import { BODIES, bodyOf, type Body } from './bodies.ts';
 import { Calm } from './calm.ts';
@@ -35,6 +35,7 @@ export { BODIES } from './bodies.ts';
 export { fresh } from './blocks.ts';
 export { el } from './chrome.ts';
 export type { Preset } from './workspaces.ts';
+export { PRESETS } from './presets.ts';
 export { onRack, setRack } from './rack.ts';
 export { isPortal } from './unit.ts';
 export { condition, Mirror } from './core.ts';
@@ -462,7 +463,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** A slope that the camera sees from behind is shorter in the picture, and lettering on it smaller, so that lines keep apart. */
   const shorter = (p: Piece, x: number, y: number) => (view.lean ? Math.max(0.4, Math.min(1, 1 + Math.tan(seatOf(p, x, y).tilt) * Math.tan(view.lean))) : 1);
   /** How high that place is, in millimetres. */
-  const high = (p: Piece, x: number, y: number) => seatOf(p, x, y).high + raise(p.id);
+  const high = (p: Piece, x: number, y: number) => seatOf(p, x, y).high + raise(p.id) + (view.lean ? standsOn(p, x, y) : 0);
   /** Gear in the hand hangs above the other. */
   const raise = (id: string | undefined) => (!peeking && (carried?.id === id || inHand().some((q) => q.id === id)) ? RAISED : 0);
 
