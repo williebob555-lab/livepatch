@@ -76,6 +76,18 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
    goes through `systemd-run --user`, because a child of the core would end
    together with it. A simulated core shows it only with `LIVEPATCH_TRAY`, and
    `crates/lp-core/tests/tray.py` tests it.
+   A mixer can also follow the calls of apps (`calls.rs`), by the list `follow` in its
+   config: the scene for a call in Discord, and the one for afterwards, or else back to
+   how it was. Only the start and the end of a call change anything, so a scene picked by
+   hand during it stays. An app is on a call while it records from anything but a copy of
+   what plays, or plays as `WEBRTC VoiceEngine`, the name of Discord's own voice part. So
+   a muted Discord still counts, and its message sounds do not. The registry of PipeWire
+   does not say which program a stream is from, so `audio.rs` binds every stream for its
+   `application.process.binary`. A call counts after 1 s and is over after 5 s, because
+   apps try the microphone and calls reconnect. What was before is kept in `calls.json`,
+   for a core that is restarted during a call. The event `programs` tells windows who is
+   on one. `crates/lp-core/tests/calls.py` tests it with streams that say what those of
+   Discord say; the real Discord has not been seen with it.
    In launchers up to 0.2.3 every call of `livepatch-core` counts as a start, and
    the second one makes them give up a version on trial. The launcher is not
    part of an update. A command that has to work with those ends in
@@ -461,7 +473,7 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   takes messages from the file that `LIVEPATCH_SIMULATE_MIDI` names. It also tests
   copying, cutting and duplicating.
 - A block let go with its middle on a cable goes into it (`packages/bench/src/insert.ts`,
-  `tests/insert.js`). It needs an unused way through: `in` or `gate` to `out`, or the
+  `tests/insert.js`). It needs an unused way through: `in`, `in2`, `a`, `b` or `gate` to `out` or `sum`, or the
   first portals of a custom block, with the same kind of signal as the cable. A reset or
   pitch input is no way through. The amount and limits of a CV cable stay on the half
   that ends at the control. While a block is carried out of the Library no cable is laid

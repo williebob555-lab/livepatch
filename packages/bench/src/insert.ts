@@ -13,15 +13,17 @@ export interface Through {
   signal: Signal;
 }
 /** What a signal goes in at. A reset or a pitch is no such thing: what is behind it would not get the signal any more. */
-const MAIN = ['in', 'gate'];
+const MAIN = /^(in\d*|a|b|gate)$/;
+/** Where it comes out again. */
+const MAIN_OUT = ['out', 'sum'];
 
-/** The ways through a block, one for each kind of signal. */
+/** The ways through a block, from each jack that a signal goes in at. */
 function waysOf(m: Mirror, id: string, b: Block): Through[] {
   const ways: { in?: string | undefined; out?: string | undefined; signal: Signal }[] = [];
   const ports = m.kind(b.kind)?.ports ?? [];
-  const main = ports.find((q) => q.direction === 'in' && MAIN.includes(q.id));
-  const out = main && ports.find((q) => q.direction === 'out' && q.id === 'out' && q.signal === main.signal);
-  if (main && out) ways.push({ in: main.id, out: out.id, signal: main.signal });
+  const out = ports.find((q) => q.direction === 'out' && MAIN_OUT.includes(q.id));
+  // What adds up several has a way from each of them.
+  for (const q of ports) if (out && q.direction === 'in' && MAIN.test(q.id) && q.signal === out.signal) ways.push({ in: q.id, out: out.id, signal: q.signal });
   // The jacks of a custom block are the portals in it.
   const portals = portalsOf(m, id).sort(([a], [c]) => (a < c ? -1 : 1));
   for (const signal of ['audio', 'cv'] as const) {
@@ -85,9 +87,9 @@ export function extract(m: Mirror, ids: string[], join: boolean): { edits: Edit[
   }
   /** The cables from outside whose signal comes out at this jack. */
   const before = (jack: string | null, seen: ReadonlySet<string>): [string, Cable][] => {
-    const way = ways.find((w) => w.out === jack);
-    if (!way || seen.has(way.out)) return [];
-    return cables.filter(([, c]) => nameOf(c.to) === way.in).flatMap((q) => (out(q[1].from) ? [q] : before(nameOf(q[1].from), new Set([...seen, way.out]))));
+    if (!jack || seen.has(jack)) return [];
+    const ins = ways.filter((w) => w.out === jack).map((w) => w.in);
+    return cables.filter(([, c]) => ins.includes(nameOf(c.to) ?? '')).flatMap((q) => (out(q[1].from) ? [q] : before(nameOf(q[1].from), new Set([...seen, jack]))));
   };
   const gone = new Set<string>();
   const there = new Set(cables.map(([, c]) => JSON.stringify([c.from, c.to])));

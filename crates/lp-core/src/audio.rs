@@ -11,7 +11,7 @@ use crate::controls::{Moved, Ringer, ring};
 use crate::midi::{self, KEYBOARD_PORTS, LET_GO};
 use crate::put_back::Note;
 use lp_graph::{Midi, Renderer};
-use lp_protocol::{Card, Device, DeviceDirection, Keyboard, Settings};
+use lp_protocol::{Card, Device, DeviceDirection, Keyboard, Program, Settings};
 use pipewire as pw;
 use pw::link::LinkState;
 use pw::node::NodeState;
@@ -72,6 +72,8 @@ pub enum Event {
     Quantum { forced: bool, value: u32 },
     /// From PipeWire's metadata: which device a stream was sent to.
     Target { stream: u32, key: String, value: Option<String> },
+    /// What a stream of an app says about it.
+    Stream(u32, Program),
     /// From PipeWire's settings: the rate it uses if nobody asks for another.
     Rate(u32),
     /// All that there is on the sound cards that are ours alone.
@@ -245,6 +247,12 @@ impl Simulation {
         vec![app(DeviceDirection::Input, "out"), app(DeviceDirection::Output, "in")]
     }
 
+    /// For tests: Discord is on a call while there is the file that `LIVEPATCH_SIMULATE_CALL` names.
+    pub fn programs() -> Vec<Program> {
+        let calls = std::env::var_os("LIVEPATCH_SIMULATE_CALL").is_some_and(|file| std::path::Path::new(&file).exists());
+        vec![Program { id: "discord".into(), name: "Discord".into(), calls }, Program { id: "firefox".into(), name: "Firefox".into(), calls: false }]
+    }
+
     pub fn keyboards() -> Vec<Keyboard> {
         vec![Keyboard { id: "simulated.keystep".into(), name: "KeyStep".into() }]
     }
@@ -356,6 +364,8 @@ pub struct Audio {
     noted_hidden: bool,
     /// Every other app, and what it is not to see.
     apps: BTreeMap<u32, (pw::client::Client, BTreeSet<u32>)>,
+    /// What apps play and record, and whose it is once that is known.
+    streams: BTreeMap<u32, (pw::node::NodeListener, pw::node::Node, Option<Program>)>,
     // The rest goes in this order.
     metadata: BTreeMap<u32, (pw::metadata::MetadataListener, pw::metadata::Metadata)>,
     filter: Option<Filter>,
@@ -434,6 +444,7 @@ impl Audio {
             usual_rate: 48_000,
             noted_hidden: false,
             apps: BTreeMap::new(),
+            streams: BTreeMap::new(),
             lines,
             metadata: BTreeMap::new(),
             filter: None,
@@ -481,6 +492,7 @@ impl Audio {
                 self.metadata.remove(&id);
                 self.targets.retain(|(stream, _), _| *stream != id);
                 self.apps.remove(&id);
+                self.streams.remove(&id);
                 // PipeWire has forgotten it as well, and may give the number to something else.
                 for (_, hidden) in self.apps.values_mut() {
                     hidden.remove(&id);
@@ -521,6 +533,10 @@ impl Audio {
             }
             Event::Circle(number) => {
                 self.links.values_mut().filter(|l| l.made.number == number).for_each(|l| l.circle = true);
+            }
+            Event::Stream(id, program) => {
+                let Some((.., had)) = self.streams.get_mut(&id) else { return false };
+                return had.replace(program.clone()) != Some(program);
             }
             Event::Running(_) => {}
             Event::Failed(_) | Event::Disconnected(_) => return false,
@@ -587,6 +603,9 @@ impl Audio {
             }
             return false;
         }
+        if global.type_ == ObjectType::Node {
+            self.listen_to_stream(&global);
+        }
         let Some(props) = global.props else { return false };
         if global.type_ == ObjectType::Node {
             self.nodes.insert(id, props);
@@ -613,6 +632,37 @@ impl Audio {
         };
         self.ports.insert(id, port);
         true
+    }
+
+    /// The registry does not say which program a stream is from. The stream does.
+    fn listen_to_stream(&mut self, global: &GlobalObject<PropertiesBox>) {
+        let class = global.props.as_ref().and_then(|p| p.get("media.class"));
+        let Some(class @ ("Stream/Input/Audio" | "Stream/Output/Audio")) = class else { return };
+        let records = class == "Stream/Input/Audio";
+        let Ok(node) = self.registry.bind::<pw::node::Node, _>(global) else { return };
+        let (tell, id) = (self.tell.clone(), global.id);
+        let listener = node
+            .add_listener_local()
+            .info(move |info| {
+                if let Some(program) = info.props().and_then(|props| program(records, |key| props.get(key))) {
+                    tell(Event::Stream(id, program));
+                }
+            })
+            .register();
+        self.streams.insert(id, (listener, node, None));
+    }
+
+    /// The apps that play or record, sorted by name.
+    pub fn list_programs(&self) -> Vec<Program> {
+        let mut list: Vec<Program> = Vec::new();
+        for program in self.streams.values().filter_map(|(.., program)| program.as_ref()) {
+            match list.iter_mut().find(|had| had.id == program.id) {
+                Some(had) => had.calls |= program.calls,
+                None => list.push(program.clone()),
+            }
+        }
+        list.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        list
     }
 
     /// Whether links may be removed.
@@ -1450,6 +1500,32 @@ fn sees_less(app: &str) -> bool {
     !["WirePlumber", "pw-", "LivePatch"].iter().any(|knows| app.starts_with(knows))
 }
 
+/// How the part of Discord that does calls names itself, instead of saying Discord.
+const VOICE: &str = "WEBRTC VoiceEngine";
+/// Programs that are Discord with another window around it.
+const DISCORDS: [&str; 5] = ["vesktop", "equibop", "legcord", "armcord", "webcord"];
+
+/// Whose stream it is, from its properties.
+fn program<'a>(records: bool, prop: impl Fn(&str) -> Option<&'a str>) -> Option<Program> {
+    let name = prop("application.name").unwrap_or_default();
+    let binary = prop("application.process.binary").filter(|binary| !binary.is_empty()).unwrap_or(name);
+    let id = binary.to_lowercase();
+    if id.is_empty() {
+        return None;
+    }
+    // What the meters of a volume control and recorders of the whole system listen to is no microphone.
+    let copy = ["stream.monitor", "stream.capture.sink"].iter().any(|key| prop(key) == Some("true"));
+    // Discord may close the microphone while it is muted, but the voices of the others go on.
+    let calls = if records { !copy } else { name == VOICE };
+    if id.contains("discord") || id == VOICE.to_lowercase() || DISCORDS.iter().any(|one| id.contains(one)) {
+        return Some(Program { id: "discord".into(), name: "Discord".into(), calls });
+    }
+    // Browsers put "input" behind their name while they record.
+    let name = name.strip_suffix(" input").unwrap_or(name);
+    let name = if name.is_empty() || name == VOICE { binary } else { name };
+    Some(Program { id, name: name.into(), calls })
+}
+
 /// What both kinds of objects that we make have in common.
 trait ObjectOf {
     fn proxy(&self) -> &pw::proxy::Proxy;
@@ -1776,4 +1852,29 @@ unsafe extern "C" fn process(data: *mut c_void, position: *mut libspa_sys::spa_i
     meter.rate.store(rate, Relaxed);
     meter.quantum.store(frames, Relaxed);
     meter.cycles.fetch_add(1, Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::program;
+
+    #[test]
+    fn who_is_on_a_call() {
+        let of = |records, props: &[(&str, &'static str)]| {
+            let found = program(records, |key| props.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)).unwrap();
+            (found.id, found.name, found.calls)
+        };
+        let is = |id: &str, name: &str, calls| (id.to_string(), name.to_string(), calls);
+        let voice = [("application.name", "WEBRTC VoiceEngine"), ("application.process.binary", "Discord")];
+        assert_eq!(of(true, &voice), is("discord", "Discord", true));
+        assert_eq!(of(false, &voice), is("discord", "Discord", true), "muted");
+        let sounds = [("application.name", "Chromium"), ("application.process.binary", "Discord")];
+        assert_eq!(of(false, &sounds), is("discord", "Discord", false), "a message arrives");
+        let vesktop = [("application.name", "Chromium input"), ("application.process.binary", "vesktop.bin")];
+        assert_eq!(of(true, &vesktop), is("discord", "Discord", true));
+        let browser = [("application.name", "Google Chrome input"), ("application.process.binary", "chrome")];
+        assert_eq!(of(true, &browser), is("chrome", "Google Chrome", true));
+        let meter = [("application.name", "Volume Control"), ("application.process.binary", "pavucontrol"), ("stream.monitor", "true")];
+        assert_eq!(of(true, &meter), is("pavucontrol", "Volume Control", false));
+    }
 }
