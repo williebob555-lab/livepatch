@@ -2,13 +2,16 @@
 //! value of a block is at the top of its file.
 
 pub mod compressor;
+pub mod display;
 pub mod envelope;
 pub mod eq;
 pub mod filter;
 pub mod gain;
 pub mod gate;
 pub mod keyboard;
+pub mod keypad;
 pub mod lfo;
+pub mod logic;
 pub mod midi_in;
 pub mod math;
 pub mod mix;
@@ -44,6 +47,9 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(sample_hold::SampleHold),
         Box::new(math::Math),
         Box::new(mix::Mix3),
+        Box::new(logic::Logic),
+        Box::new(keypad::Keypad),
+        Box::new(display::Display),
     ]
 }
 

@@ -9,6 +9,7 @@ import { buildMixer, mixerSettings } from './mixer.ts';
 import { POD_GO } from './pod-go.ts';
 import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.ts';
 import { bodyOf } from './bodies.ts';
+import { GATES } from './logic.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { keyboardSettings } from './synth.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
@@ -50,6 +51,9 @@ export const KINDS: Record<string, Kind> = {
   noise: { title: 'Noise', about: 'White, pink and red', look: 'light', group: 'Synth', also: 'hiss wind random sound source brown' },
   'sample-hold': { title: 'Sample & Hold', about: 'Keeps a value until the next trigger', look: 'green', group: 'Synth', also: 's&h random steps trigger glide slew cv' },
   math: { title: 'Math', about: 'Adds, inverts, offsets and multiplies', look: 'blue', group: 'Synth', also: 'sum invert offset multiply ring modulator attenuverter voltage cv' },
+  logic: { title: 'Logic', about: 'AND, OR, XOR and the others: two signals decide a third', look: 'blue', group: 'Logic', also: 'gate and or xor nand nor xnor not invert boolean digital binary computer trigger cv' },
+  keypad: { title: 'Keypad', about: 'Digits, +, − and =, to press or to type', look: 'light', group: 'Logic', also: 'calculator number keys buttons input switch digit bcd binary computer' },
+  display: { title: 'Display', about: 'One digit of seven segments', look: 'glow', group: 'Logic', also: '7 segment seven led number digit calculator hex bcd binary computer screen' },
   mix: { title: 'Mix', about: 'Three signals into one, sound or CV', look: 'orange', group: 'Mixing', also: 'mini mixer sum add combine merge attenuverter attenuator invert cv gain level pedal eurorack module' },
   group: { title: 'Custom Block', about: 'A workspace of its own, in a Pod Go', look: 'black', group: 'Custom', also: 'pod go pedalboard group custom block nested multi effects floor unit skin', build: (p, id, b, m) => buildUnit(p, id, b, m, saying(p)) },
   'group-in': { title: 'Portal In', about: 'Inside a custom block: one of its jacks', look: 'rack', group: 'Custom', also: 'group input jack effects return', build: (p, id, b, m) => buildPortal(p, id, b, m, saying(p)) },
@@ -159,7 +163,7 @@ export interface Piece extends Gear {
   /** The dot on its screen that goes with the sound, and the picture it moves in. */
   dot?: Box & { part: string; floor: number; place: NonNullable<Screen['dot']> };
   /** What lights up on it at each step that the core says it is at. */
-  stages?: Mark[][];
+  stages?: (Mark & { part?: string })[][];
   /** The places on its screens that a hand can take. */
   grips?: Hold[];
   /** Where the face lies in the body. */
@@ -240,6 +244,7 @@ export function say(p: Param, value: number): string {
     default:
       // It has no steps between.
       if (p.id === 'tempo') return `${Math.round(value)} BPM`;
+      if (p.id === 'type') return GATES[Math.round(value)] ?? '';
       if (p.id === 'steps') return String(Math.round(value));
       if (p.id === 'offset') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
       if (/^note\d+$/.test(p.id)) return noteName(value);
@@ -402,7 +407,7 @@ function finish(p: Piece): void {
   const line = trace(shape, body.w, body.h);
   Object.assign(p, { w: body.w, h: body.h, face: { x: body.x, y: body.y } });
   if (style.shape) p.outline = line;
-  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.dot ? [p.dot] : []), ...(p.grips ?? [])];
+  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.stages ?? []).flat(), ...(p.dot ? [p.dot] : []), ...(p.grips ?? [])];
   for (const q of all()) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
   p.rules = p.rules.map(([a, b, c, d]) => [a + body.x, b + body.y, c + body.x, d + body.y]);
   // Jacks first, because the lettering of the others must stay clear of them.

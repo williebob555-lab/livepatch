@@ -5,6 +5,7 @@ import { rgb, type Mark, type Rgb } from '@livepatch/gear';
 import type { Block, Kind } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
+import { digitStages, drawDigit, drawGate, gateStages } from './logic.ts';
 import { fitted, glass, gripsOf, knob, part, valueOf, word, type Piece } from './gear.ts';
 import { rings, type Box, type Grip, type Read } from './screens.ts';
 
@@ -23,6 +24,8 @@ interface Panel {
   glass?: true;
   /** What is on its screen. */
   draw?(read: Read, box: Box, color: Rgb): Mark[];
+  /** What lights up on it, by what the core says of its work. */
+  stages?(read: Read, box: Box, color: Rgb): Mark[][];
   /** A level in place of a picture. */
   level?: string;
   /** Or words. */
@@ -174,6 +177,22 @@ export const PANELS: Record<string, Panel> = {
       ];
     },
   },
+  logic: {
+    w: 60,
+    high: 44,
+    knobs: [['type', 30, 110, 12]],
+    jacks: [['a', 16, UPPER], ['b', 44, UPPER], ['out', 30, LOWER]],
+    draw: (read, box) => drawGate(Math.round(read('type')), box),
+    stages: (read, box, color) => gateStages(Math.round(read('type')), box, color),
+  },
+  display: {
+    w: 120,
+    high: 140,
+    knobs: [],
+    jacks: [['bit1', 18, UPPER], ['bit2', 46, UPPER], ['bit4', 74, UPPER], ['bit8', 102, UPPER], ['minus', 18, LOWER], ['plus', 46, LOWER], ['lit', 102, LOWER]],
+    draw: (_, box, color) => drawDigit(box, color),
+    stages: (_, box, color) => digitStages(box, color),
+  },
   lfo: {
     w: 110,
     knobs: [['rate', 55, MID, 17]],
@@ -215,6 +234,7 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     p.panes = [{ part: 'screen', ...pane }];
     const box: Box = { x: pane.x + 6, y: pane.y + 5, w: pane.w - 12, h: pane.h - 10 };
     if (panel.draw) p.drawn = panel.draw(read, box, lit);
+    if (panel.stages) p.stages = panel.stages(read, box, lit);
     if (panel.grips) {
       const grips = panel.grips(read);
       p.drawn = [...(p.drawn ?? []), ...rings(box, lit, grips)];
