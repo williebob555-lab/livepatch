@@ -618,7 +618,7 @@ impl Service {
         let shown = &audio.home().shown;
         if !shown.is_empty() && !sounds.contains_key(shown) {
             audio.go_home();
-        } else if let Some(next) = self.volume.hear(&sounds, &audio.output().to_string(), Instant::now()) {
+        } else if let Some(next) = self.volume.hear(&sounds, audio.output(), Instant::now()) {
             audio.show(&next);
         }
         if *audio.home() != self.home {
