@@ -214,6 +214,10 @@ export class Mirror {
       this.redos = [];
     }
   }
+  /** A key of a Keyboard goes down, or up with a velocity of 0. It is no edit, and nothing waits for it. */
+  play(block: string, key: number, velocity: number): void {
+    this.core.request({ command: 'play', block, key, velocity }).catch(() => {});
+  }
   /** Another key for a shortcut, or none. */
   async setShortcut(action: string, keys: string): Promise<void> {
     try {

@@ -15,6 +15,7 @@ import { hasRows, isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf
 import { carry as overNetwork, channelsIn, combine, isApp, MOST_INPUTS, pull, single, strands, trunkOf, type Some } from './inputs.ts';
 import { bind, bindingsOf, learnPanel, type Hear } from './learn.ts';
 import { disarm, mixerMenu } from './mixer.ts';
+import { force, handsOf } from './piano.ts';
 import { put, takes } from './modules.ts';
 import { freePlace, onRack, rackPlace } from './rack.ts';
 import { besides, fan, place as onPath, tapsOf, without, type Tap, type Taps } from './share.ts';
@@ -62,6 +63,8 @@ type Hand =
   | { type: 'grip'; piece: string; held: Hold; x: number; y: number; reach: number; last: Point; was: Edit[] }
   /** How far CV moves a control, set at the control itself. `reach` is the height of the hand, as 0 to 1. */
   | { type: 'sway'; piece: string; control: string; id: string; amount: number; reach: number; last: Point; was: Edit[] }
+  /** Plays on a Keyboard, also from one key to the next. */
+  | { type: 'keys'; piece: string }
   | { type: 'cable'; id: string; wire: Wire; side: Side; at: Point; fresh: boolean; target: string | null; /** The cable that it is held over, whose jack is the target, and where on it. */ along?: string | null; taps?: Taps; pulled?: Pulled; was?: Wire }
   | { type: 'press'; go(): void };
 type Under =
@@ -546,8 +549,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     let best: string | null = null;
     let least = Math.max(56, 30 / view.scale);
     for (const [jack, { piece: q, socket: s, pack, cv }] of sockets) {
-      // The network jack takes only its own cable. A control is taken only from right above it.
-      if ((pack && pack !== self) || s.net || cv) continue;
+      // The network jack takes only its own cable, and MIDI does not go through the air. A control is taken only from right above it.
+      if ((pack && pack !== self) || s.net || cv || isMidi(jack)) continue;
       const d = Math.hypot(x - q.x - s.x - s.dx * 40, y - q.y - s.y - s.dy * 40);
       if (d < least) [best, least] = [jack, d];
     }
@@ -969,6 +972,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     hearing = true;
     while (!document.hidden && !signal.aborted && mirror.up && mirror.status?.running && (await mirror.listen())) {
       touch();
+      if (hands.changed()) touch('gear');
       news('levels');
       await new Promise((go) => setTimeout(go, 33));
     }
@@ -1117,6 +1121,20 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         put({ kind: 'bar', x: x + t * w - 0.85, y: y + h / 2 - tall / 2, w: 1.7, h: tall, r: 0.8, color: making ? rgb('#ff5a48') : used ? color : rgb('#3c454e') });
       }
       if (long > 0 && !making) put({ kind: 'bar', x: x + head * w - 0.8, y, w: 1.6, h, r: 0.8, color: does === 4 ? rgb('#ff5a48') : rgb('#ffffff') });
+    }
+    // The step that a sequencer is at.
+    for (const p of list) {
+      if (!p.stages) continue;
+      const key = `${p.id} stage`;
+      const now = mirror.levels.length ? mirror.reading(p.blocks[0]!) : -1;
+      const at = Number.isNaN(now) ? -1 : now;
+      if (shown.get(key)?.lamps !== at) changed = true;
+      live.add(key);
+      shown.set(key, { lamps: at, level: 0, peak: 0, since: 0, clipped: 0 });
+      for (const q of p.stages[at] ?? []) {
+        const raised = up(p, q.x + q.w / 2, q.y + q.h / 2);
+        if (!covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
+      }
     }
     // How far CV moves each control, and where it has it now.
     for (const [jack, { piece: p, cv }] of sockets) {
@@ -1858,7 +1876,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const [gx, gy] = spotOf(g);
         const [dx, dy] = [Math.abs(x - gx), low + up(q, gx, gy) - gy];
         // Beside a grip its line counts for less, so that two on one line can both be taken.
-        const d = Math.min(Math.hypot(dx, dy), g.grip.line && low + up(q, gx, gy) > g.y && low + up(q, gx, gy) < g.y + g.h ? dx + 4 : Infinity);
+        const d = Math.min(Math.hypot(dx, dy), g.grip.line && low + up(q, gx, gy) > g.y && low + up(q, gx, gy) < g.y + g.h ? (typeof g.grip.line !== 'number' ? dx + 4 : dx < g.grip.line ? 4 + dx / 100 : Infinity) : Infinity);
         if (d < far) [grip, far] = [g, d];
       }
       if (grip) return { on: 'grip', piece: q, id: grip.id };
@@ -1999,6 +2017,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       } else if (action?.does === 'param' && action.now) {
         act(u.piece, u.id);
         hand = { type: 'press', go: () => {} };
+      } else if (action?.does === 'play') {
+        hand = { type: 'keys', piece: u.piece.id };
+        strike(u, at);
       } else hand = { type: 'press', go: () => act(u.piece, u.id) };
     }
     touch('marks');
@@ -2067,6 +2088,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       // A fader stays with the pointer, also past its end. A knob turns back at once.
       Object.assign(hand, slid(hand, (last.y - mouse.y) / long, e.shiftKey, twoWay(action.spec) ? toTravel(action.spec, 0) : null, long, !hand.long));
       mirror.hold(turned(action, hand.travel));
+    } else if (hand.type === 'keys') {
+      const u = under(at);
+      if (u?.on === 'control' && u.piece.id === hand.piece) strike(u, at);
     } else if (hand.type === 'sway') {
       const { reach, travel } = slid({ reach: hand.reach, travel: (hand.amount + 1) / 2 }, (hand.last.y - mouse.y) / SWAY, e.shiftKey, 0.5, SWAY, true);
       Object.assign(hand, { reach, amount: travel * 2 - 1 });
@@ -2105,6 +2129,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const pullModule = (p: Piece): Pulled => pulling(plugPack(mirror, p.id, settle({ x: Math.round(p.x), y: Math.round(p.y) }, []) as Loose, false));
   /** A module that is not on a jack lies across. */
   const lying = { w: PACK.long, h: PACK.wide };
+  const isMidi = (jack: string) => {
+    const [block, port] = [jack.slice(0, jack.indexOf(':')), jack.slice(jack.indexOf(':') + 1)];
+    return mirror.kind(mirror.patch.blocks[block]?.kind ?? '')?.ports.find((q) => q.id === port)?.signal === 'midi';
+  };
   function jackNear(p: Point, side: Side): string | null {
     let best: string | null = null;
     const wire = hand?.type === 'cable' ? hand.wire : null;
@@ -2112,15 +2140,18 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const far = wire?.[other(side)];
     // The network goes between a mixer and apps.
     const mixer = net && !!far && 'jack' in far && sockets.get(far.jack)?.piece.kind === 'mixer';
+    // MIDI only goes into MIDI.
+    const from = far && 'jack' in far ? isMidi(far.jack) : null;
     const near = Math.max(46, 26 / view.scale);
     let least = near;
     for (const [jack, { piece, socket }] of sockets) {
       if (socket.output !== (side === 'from') || !!socket.net !== net || (net && (piece.kind === 'mixer') === mixer)) continue;
+      if (from !== null && isMidi(jack) !== from) continue;
       const d = Math.hypot(p.x - piece.x - socket.x - socket.dx * 14, p.y - piece.y - socket.y - socket.dy * 14);
       // Jacks in a face stand close together.
       if (d < least && (!socket.front || d < near / 2) && !cvOf(jack)) [best, least] = [jack, d];
     }
-    const c = side === 'to' && !net ? controlAt(p) : null;
+    const c = side === 'to' && !net && !from ? controlAt(p) : null;
     return c && c.d < least ? c.jack : best;
   }
   /** Where on a cable a Y has room: not on its plugs, and not on another Y. */
@@ -2154,6 +2185,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!pressed || e.pointerId !== pressed.id) return;
     const { moved, under: u } = pressed;
     const h = hand;
+    hands.release('mouse');
     pressed = hand = null;
     if (!moved) {
       if (h?.type === 'pan' && h.button === 2) menu(u);
@@ -2185,6 +2217,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   });
   function cancel(): void {
     const h = hand;
+    hands.release('mouse');
     pressed = hand = null;
     give(null);
     if (h?.type === 'value' || h?.type === 'grip' || h?.type === 'sway') {
@@ -2202,6 +2235,23 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (rewired.get(id) === was) rewired.delete(id);
     touch('cables', 'gear');
   }
+  const hands = handsOf(mirror);
+  /** A key of a Keyboard is pressed at this place. */
+  function strike({ piece: p, id }: { piece: Piece; id: string }, at: Point): void {
+    const action = p.actions.get(id);
+    if (action?.does !== 'play') return;
+    hands.press('mouse', action.block, action.key, force(p, id, at.y + up(p, at.x - p.x, at.y - p.y)));
+    touch('gear');
+  }
+  // Before all shortcuts, and wherever the focus is, but not where somebody writes.
+  window.addEventListener('keydown', (e) => {
+    if (!canvas.isConnected || !hands.type(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    touch('gear');
+  }, { signal, capture: true });
+  window.addEventListener('keyup', (e) => void (hands.release(e.code) && touch('gear')), { signal, capture: true });
+  window.addEventListener('blur', () => void (hands.releaseAll() && touch('gear')), { signal });
   on('pointercancel', cancel);
   on('pointerleave', () => {
     over = false;
@@ -2517,6 +2567,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         else if (chrome.open) {
           chrome.hide();
           canvas.focus();
+        } else if (hands.typing) {
+          hands.listen(null);
+          touch('gear', 'words');
         } else if (disarm()) touch('gear', 'words');
         else if (!picked && floor.id) go(null);
         else {

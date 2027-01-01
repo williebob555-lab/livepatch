@@ -1,16 +1,18 @@
 /* What each block looks like. Everything about its controls comes from the core's catalog. */
-import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Rgb, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
+import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Mark, type Rgb, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
 import { toTravel, type Block, type Device, type Edit, type Param, type Source, type Target } from '@livepatch/protocol';
 import { inputSettings, type Room } from './block-settings.ts';
 import type { Mirror } from './core.ts';
 import { nameOfScene } from './scenes.ts';
 import { buildInputs, isApp, moreKey } from './inputs.ts';
 import { buildMixer, mixerSettings } from './mixer.ts';
+import { buildKeyboard } from './piano.ts';
 import { POD_GO } from './pod-go.ts';
 import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.ts';
 import { bodyOf } from './bodies.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { buildModule, keyboardSettings } from './synth.ts';
+import { buildSequencer } from './sequencer.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
 import { buildPack, channelsOnAir, WIRELESS } from './wireless.ts';
 
@@ -43,11 +45,16 @@ export const KINDS: Record<string, Kind> = {
   reverb: { title: 'Reverb', about: 'A room of any size, or a frozen one', look: 'violet', group: 'Effects', also: 'room hall space ambience tail freeze hold drone pedal eurorack module' },
   looper: { title: 'Looper', about: 'Records a loop, and more on top of it', look: 'light', group: 'Effects', also: 'loop record overdub sample tape reverse half speed waveform pedal eurorack module' },
   'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', build: (...all) => buildModule(...all), settings: (m, id) => keyboardSettings(m, id) },
+  keyboard: { title: 'Keyboard', about: 'Notes from the mouse or the computer’s keys', look: 'black', group: 'Synth', also: 'piano keys midi play type note button pitch gate cv virtual', build: (...all) => buildKeyboard(...all) },
   oscillator: { title: 'Oscillator', about: 'A tone in four shapes', look: 'yellow', group: 'Synth', also: 'vco osc sine saw pulse square triangle tone sound source', build: (...all) => buildModule(...all) },
   filter: { title: 'Filter', about: 'Takes away the highs, and can sing', look: 'indigo', group: 'Synth', also: 'vcf ladder low pass resonance cutoff moog', build: (...all) => buildModule(...all) },
   envelope: { title: 'Envelope', about: 'How a note begins and ends', look: 'magenta', group: 'Synth', also: 'adsr attack decay sustain release eg gate cv', build: (...all) => buildModule(...all) },
   vca: { title: 'VCA', about: 'Loudness by CV', look: 'lime', group: 'Synth', also: 'amplifier level gain volume tremolo cv', build: (...all) => buildModule(...all) },
   lfo: { title: 'LFO', about: 'Slow movement for other knobs', look: 'ivory', group: 'Synth', also: 'modulation wobble vibrato random sample hold clock cv', build: (...all) => buildModule(...all) },
+  sequencer: { title: 'Sequencer', about: 'Plays eight notes round and round', look: 'orange', group: 'Synth', also: 'step sequence clock tempo bpm melody pattern arpeggio notes pitch gate reset cv', build: (...all) => buildSequencer(...all) },
+  noise: { title: 'Noise', about: 'White, pink and red', look: 'light', group: 'Synth', also: 'hiss wind random sound source brown', build: (...all) => buildModule(...all) },
+  'sample-hold': { title: 'Sample & Hold', about: 'Keeps a value until the next trigger', look: 'green', group: 'Synth', also: 's&h random steps trigger glide slew cv', build: (...all) => buildModule(...all) },
+  math: { title: 'Math', about: 'Adds, inverts, offsets and multiplies', look: 'blue', group: 'Synth', also: 'sum invert offset multiply ring modulator attenuverter voltage cv', build: (...all) => buildModule(...all) },
   mix: { title: 'Mix', about: 'Three signals into one, sound or CV', look: 'orange', group: 'Mixing', also: 'mini mixer sum add combine merge attenuverter attenuator invert cv gain level pedal eurorack module' },
   group: { title: 'Custom Block', about: 'A workspace of its own, in a Pod Go', look: 'black', group: 'Custom', also: 'pod go pedalboard group custom block nested multi effects floor unit skin', build: (p, id, b, m) => buildUnit(p, id, b, m, saying(p)) },
   'group-in': { title: 'Portal In', about: 'Inside a custom block: one of its jacks', look: 'rack', group: 'Custom', also: 'group input jack effects return', build: (p, id, b, m) => buildPortal(p, id, b, m, saying(p)) },
@@ -132,6 +139,8 @@ export type Action =
   | { does: 'param'; block: string; param: string; spec: Param; also?: { block: string; param: string; spec: Param }[];
       /** It acts as soon as it is pressed, and undo leaves it alone: the keys of a tape machine. */
       now?: boolean }
+  /** Plays a note for as long as it is held. */
+  | { does: 'play'; block: string; key: number }
   /** Opens the settings of the piece, for the 828 at this jack. */
   | { does: 'settings'; block?: string }
   /** Something else that a key does. `room` makes room for a piece that gets bigger. */
@@ -158,6 +167,8 @@ export interface Piece extends Gear {
   dot?: Box & { part: string; floor: number; place: NonNullable<Screen['dot']> };
   /** The picture of a loop, in the core's `Trace` of this block. What lies outside of `from` and `to`, 0 to 1, is not played. */
   wave?: Box & { part: string; block: string; from: number; to: number; color: Rgb };
+  /** What lights up on it at each step that the core says it is at. */
+  stages?: Mark[][];
   /** The places on its screens that a hand can take. */
   grips?: Hold[];
   /** Where the face lies in the body. */
@@ -216,6 +227,9 @@ export function fitted(w: Word, most: number, least: number): Word {
   return { ...w, size, text };
 }
 
+const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+/** Counted in semitones from middle C, which is C4. */
+const noteName = (value: number) => `${NOTES[((Math.round(value) % 12) + 12) % 12]}${4 + Math.floor(Math.round(value) / 12)}`;
 export function say(p: Param, value: number): string {
   if (p.lowest !== null && value <= p.min) return p.lowest;
   const digits = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1));
@@ -233,6 +247,12 @@ export function say(p: Param, value: number): string {
       if (p.id === 'pan') return Math.round(value) === 0 ? 'C' : `${Math.abs(value).toFixed(0)} ${value < 0 ? 'L' : 'R'}`;
       return `${value.toFixed(0)} %`;
     default:
+      // It has no steps between.
+      if (p.id === 'tempo') return `${Math.round(value)} BPM`;
+      if (p.id === 'steps') return String(Math.round(value));
+      if (p.id === 'offset') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
+      if (/^note\d+$/.test(p.id)) return noteName(value);
+      if (p.id === 'octave') return `${Math.round(value) > 0 ? '+' : ''}${Math.round(value) || 0}`;
       return digits(value);
   }
 }

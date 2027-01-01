@@ -3,6 +3,7 @@
 
 use crate::audio::{self, Audio, Simulation, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
 use crate::cards::{Cards, Found};
+use crate::midi::{KEYBOARD, port_of};
 use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap, traces};
 use crate::document::{self, find_param, problem};
 use crate::kinds::Kinds;
@@ -103,6 +104,8 @@ pub struct Service {
     real: [String; 2],
     stop_metering: Due,
     keyboards: Vec<Keyboard>,
+    /// Keys of keyboards on the bench that are down, with the window that holds them.
+    down: BTreeMap<(BlockId, u8), u64>,
     controls: Controls,
     /// The window that wants to know which control is moved.
     learner: Option<u64>,
@@ -153,6 +156,7 @@ impl Service {
             devices: Vec::new(),
             apps: Vec::new(),
             keyboards: Vec::new(),
+            down: BTreeMap::new(),
             controls: Controls::new(moved),
             learner: None,
             status: Status::default(),
@@ -248,6 +252,39 @@ impl Service {
             Message::Controls => self.moved(),
             Message::End => self.end(),
         }
+        self.let_go();
+    }
+
+    // ---- keyboards on the bench ----------------------------------------------
+
+    fn play(&mut self, from: u64, block: BlockId, key: u8, velocity: u8) -> Result<Answer, Problem> {
+        if self.patch.blocks.get(&block).is_none_or(|b| b.kind != KEYBOARD) || key > 127 || velocity > 127 {
+            return Err(problem(ProblemCode::Invalid, "There is no such key."));
+        }
+        let port = port_of(&block);
+        if velocity == 0 {
+            // Not when another window has taken the key over.
+            if self.down.get(&(block.clone(), key)) == Some(&from) {
+                self.graph.play(port, [0x80, key, 0]);
+                self.down.remove(&(block, key));
+            }
+        } else if self.running && self.graph.play(port, [0x90, key, velocity]) {
+            // While nothing sounds it would only be heard much later.
+            self.down.insert((block, key), from);
+        }
+        Ok(Answer::Done)
+    }
+
+    /// The keys that a window held down when it went away.
+    fn let_go(&mut self) {
+        let Self { down, windows, graph, .. } = self;
+        down.retain(|(block, key), window| {
+            let there = windows.contains_key(window);
+            if !there {
+                graph.play(port_of(block), [0x80, *key, 0]);
+            }
+            there
+        });
     }
 
     fn end(&mut self) {
@@ -287,6 +324,7 @@ impl Service {
                 }
                 Ok(Answer::Done)
             }
+            Command::Play { block, key, velocity } => self.play(from, block, key, velocity),
             Command::Learn { on } => {
                 self.learn(from, on);
                 Ok(Answer::Done)

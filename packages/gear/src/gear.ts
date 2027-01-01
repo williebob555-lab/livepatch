@@ -22,6 +22,8 @@ export interface Control {
   lit?: Rgb;
   /** One of the form's own parts, instead of the usual one of its type. */
   model?: string;
+  /** How far a key is held down, in millimetres. */
+  sunk?: number;
   /** How far the cap of a fader tips to the front, in radians. */
   rock?: number;
   /** Has a motor of this name, which can stand for one parameter after another. */

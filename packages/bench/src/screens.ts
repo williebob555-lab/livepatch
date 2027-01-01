@@ -17,8 +17,8 @@ export interface Grip {
   at: [number, number];
   /** Which way it goes. */
   way: 'across' | 'up' | 'both';
-  /** It can be taken anywhere along the upright line through it. */
-  line?: boolean;
+  /** It can be taken anywhere along the upright line through it, or up to this far beside that. */
+  line?: boolean | number;
   /** The picture has a knot there already. */
   drawn?: boolean;
   /** How high it is where what it sets is 0, if that goes both ways. It catches there. */
@@ -62,7 +62,7 @@ function solve(f: (v: number) => number, wanted: number, low: number, high: numb
   return Math.abs(v - low) < 1e-6 ? low : Math.abs(v - high) < 1e-6 ? high : v;
 }
 /** A ring where a hand can take the line. The dot that goes with the sound is filled, so the two can be told apart. */
-function rings(box: Box, color: Rgb, grips: Grip[]): Mark[] {
+export function rings(box: Box, color: Rgb, grips: Grip[]): Mark[] {
   return grips.filter((g) => !g.drawn).flatMap(({ at }) => {
     const [x, y] = [box.x + clamp(at[0]) * box.w, box.y + (1 - clamp(at[1])) * box.h];
     return [{ kind: 'bar', x: x - 3.4, y: y - 3.4, w: 6.8, h: 6.8, r: 3.4, color: GLASS }, { kind: 'ring', x: x - 2.8, y: y - 2.8, w: 5.6, h: 5.6, r: 2.8, line: 0.8, color }] satisfies Mark[];
