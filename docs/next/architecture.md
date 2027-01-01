@@ -378,7 +378,7 @@ A constant stream of moving bars was too much to look at in an earlier design.
 
 ## Modules of a synthesizer
 
-MIDI In, Oscillator, Filter, Envelope, VCA and LFO (`crates/lp-core/src/blocks`, shared
+MIDI In, Keyboard, Sequencer, Oscillator, Noise, Filter, Envelope, VCA, LFO, Sample & Hold and Math (`crates/lp-core/src/blocks`, shared
 parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
 
 - **Volts:** a sample of 1.0 is 10 V. Pitch is one volt per octave (0.1), with 0 V at
@@ -398,6 +398,23 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   them where none is set. "All" is hardware only: what an app sends has to be picked.
   `channels()` in `audio.rs` leaves MIDI ports out, or they would shift the channels.
   When a keyboard goes, its port gets "all notes off", so that no note stays.
+  A cable in the MIDI jack of a MIDI In takes the place of its keyboard.
+- **The Sequencer** takes four steps per beat by its own clock, until a cable is in its
+  Clock jack: then each pulse is a step, and the gate is as long as its share of the
+  last one. A reset within 2 ms after a pulse belongs to that pulse, because both
+  can come from one cable by different ways. Its reading is the step, which the bench
+  lights up with `Piece.stages`, without building the gear anew.
+- **An empty jack** is silent. An effect that does something else then asks
+  `Inputs::is_wired`: Sample & Hold takes random voltages of its own without a cable.
+- **Math** multiplies so that 10 V leave the other signal as it is.
+- **The Keyboard module** is played in the window: with the mouse, or with the computer's
+  keys while its Type button is lit (`packages/bench/src/piano.ts`). Those are taken
+  before all shortcuts, but never with Ctrl, Alt or Meta, nor where somebody writes. Each
+  key is a `play` command, which is no edit. The core notes which window holds a key, and
+  lets go of it when that window closes. The notes go into the graph with `Graph::play`,
+  at a port of the block's own (`port_of` in `midi.rs`), and are heard from the start of
+  the next cycle. While nothing runs, a press is dropped, or it would sound much later.
+  A note lasts at least 20 ms, because both ends of a click can come in one cycle.
 - PipeWire 1.4 and later send MIDI as UMP packets, earlier ones as bytes. `midi.rs`
   reads both.
 - A block that makes sound by itself (`KindOf::sounds_alone`) keeps the node running
@@ -421,7 +438,8 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
 - `crates/lp-core/tests/keys.py` plays a synth from a MIDI file through a real PipeWire.
 - `crates/lp-core/tests/synth.rs` checks pitch, times and aliasing, and writes a melody
   with `TUNE=<file>` (raw 32-bit float, mono, 48 kHz). `packages/bench/tests/synth.js`
-  checks patching with the mouse.
+  checks patching with the mouse, `piano.js` the Keyboard, and `sequence.js` the
+  Sequencer and the modules beside it.
 
 ## Pressing faster than the core answers
 
