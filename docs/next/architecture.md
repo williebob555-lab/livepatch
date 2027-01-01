@@ -176,6 +176,14 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   portal's `look.port` is only the jack it would like; a skin without that one
   gives it another. So the skin can change and nothing inside does. Keep anything
   that belongs to one skin alone out of the patch and out of `unit.ts`.
+- **Out of a custom block only on purpose.** Zooming in goes through the glass, but
+  zooming out stops inside, at half the size where the glass would end or less
+  (`zoom` in `bench/src/index.ts`). Leaving takes a second turn of the wheel that
+  begins there. From so far out the glass would show less than one just saw, so
+  on the way out it shows as much at first (`Floor.slack`) and shrinks back to normal.
+  A piece that is still being carried has a glass too, but nothing may go through it
+  (`isOpen`): the core doesn't know it. `bench/tests/custom-block-place.js` tests
+  this, on a page built with `PANELS=1`.
 - **Feedback is allowed.** In every circle one cable arrives 32 frames late
   (`LOOP_DELAY`), whatever the buffer size, so a patch sounds the same on every
   machine. `layout` says which one (`lags`). What goes round is held below +12 dB
