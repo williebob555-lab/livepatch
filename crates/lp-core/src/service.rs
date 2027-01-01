@@ -3,7 +3,7 @@
 
 use crate::audio::{self, Audio, Simulation, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
 use crate::cards::{Cards, Found};
-use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap};
+use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap, traces};
 use crate::document::{self, find_param, problem};
 use crate::kinds::Kinds;
 use crate::server::{Client, FromClient};
@@ -78,6 +78,7 @@ pub struct Service {
     layout: LevelsLayout,
     /// The nodes that the layout's readings come from.
     readings: Vec<String>,
+    traces: Vec<String>,
     sound: Sound,
     meter: Arc<Meter>,
     audio: Option<Audio>,
@@ -144,6 +145,7 @@ impl Service {
             leaving: BTreeMap::new(),
             layout: LevelsLayout::default(),
             readings: Vec::new(),
+            traces: Vec::new(),
             sound,
             meter,
             audio: None,
@@ -372,6 +374,11 @@ impl Service {
             param_place(&self.patch, &self.kinds, &place.block, &place.param)
                 .map_or(0.0, |(node, param)| self.graph.shown(&node, param))
         }));
+        for (trace, node) in self.layout.traces.iter().zip(&self.traces) {
+            let before = numbers.len();
+            numbers.extend(self.graph.trace(node));
+            numbers.resize(before + trace.count as usize, 0.0);
+        }
         let load = if self.running { self.meter.load() } else { 0.0 };
         let mut content = self.layout.id.to_le_bytes().to_vec();
         content.extend_from_slice(&load.to_le_bytes());
@@ -582,6 +589,7 @@ impl Service {
             }
         }
         (layout.readings, self.readings) = readings(&self.patch, &self.kinds).into_iter().unzip();
+        (layout.traces, self.traces) = traces(&self.patch, &self.kinds).into_iter().unzip();
         if layout != self.layout {
             layout.id += 1;
             self.layout = layout.clone();

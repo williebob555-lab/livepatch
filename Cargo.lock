@@ -278,6 +278,7 @@ name = "lp-core"
 version = "0.2.17"
 dependencies = [
  "alsa",
+ "assert_no_alloc",
  "dbus",
  "libc",
  "libspa-sys",

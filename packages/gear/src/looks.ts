@@ -49,6 +49,8 @@ export const LOOKS = {
   magenta: { body: '#c22274', metal: true, ink: WHITE, soft: rgb('#ffd3e8'), knob: 'black', cable: rgb('#ff5fab') },
   lime: { body: '#5f9c1a', metal: true, ink: WHITE, soft: rgb('#e6f8cd'), knob: 'black', cable: rgb('#9be04a') },
   ivory: { body: '#ece5d3', metal: false, ink: DARK, soft: rgb('#5a5342'), knob: 'black', cable: rgb('#f6efdc') },
+  sky: { body: '#4db3d6', metal: false, ink: DARK, soft: rgb('#0f3442'), knob: 'black', cable: rgb('#7fdcf7') },
+  violet: { body: '#7a55e0', metal: true, ink: WHITE, soft: rgb('#e3d8ff'), knob: 'black', cable: rgb('#a98bff') },
   red: { body: '#cf2f26', metal: true, ink: WHITE, soft: rgb('#ffd2cd'), knob: 'black', cable: rgb('#ff5a48') },
 } satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;

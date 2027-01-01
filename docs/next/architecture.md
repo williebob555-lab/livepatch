@@ -369,6 +369,26 @@ A constant stream of moving bars was too much to look at in an earlier design.
 - An effect that rests has no reading (`NaN`). The dot is then on the thin line.
 - `packages/bench/tests/screens.js` tests them.
 
+## Delay, Reverb and Looper
+
+`delay.rs`, `reverb.rs` and `looper.rs` in `crates/lp-core/src/blocks`, measured by `crates/lp-core/tests/pedals.rs`.
+Each is a pedal or a Eurorack module. They are no modules of a mixer, because they change the sound from the start.
+
+- **Mix** is whole for both in the middle: up to there the dry sound stays as it is, and above it the effect does.
+  At 100 % only the effect is left, which is what an offshoot back to the mixer needs.
+- **The time of a delay moves like tape** (at most 0.7 frames in a frame), so that it bends and never clicks.
+- **A frozen reverb keeps everything**, because its delays then have whole numbers of frames and nothing wears them off.
+- **A looper must never be built anew**, or its loop is gone. It takes two channels whatever is plugged in
+  (`Effect::takes`), since a node with another width is another node. Another sample rate, and a restart of the core,
+  still empty it: the loop is in memory only, 60 seconds at most.
+- **Record, Play and Clear are switches**, so CV and controllers can press them. Clear empties the loop whenever it
+  changes, in either direction. In the window they act on the press and not on the release, and are no steps to undo
+  (`Action.now`), or undo would start a recording.
+- **Traces:** an effect can show what it holds (`Processor::trace`), once in a cycle while somebody looks. They come
+  last in a frame of levels, so a window from before them still reads the rest. The looper's has its state, head, seconds and 128
+  bars. `Piece.wave` draws it.
+- `packages/bench/tests/pedals.js` drags on their screens and records a loop, with `BODY=module` as Eurorack modules.
+
 ## Modules of a synthesizer
 
 MIDI In, Oscillator, Filter, Envelope, VCA and LFO (`crates/lp-core/src/blocks`, shared

@@ -340,6 +340,13 @@ pub fn readings(patch: &Patch, kinds: &Kinds) -> Vec<(Reading, String)> {
     all
 }
 
+/// Every block that has a picture of what it holds, with its node.
+pub fn traces(patch: &Patch, kinds: &Kinds) -> Vec<(Trace, String)> {
+    let of = |block: &Block| kinds.effect(&block.kind).map_or(0, |code| code.effect(&block.strips, &block.mixes).trace());
+    let all = patch.blocks.iter().map(|(id, block)| (Trace { block: id.clone(), count: of(block) as u32 }, main_node(id, block)));
+    all.filter(|(trace, _)| trace.count > 0).collect()
+}
+
 /// The kind is part of every name. Another patch can have something else under
 /// the same id, and it must not go on with the effect that was there.
 fn strip_node(id: &str, block: &Block, strip: &str) -> String {

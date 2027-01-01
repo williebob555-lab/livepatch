@@ -5,7 +5,8 @@ import { rgb, type Mark, type Rgb } from '@livepatch/gear';
 import type { Block } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
-import { fitted, knob, part, valueOf, word, type Piece } from './gear.ts';
+import { asTape, glass } from './bodies.ts';
+import { fitted, key, knob, part, valueOf, word, type Piece } from './gear.ts';
 import type { Box, Read } from './screens.ts';
 
 type Place = [id: string, x: number, y: number, r?: number];
@@ -15,6 +16,10 @@ interface Panel {
   jacks: Place[];
   /** Where its switch is, if it can be turned off. */
   switch?: [number, number];
+  /** Other keys that it has. */
+  keys?: [id: string, x: number, y: number][];
+  /** The screen that it also has as a pedal, this high. */
+  touch?: number;
   /** What is on its screen. */
   draw?(read: Read, box: Box, color: Rgb): Mark[];
   /** A level in place of a picture. */
@@ -44,6 +49,9 @@ const SCREEN = { y: 36, h: 36 };
 const [ONE, TWO, UPPER, LOWER] = [90, 144, 207, 243];
 const MID = 114;
 const R = 10;
+
+/** Five knobs side by side below a large screen. */
+const row = (...ids: string[]): Place[] => ids.map((id, i) => [id, 26 + 37 * i, 128]);
 
 export const PANELS: Record<string, Panel> = {
   'midi-in': {
@@ -112,6 +120,27 @@ export const PANELS: Record<string, Panel> = {
   vca: { w: 80, knobs: [['level', 40, ONE], ['amount', 40, TWO]], jacks: [['in', 22, UPPER], ['cv', 58, UPPER], ['out', 58, LOWER]], level: 'out' },
   gain: { w: 60, knobs: [['gain', 30, ONE + 4, 15]], jacks: [['in', 30, UPPER], ['out', 30, LOWER]], level: 'out', switch: [30, 160] },
   mix: { w: 120, knobs: [['level1', 23, MID, 12], ['level2', 60, MID, 12], ['level3', 97, MID, 12]], jacks: [['in1', 23, UPPER], ['in2', 60, UPPER], ['in3', 97, UPPER], ['out', 97, LOWER]], level: 'out' },
+  delay: {
+    w: 200,
+    touch: 64,
+    knobs: row('time', 'repeats', 'tone', 'wobble', 'mix'),
+    jacks: [['in', 26, LOWER], ['out', 174, LOWER]],
+    keys: [['on', 100, 196]],
+  },
+  reverb: {
+    w: 200,
+    touch: 64,
+    knobs: row('decay', 'preDelay', 'size', 'tone', 'mix'),
+    jacks: [['in', 26, LOWER], ['out', 174, LOWER]],
+    keys: [['freeze', 78, 196], ['on', 122, 196]],
+  },
+  looper: {
+    w: 200,
+    touch: 64,
+    knobs: row('start', 'end', 'speed', 'keep', 'mix'),
+    jacks: [['in', 26, LOWER], ['out', 174, LOWER]],
+    keys: [['record', 62, 196], ['play', 100, 196], ['clear', 138, 196]],
+  },
   lfo: {
     w: 110,
     knobs: [['rate', 55, MID, 17]],
@@ -145,9 +174,10 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     const spec = kind?.params.find((q) => q.id === param);
     return spec ? valueOf(b, param, spec) : 0;
   };
-  const pane: Box = { x: 10, y: SCREEN.y, w: w - 20, h: SCREEN.h };
+  const pane: Box = { x: 10, y: SCREEN.y, w: w - 20, h: panel.touch ?? SCREEN.h };
   const lit = p.look.cable;
   if (panel.level) p.meters.push({ id: 'level', x: pane.x + 4, y: pane.y + 10, w: pane.w - 8, h: 16, upright: false });
+  else if (panel.touch) glass(p, id, b, m, pane);
   else {
     p.panes = [{ part: 'screen', ...pane }];
     if (panel.draw) p.drawn = panel.draw(read, { x: pane.x + 6, y: pane.y + 5, w: pane.w - 12, h: pane.h - 10 }, lit);
@@ -156,7 +186,7 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
   for (const [param, x, y, r = R] of panel.knobs) {
     const spec = kind?.params.find((q) => q.id === param);
     if (!spec) continue;
-    knob(p, id, b, param, spec, x, y, r, Math.min(b.kind === 'envelope' || b.kind === 'mix' ? 36 : 44, w - 10));
+    knob(p, id, b, param, spec, x, y, r, Math.min(b.kind === 'envelope' || b.kind === 'mix' || panel.touch ? 36 : 44, w - 10));
     part(p, param, p.style.labels?.[param] ?? spec.title, [x, y], [x - 20, y - 20, x + 20, y + 35]);
   }
   const on = panel.switch && kind?.params.find((q) => q.id === 'on');
@@ -166,13 +196,19 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
     p.words.push(word(p, 'ON', x, y + 19, 7.5));
   }
+  for (const [param, x, y] of panel.keys ?? []) {
+    const spec = kind?.params.find((q) => q.id === param);
+    if (!spec) continue;
+    key(p, id, b, spec, x, y, lit);
+    if (b.kind === 'looper') asTape(p, param);
+  }
   for (const [port, x, y] of panel.jacks) {
     const spec = kind?.ports.find((q) => q.id === port);
     if (!spec) continue;
     const output = spec.direction === 'out';
     p.sockets.push({ id: `${id}:${port}`, x, y, dx: 0, dy: 0, output, front: true });
-    const key = `jack ${port}`;
-    p.names.set(`label ${key}`, { block: id, label: { id: key, usual: spec.title || (output ? 'Out' : 'In') } });
-    p.words.push(fitted(word(p, p.style.labels?.[key] ?? (spec.title || (output ? 'Out' : 'In')), x, y - 15.5, 7.5, { names: `label ${key}`, ...(output ? { color: rgb(p.look.body) } : {}) }), 29, 5.5));
+    const label = `jack ${port}`;
+    p.names.set(`label ${label}`, { block: id, label: { id: label, usual: spec.title || (output ? 'Out' : 'In') } });
+    p.words.push(fitted(word(p, p.style.labels?.[label] ?? (spec.title || (output ? 'Out' : 'In')), x, y - 15.5, 7.5, { names: `label ${label}`, ...(output ? { color: rgb(p.look.body) } : {}) }), 29, 5.5));
   }
 }

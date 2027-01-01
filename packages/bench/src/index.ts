@@ -1080,6 +1080,35 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const raised = up(p, x + w / 2, y + h / 2);
       for (const [r, color] of [[4.6, '#0b0e11'], [3.4, '#ffffff']] as const) fresh.push({ kind: 'bar', x: cx - r, y: cy - r - raised, w: 2 * r, h: 2 * r, r, color: rgb(color) });
     }
+    // A loop, and where it plays. While it is made, all of it so far.
+    for (const p of list) {
+      if (!p.wave) continue;
+      const { x, y, w, h, block, from, to, color } = p.wave;
+      const trace = mirror.trace(block);
+      const bars = trace?.subarray(3);
+      const n = Math.min(Math.round(w / 2.6), bars?.length || Infinity);
+      const key = `${p.id} wave`;
+      const before = shown.get(key);
+      const [does, head, long] = [trace?.[0] ?? 0, trace?.[1] ?? 0, trace?.[2] ?? 0];
+      const [count, peak] = [Math.round(head * w * 2) + does * 1e5, Math.round(1000 * (bars?.reduce((a, v, i) => a + v * (1 + i / 64), 0) ?? 0))];
+      if (before?.lamps !== count || before.peak !== peak) changed = true;
+      live.add(key);
+      shown.set(key, { lamps: count, level: 0, peak, since: 0, clipped: 0 });
+      const raised = up(p, x + w / 2, y + h / 2);
+      const put = (q: Mark) => {
+        if (!covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
+      };
+      const making = does === 3;
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n;
+        const loud = Math.max(...(bars?.subarray(Math.floor((i * bars.length) / n), Math.floor(((i + 1) * bars.length) / n)) ?? [0]));
+        // Quiet parts are to be seen too.
+        const tall = Math.max(1, Math.min(1, loud) ** 0.6 * (h - 14));
+        const used = long > 0 && (making || (t >= from && t <= to));
+        put({ kind: 'bar', x: x + t * w - 0.85, y: y + h / 2 - tall / 2, w: 1.7, h: tall, r: 0.8, color: making ? rgb('#ff5a48') : used ? color : rgb('#3c454e') });
+      }
+      if (long > 0 && !making) put({ kind: 'bar', x: x + head * w - 0.8, y, w: 1.6, h, r: 0.8, color: does === 4 ? rgb('#ff5a48') : rgb('#ffffff') });
+    }
     // How far CV moves each control, and where it has it now.
     for (const [jack, { piece: p, cv }] of sockets) {
       const c = cv?.control;
@@ -1730,7 +1759,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!action || !mirror.patch.blocks[block]) return;
     if (action.does === 'param') {
       if (action.also?.length) void mirror.edit(turned(action, valueOf(mirror.patch.blocks[action.block]!, action.param, action.spec) >= 0.5 ? 0 : 1));
-      else void mirror.press(action.block, action.param, action.spec.default);
+      else void mirror.press(action.block, action.param, action.spec.default, action.now);
     } else if (action.does === 'enter') go(p.id);
     else if (action.does === 'ties') tiesPanel(p.id);
     else if (action.does === 'tie') tiePanel(p.id, action.key);
@@ -1965,6 +1994,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const reach = twoWay(action.spec) ? freed(travel, toTravel(action.spec, 0), notch(longOf({ long }))) : travel;
         hand = { type: 'value', piece: u.piece.id, action, control: u.id, travel, reach, long, last: mouse, was: before };
         if (caught) mirror.hold([{ edit: 'setParam', id: action.block, param: action.param, value: fromTravel(action.spec, travel) }]);
+      } else if (action?.does === 'param' && action.now) {
+        act(u.piece, u.id);
+        hand = { type: 'press', go: () => {} };
       } else hand = { type: 'press', go: () => act(u.piece, u.id) };
     }
     touch('marks');

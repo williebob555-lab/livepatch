@@ -1,5 +1,5 @@
 /* What each block looks like. Everything about its controls comes from the core's catalog. */
-import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
+import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Rgb, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
 import { toTravel, type Block, type Device, type Edit, type Param, type Source, type Target } from '@livepatch/protocol';
 import { inputSettings, type Room } from './block-settings.ts';
 import type { Mirror } from './core.ts';
@@ -39,6 +39,9 @@ export const KINDS: Record<string, Kind> = {
   compressor: { title: 'Compressor', about: 'Evens out loud and quiet', look: 'blue', group: 'Effects', also: 'dynamics loudness squash' },
   'noise-gate': { title: 'Noise Gate', about: 'Silence between the words', look: 'red', group: 'Effects', also: 'dynamics noise silence expander' },
   gain: { title: 'Gain', about: 'Louder or quieter, and adds up what goes in', look: 'teal', group: 'Mixing', also: 'volume level boost amplifier amp louder quieter attenuator trim combine sum merge pedal eurorack module' },
+  delay: { title: 'Delay', about: 'Echoes that bend like tape', look: 'sky', group: 'Effects', also: 'echo repeat tape time slapback wobble feedback pedal eurorack module' },
+  reverb: { title: 'Reverb', about: 'A room of any size, or a frozen one', look: 'violet', group: 'Effects', also: 'room hall space ambience tail freeze hold drone pedal eurorack module' },
+  looper: { title: 'Looper', about: 'Records a loop, and more on top of it', look: 'light', group: 'Effects', also: 'loop record overdub sample tape reverse half speed waveform pedal eurorack module' },
   'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', build: (...all) => buildModule(...all), settings: (m, id) => keyboardSettings(m, id) },
   oscillator: { title: 'Oscillator', about: 'A tone in four shapes', look: 'yellow', group: 'Synth', also: 'vco osc sine saw pulse square triangle tone sound source', build: (...all) => buildModule(...all) },
   filter: { title: 'Filter', about: 'Takes away the highs, and can sing', look: 'indigo', group: 'Synth', also: 'vcf ladder low pass resonance cutoff moog', build: (...all) => buildModule(...all) },
@@ -126,7 +129,9 @@ export function nameOf(m: Mirror, p: Piece, { block, strip, mix, title, label, s
 /** What a control does, besides how it looks. */
 export type Action =
   /** Turns this parameter, and others along with it. */
-  | { does: 'param'; block: string; param: string; spec: Param; also?: { block: string; param: string; spec: Param }[] }
+  | { does: 'param'; block: string; param: string; spec: Param; also?: { block: string; param: string; spec: Param }[];
+      /** It acts as soon as it is pressed, and undo leaves it alone: the keys of a tape machine. */
+      now?: boolean }
   /** Opens the settings of the piece, for the 828 at this jack. */
   | { does: 'settings'; block?: string }
   /** Something else that a key does. `room` makes room for a piece that gets bigger. */
@@ -151,6 +156,8 @@ export interface Piece extends Gear {
   lean?: { near: Area; to: number };
   /** The dot on its screen that goes with the sound, and the picture it moves in. */
   dot?: Box & { part: string; floor: number; place: NonNullable<Screen['dot']> };
+  /** The picture of a loop, in the core's `Trace` of this block. What lies outside of `from` and `to`, 0 to 1, is not played. */
+  wave?: Box & { part: string; block: string; from: number; to: number; color: Rgb };
   /** The places on its screens that a hand can take. */
   grips?: Hold[];
   /** Where the face lies in the body. */
@@ -380,7 +387,7 @@ function finish(p: Piece): void {
   const line = trace(shape, body.w, body.h);
   Object.assign(p, { w: body.w, h: body.h, face: { x: body.x, y: body.y } });
   if (style.shape) p.outline = line;
-  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.dot ? [p.dot] : []), ...(p.grips ?? [])];
+  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.dot ? [p.dot] : []), ...(p.wave ? [p.wave] : []), ...(p.grips ?? [])];
   for (const q of all()) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
   p.rules = p.rules.map(([a, b, c, d]) => [a + body.x, b + body.y, c + body.x, d + body.y]);
   // Jacks first, because the lettering of the others must stay clear of them.
@@ -425,7 +432,14 @@ export function knob(p: Piece, block: string, b: Block, path: string, spec: Para
   p.words.push(fitted(word(p, p.style.labels?.[path] ?? spec.title, x, y + r + first, size, { part: path, names: `label ${path}` }), most, 6.5), fitted(word(p, say(spec, value), x, y + r + next, size, { part: path, color: p.look.soft }), most, 6.5));
 }
 
-function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
+/** A switch as a small key, with its name below it. */
+export function key(p: Piece, block: string, b: Block, spec: Param, x: number, y: number, lit: Rgb = p.look.cable): void {
+  p.controls.push({ id: spec.id, part: spec.id, type: 'key', x, y, r: 11, length: 21, value: valueOf(b, spec.id, spec) >= 0.5 ? 1 : 0, lit });
+  p.actions.set(spec.id, { does: 'param', block, param: spec.id, spec });
+  p.names.set(`label ${spec.id}`, { block, label: { id: spec.id, usual: spec.title } });
+  p.words.push(fitted(word(p, p.style.labels?.[spec.id] ?? spec.title, x, y + 21, 8.5, { part: spec.id, names: `label ${spec.id}` }), 40, 6.5));
+}
+export function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   const kind = m.kind(b.kind);
   const app = isApp(b.kind);
   if (app) p.h = 160;
@@ -471,7 +485,7 @@ function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
 
 /** An effect with a screen: its picture above, small knobs in two rows, and the name beside the switch. It is as large as
     a pedal without one, and its jacks are at the same height, so it fits where that was. */
-const PANE: Box = { x: 14, y: 14, w: 172, h: 80 };
+export const PANE: Box = { x: 14, y: 14, w: 172, h: 80 };
 const [ROWS, SMALL, PITCH] = [[118, 176], 11, 42];
 function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   const params = m.kind(b.kind)?.params ?? [];
@@ -512,6 +526,12 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
     knob(p, id, b, spec.id, spec, x, y, SMALL, PITCH - 2);
     part(p, spec.id, p.style.labels?.[spec.id] ?? spec.title, [x, y], [x - PITCH / 2, y - 20, x + PITCH / 2, y + 35]);
   });
+  // Its other switches, in the places that the knobs leave.
+  params.filter((q) => q.unit === 'switch' && q.id !== 'on').forEach((spec, i) => {
+    const x = first + (knobs.length - top + i) * PITCH;
+    key(p, id, b, spec, x, ROWS[1]!);
+    part(p, spec.id, p.style.labels?.[spec.id] ?? spec.title, [x, ROWS[1]!], [x - PITCH / 2, ROWS[1]! - 20, x + PITCH / 2, ROWS[1]! + 35]);
+  });
   if (on) {
     p.controls.push({ id: 'on', part: 'on', type: 'foot', x: 166, y: 232, r: 18, length: 0, value: read('on') >= 0.5 ? 1 : 0 });
     p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
@@ -522,7 +542,7 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
   for (const w of p.words) if (w.part === 'name' && w.y < 220) w.y = 219;
   part(p, 'name', 'Name', [14, 236], [11, 213, 137, 250]);
 }
-const GLASS_INK = rgb('#8b95a0');
+export const GLASS_INK = rgb('#8b95a0');
 
 /** The 828: a row for each jack in use, with its name, the channels behind it and its level. */
 function rack(p: Piece, list: [string, Block][], m: Mirror): void {

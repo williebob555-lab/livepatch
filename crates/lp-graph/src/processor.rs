@@ -1,3 +1,4 @@
+use crate::params::AtomicF32;
 use lp_protocol::Param;
 
 /// A kind of effect, or anything else that computes sound or CV.
@@ -16,6 +17,15 @@ pub trait Effect: Send + Sync {
     /// cable has one.
     fn width(&self, _output: usize, inputs: &[usize]) -> usize {
         inputs.first().copied().unwrap_or(1)
+    }
+    /// Channels of an input, given those that are plugged in. With another
+    /// number of them it is built anew and has forgotten everything.
+    fn takes(&self, _input: usize, plugged: usize) -> usize {
+        plugged
+    }
+    /// How many numbers [`Processor::trace`] writes.
+    fn trace(&self) -> usize {
+        0
     }
     /// Called off the audio thread. All memory is taken here.
     fn build(&self, rate: f32, inputs: &[usize]) -> Box<dyn Processor>;
@@ -41,6 +51,10 @@ pub trait Processor: Send {
     fn reading(&self) -> f32 {
         0.0
     }
+
+    /// A picture of what it holds, for the interface. Called once in a cycle
+    /// while somebody looks, also while it rests.
+    fn trace(&self, _to: &[AtomicF32]) {}
 
     /// Forget the past.
     fn reset(&mut self) {}
