@@ -104,6 +104,8 @@ pub struct Io<'a> {
     /// The cables of each input.
     pub(crate) cables: &'a [std::ops::Range<usize>],
     pub(crate) outputs: &'a [Place],
+    /// Whether a cable is in each output.
+    pub(crate) wired: &'a [bool],
     pub(crate) frames: usize,
     pub(crate) midi_in: &'a [Vec<Midi>],
     pub(crate) midi_out: &'a mut [Vec<Midi>],
@@ -117,7 +119,7 @@ impl Io<'_> {
     pub fn split(&mut self) -> (Inputs<'_>, Outputs<'_>) {
         (
             Inputs { memory: self.memory, places: self.inputs, cables: self.cables, frames: self.frames, midi: self.midi_in },
-            Outputs { memory: self.memory, places: self.outputs, frames: self.frames, midi: self.midi_out },
+            Outputs { memory: self.memory, places: self.outputs, wired: self.wired, frames: self.frames, midi: self.midi_out },
         )
     }
 }
@@ -159,11 +161,17 @@ impl Inputs<'_> {
 pub struct Outputs<'a> {
     memory: *mut f32,
     places: &'a [Place],
+    wired: &'a [bool],
     frames: usize,
     midi: &'a mut [Vec<Midi>],
 }
 
 impl Outputs<'_> {
+    /// Whether a cable is in it, as for a jack that gives way to what is plugged in.
+    pub fn is_wired(&self, output: usize) -> bool {
+        self.wired[output]
+    }
+
     pub fn send(&mut self, output: usize, message: Midi) {
         push(&mut self.midi[output], message);
     }

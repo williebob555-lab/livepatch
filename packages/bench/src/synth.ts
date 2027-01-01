@@ -29,6 +29,8 @@ interface Panel {
   draw?(read: Read, box: Box, color: Rgb): Mark[];
   /** What lights up on it, by what the core says of its work. */
   stages?(read: Read, box: Box, color: Rgb): Mark[][];
+  /** The same for a number that means more than one thing. */
+  lamps?(read: Read, box: Box, color: Rgb): (now: number) => Mark[];
   /** A level in place of a picture. */
   level?: string;
   /** Or words. */
@@ -183,6 +185,32 @@ export const PANELS: Record<string, Panel> = {
       ];
     },
   },
+  follower: {
+    w: 120,
+    high: 42,
+    knobs: [['gain', 32, 103, 11], ['attack', 88, 103, 11], ['release', 32, 162, 11], ['threshold', 88, 162, 11]],
+    jacks: [['in', 18, 228], ['out', 46, 228], ['inverted', 74, 228], ['gate', 102, 228]],
+    // A column for each half volt, and a line where the gate opens.
+    draw: (read, box) => [...columns(box).map((q): Mark => ({ ...q, color: [0.13, 0.16, 0.18] })), { kind: 'bar', x: box.x + (read('threshold') / 10) * box.w - 0.6, y: box.y, w: 1.2, h: box.h, r: 0.6, color: [0.95, 0.96, 0.97] }],
+    lamps: (read, box, color) => (now) => (now >= 0 ? columns(box).slice(0, now & 31).map((q) => ({ ...q, color: now & 32 ? [1, 0.79, 0.24] as Rgb : color })) : []),
+  },
+  beat: {
+    w: 120,
+    high: 48,
+    knobs: [['sense', 60, 112, 13], ['clocks', 32, 169, 11], ['speed', 88, 169, 11]],
+    jacks: [['in', 24, 232], ['clock', 60, 232], ['beat', 96, 232]],
+    draw: (_, box, color) => tempo(box).flatMap((at) => drawDigit(at, color)),
+    // The tempo, and a lamp for the beat.
+    lamps: (_, box, color) => (now) => {
+      if (!(now > 0)) return [];
+      const text = String(now >> 1).padStart(3, ' ');
+      const r = Math.min(box.h * 0.09, 5);
+      return [
+        ...tempo(box).flatMap((at, k) => (text[k] === ' ' ? [] : digitStages(at, color)[Number(text[k])] ?? [])),
+        ...(now & 1 ? [{ kind: 'bar' as const, x: box.x + box.w - 2 * r, y: box.y + box.h / 2 - r, w: 2 * r, h: 2 * r, r, color: [1, 0.79, 0.24] as Rgb }] : []),
+      ];
+    },
+  },
   logic: {
     w: 60,
     high: 44,
@@ -236,6 +264,12 @@ export const PANELS: Record<string, Panel> = {
   },
 };
 
+const columns = (box: Box): Omit<Mark, 'color'>[] => Array.from({ length: 20 }, (_, i) => {
+  const h = box.h * (0.3 + 0.7 * ((i + 1) / 20));
+  return { kind: 'bar', x: box.x + (i / 20) * box.w + 0.7, y: box.y + box.h - h, w: box.w / 20 - 1.4, h, r: 0.8 };
+});
+/** The places of three digits, with room for the lamp beside them. */
+const tempo = (box: Box): Box[] => [0, 1, 2].map((k) => ({ x: box.x + (k * box.w * 0.84) / 3, y: box.y, w: (box.w * 0.84) / 3, h: box.h }));
 export function line(places: [number, number][], color: Rgb, thick = 1.9): Mark[] {
   return places.slice(1).map(([x1, y1], i) => {
     const [x0, y0] = places[i]!;
@@ -264,6 +298,7 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     const box: Box = { x: pane.x + 6, y: pane.y + 5, w: pane.w - 12, h: pane.h - 10 };
     if (panel.draw) p.drawn = panel.draw(read, box, lit);
     if (panel.stages) p.stages = panel.stages(read, box, lit);
+    if (panel.lamps) p.lamps = panel.lamps(read, box, lit);
     if (panel.grips) {
       const grips = panel.grips(read);
       p.drawn = [...(p.drawn ?? []), ...rings(box, lit, grips)];

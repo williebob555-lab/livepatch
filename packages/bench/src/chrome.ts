@@ -31,6 +31,7 @@ export class Chrome {
   private readonly way = el('nav', { className: 'lp-way', hidden: true, ariaLabel: 'Where you are' });
   private readonly status = el('div', { className: 'lp-status' });
   private readonly said = el('div', { className: 'lp-say', hidden: true, role: 'status' });
+  private readonly told = el('div', { className: 'lp-told', hidden: true });
   private readonly hint = el('p');
   private readonly empty: HTMLDivElement;
   private pop: HTMLElement | null = null;
@@ -45,7 +46,7 @@ export class Chrome {
     const more = el('button', { className: 'lp-main', textContent: '+ Add block', title: 'A' });
     more.onclick = () => this.blocks();
     this.empty = el('div', { className: 'lp-empty', hidden: true }, this.hint, this.start);
-    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE + CV_STYLE + LEARN_STYLE + TABS_STYLE + SAVED_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.tilt, this.way, this.status)] : [this.way]), this.empty, this.said);
+    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE + CV_STYLE + LEARN_STYLE + TABS_STYLE + SAVED_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.tilt, this.way, this.status)] : [this.way]), this.empty, this.told, this.said);
     host.append(this.root);
   }
   tell(text: string, bad: boolean): void {
@@ -68,6 +69,13 @@ export class Chrome {
     this.empty.hidden = !is;
     this.start.hidden = is !== 'first';
     this.hint.textContent = is === 'more' ? 'This workspace is empty. It plays along with the others. Press A to add a block, and use wireless modules to send sound from one workspace to another.' : 'The bench is empty. While LivePatch is on, apps are only heard through a cable to an output.';
+  }
+  /** A value beside the control under the pointer. `y` is the upper edge of that, and the value stands above it. */
+  beside(about: { text: string; x: number; y: number } | null): void {
+    this.told.hidden = !about;
+    if (!about) return;
+    if (this.told.textContent !== about.text) this.told.textContent = about.text;
+    this.told.style.translate = `calc(${Math.round(this.canvas.offsetLeft + about.x)}px - 50%) calc(${Math.round(this.canvas.offsetTop + about.y - 8)}px - 100%)`;
   }
   /** With something to do about it, if there is. */
   say(text: string, act?: Item): void {

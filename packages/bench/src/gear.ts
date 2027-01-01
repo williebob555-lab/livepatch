@@ -10,6 +10,7 @@ import { buildMixer, mixerSettings } from './mixer.ts';
 import { POD_GO } from './pod-go.ts';
 import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.ts';
 import { bodyOf } from './bodies.ts';
+import { buildClouds, buildMaths, buildPamela, buildPlaits, buildRipples, buildSto, GOALS, MODELS, plaitsSettings, RATES, SCALES, WAVES } from './eurorack.ts';
 import { GATES } from './logic.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { keyboardSettings } from './synth.ts';
@@ -57,6 +58,14 @@ export const KINDS: Record<string, Kind> = {
   noise: { title: 'Noise', about: 'White, pink and red', look: 'light', group: 'Synth', also: 'hiss wind random sound source brown' },
   'sample-hold': { title: 'Sample & Hold', about: 'Keeps a value until the next trigger', look: 'green', group: 'Synth', also: 's&h random steps trigger glide slew cv' },
   math: { title: 'Math', about: 'Adds, inverts, offsets and multiplies', look: 'blue', group: 'Synth', also: 'sum invert offset multiply ring modulator attenuverter voltage cv' },
+  follower: { title: 'Follower', about: 'How loud a sound is, as CV', look: 'green', group: 'Synth', also: 'envelope follower detector level loudness sidechain duck gate trigger cv app music' },
+  beat: { title: 'Beat', about: 'Hears the beat of a song, and gives a clock', look: 'crimson', group: 'Synth', also: 'bpm tempo beat detector tracker clock sync music song cv trigger' },
+  maths: { title: 'Maths', about: 'After Make Noise: two slopes, and sums', look: 'maths', group: 'Eurorack', also: 'make noise function generator envelope slew lfo attenuverter mixer math or sum eor eoc module modular', build: (...all) => buildMaths(...all) },
+  plaits: { title: 'Plaits', about: 'After Mutable Instruments: sixteen sounds', look: 'plaits', group: 'Eurorack', also: 'mutable instruments macro oscillator voice fm wavetable chord speech string modal drum kick snare hat module modular', build: (...all) => buildPlaits(...all), settings: (m, id) => plaitsSettings(m, id) },
+  clouds: { title: 'Clouds', about: 'After Mutable Instruments: sound in grains', look: 'clouds', group: 'Eurorack', also: 'mutable instruments granular grains texture freeze reverb ambient stretch effect module modular', build: (...all) => buildClouds(...all) },
+  sto: { title: 'STO', about: 'After Make Noise: a small oscillator', look: 'sto', group: 'Eurorack', also: 'make noise oscillator vco sine sub shape bass sync fm module modular', build: (...all) => buildSto(...all) },
+  ripples: { title: 'Ripples', about: 'After Mutable Instruments: a liquid filter', look: 'ripples', group: 'Eurorack', also: 'mutable instruments filter vcf low band high pass resonance module modular', build: (...all) => buildRipples(...all) },
+  pamela: { title: 'Pamela’s PRO Workout', about: 'After ALM: one clock, eight outputs', look: 'pamela', group: 'Eurorack', also: 'alm busy circuits clock trigger lfo euclid random divider multiplier sequence modulation module modular pams', build: (...all) => buildPamela(...all) },
   logic: { title: 'Logic', about: 'AND, OR, XOR and the others: two signals decide a third', look: 'blue', group: 'Logic', also: 'gate and or xor nand nor xnor not invert boolean digital binary computer trigger cv' },
   keypad: { title: 'Keypad', about: 'Digits, +, − and =, to press or to type', look: 'light', group: 'Logic', also: 'calculator number keys buttons input switch digit bcd binary computer' },
   display: { title: 'Display', about: 'One digit of seven segments', look: 'glow', group: 'Logic', also: '7 segment seven led number digit calculator hex bcd binary computer screen' },
@@ -172,6 +181,10 @@ export interface Piece extends Gear {
   dot?: Box & { part: string; floor: number; place: NonNullable<Screen['dot']> };
   /** What lights up on it at each step that the core says it is at. */
   stages?: (Mark & { part?: string })[][];
+  /** What lights up on it for a number that the core says of its work, which is NaN while it says none. */
+  lamps?(now: number): (Mark & { part?: string })[];
+  /** Controls whose value is not printed on it. It is told beside them, while the pointer is there. */
+  tells?: Map<string, string>;
   /** The picture of a loop, in the core's `Trace` of this block. What lies outside of `from` and `to`, 0 to 1, is not played. */
   wave?: Box & { part: string; block: string; from: number; to: number; color: Rgb };
   /** A picture that goes on by itself, from what the core tells of this block (`Trace`), with lettering. What it draws counts
@@ -265,6 +278,16 @@ export function say(p: Param, value: number): string {
     default:
       // It has no steps between.
       if (p.id === 'tempo') return `${Math.round(value)} BPM`;
+      if (p.id === 'bpm') return value.toFixed(1);
+      if (p.id === 'model') return MODELS[Math.round(value)] ?? '';
+      if (p.id === 'threshold') return `${digits(value)} V`;
+      if (p.id === 'clocks') return `${[1, 2, 4, 8, 24][Math.round(value)]} a beat`;
+      if (p.id === 'speed') return ['Half', 'As heard', 'Double'][Math.round(value)] ?? '';
+      if (p.id === 'pulses') return `${Math.round(value)} a beat`;
+      if (p.id === 'pitch') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} st`;
+      if (/^(rate|wave|scale|cv)\d$/.test(p.id)) return ({ rate: RATES, wave: WAVES, scale: SCALES, cv: GOALS })[p.id.slice(0, -1)]?.[Math.round(value)] ?? '';
+      if (/^(steps|loop)\d$/.test(p.id)) return Math.round(value) ? String(Math.round(value)) : 'Off';
+      if (/^(hits|rotate)\d$/.test(p.id)) return String(Math.round(value));
       if (p.id === 'type') return GATES[Math.round(value)] ?? '';
       if (p.id === 'view') return VIEWS[Math.round(value)] ?? '';
       if (p.id === 'tolerance') return `±${value.toFixed(1)} ct`;

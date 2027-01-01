@@ -26,6 +26,15 @@ pub mod sample_hold;
 pub mod sequencer;
 pub mod tuner;
 pub mod vca;
+pub mod beat;
+pub mod clouds;
+pub mod follower;
+pub mod maths;
+pub mod pamela;
+pub mod plaits;
+mod models;
+pub mod ripples;
+pub mod sto;
 
 use crate::kinds::KindOf;
 use lp_graph::{Effect, Processor, Value};
@@ -58,6 +67,14 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(reverb::Reverb),
         Box::new(looper::Looper),
         Box::new(tuner::Tuner),
+        Box::new(beat::Beat),
+        Box::new(clouds::Clouds),
+        Box::new(follower::Follower),
+        Box::new(maths::Maths),
+        Box::new(pamela::Pamela),
+        Box::new(plaits::Plaits),
+        Box::new(ripples::Ripples),
+        Box::new(sto::Sto),
     ]
 }
 

@@ -1,5 +1,6 @@
 /* The keys of a small keyboard on a synth module. They stand in a dark bed, and one that is held goes down. */
 import * as THREE from 'three';
+import { EURORACK } from './eurorack.ts';
 import { MODULE, type Form } from './gear.ts';
 import { MM } from './looks.ts';
 import * as shapes from './shapes.ts';
@@ -42,6 +43,7 @@ export const MODULE_FORM: Form = {
     whiteKey: { make: white, most: 360, tinted: true },
     padKey: { make: pad(1), most: 240, tinted: true },
     widePad: { make: pad(2), most: 24, tinted: true },
+    ...EURORACK,
     blackKey: { make: black, most: 240, tinted: true },
   },
 };

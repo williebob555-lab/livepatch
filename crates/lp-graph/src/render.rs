@@ -271,6 +271,7 @@ unsafe fn chunk(
                     inputs: &node.inputs,
                     cables: &node.input_edges,
                     outputs: &node.outputs,
+                    wired: &node.output_wired,
                     frames: n,
                     midi_in: &midi_in[node.midi.inputs.clone()],
                     midi_out: &mut midi_out[..node.midi.outputs.len()],

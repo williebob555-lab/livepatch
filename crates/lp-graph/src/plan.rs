@@ -27,6 +27,8 @@ pub struct PlanNode {
     pub outputs: Vec<Place>,
     /// For each input, its cables in [`Plan::edges`].
     pub input_edges: Vec<std::ops::Range<usize>>,
+    /// For each output, whether a cable is in it.
+    pub output_wired: Vec<bool>,
     pub params: Vec<PlanParam>,
     /// The same parameters as the effect sees them.
     pub values: Vec<Value>,
