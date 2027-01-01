@@ -58,6 +58,8 @@ export function tabs(all: Tab[], w: number): (Tab & { x: number })[] {
   }
   return list;
 }
+/** Whether a place on a piece is on the name of one of these, which stands at `x`. */
+export const onName = (name: string, x: number, h: number, at: { x: number; y: number }): boolean => at.x > x && at.x < x + 21 + width(name, NAME, 'plain') && Math.abs(at.y - h - EDGE) < 9;
 export const nameTag = (t: Tab & { x: number }, h: number): Word => ({ text: t.name, x: t.x + 17, y: h + EDGE, size: NAME, align: 'left', color: [1, 1, 1] });
 /** The control that turns this parameter. When none does now, the one that is nearest to it stands for it. */
 export function controlFor(m: Mirror, list: Piece[], at: Place): { piece: Piece; control: Control | null; hidden: boolean } | null {
@@ -113,7 +115,10 @@ export function reach(m: Mirror, at: Place, spec: Param, now: number): [number, 
   let [low, high] = [0, 0];
   for (const [, c] of cvInto(m, at)) {
     const [least, most] = [c.lowest === undefined ? -Infinity : toTravel(spec, c.lowest), c.highest === undefined ? Infinity : toTravel(spec, c.highest)];
-    const ends = swing(m, c).map((v) => Math.min(most, Math.max(least, now + v * (c.amount ?? 1))) - now);
+    const ends = swing(m, c).map((v) => {
+      const by = Math.min(most, Math.max(least, now + v * (c.amount ?? 1))) - now;
+      return c.only === 'up' ? Math.max(0, by) : c.only === 'down' ? Math.min(0, by) : by;
+    });
     low += Math.min(...ends);
     high += Math.max(...ends);
   }
@@ -242,7 +247,7 @@ export function cvPanel(m: Mirror, at: Place, again: () => void): HTMLElement[] 
         const next = { lowest: c.lowest ?? null, highest: c.highest ?? null, [which]: value };
         // One that would lie on the wrong side of the other takes it along.
         if (value !== null && next.lowest !== null && next.highest !== null && next.lowest > next.highest) next[which === 'lowest' ? 'highest' : 'lowest'] = value;
-        void act({ edit: 'setLimits', id, ...next });
+        void act({ edit: 'setLimits', id, ...next, ...(c.only ? { only: c.only } : {}) });
       };
       field.onkeydown = (e) => {
         e.stopPropagation();
@@ -251,7 +256,20 @@ export function cvPanel(m: Mirror, at: Place, again: () => void): HTMLElement[] 
       };
       return el('label', {}, text, field);
     };
-    return el('div', { className: 'lp-sway' }, head, el('div', { className: 'lp-row' }, slide, shown), el('div', { className: 'lp-row lp-two' }, limit('lowest', 'Not below'), limit('highest', 'Not above')));
+    // Not past where the hand has set it, wherever that is. Both at once would keep it from moving at all.
+    const side = (only: 'up' | 'down', text: string) => {
+      const button = el('button', { textContent: text, title: 'The set point is where the control itself stands. The limit goes along when you turn it.', ariaPressed: String(c.only === only) });
+      button.onclick = () => void act({ edit: 'setLimits', id, lowest: c.lowest ?? null, highest: c.highest ?? null, ...(c.only === only ? {} : { only }) });
+      return button;
+    };
+    return el(
+      'div',
+      { className: 'lp-sway' },
+      head,
+      el('div', { className: 'lp-row' }, slide, shown),
+      el('div', { className: 'lp-row lp-two' }, side('up', 'Not below set point'), side('down', 'Not above set point')),
+      el('div', { className: 'lp-row lp-two' }, limit('lowest', 'Not below'), limit('highest', 'Not above')),
+    );
   });
   const more = offers(m, at).map(({ text, ...from }) => {
     const button = el('button', { textContent: text });
@@ -273,6 +291,7 @@ export const CV_STYLE = `
 .lp-sway .lp-row > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lp-sway .lp-row > button { flex: none; width: 34px; padding: 3px 0; }
 .lp-sway .lp-two > * { flex: 1; min-width: 0; width: auto; }
+.lp-sway .lp-two > button { flex: 1; width: auto; padding: 5px 4px; white-space: nowrap; }
 .lp-bench .lp-sway input[type=range] { flex: 1; padding: 0; accent-color: #1f7ae0; }
 .lp-sway output { width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
 `;

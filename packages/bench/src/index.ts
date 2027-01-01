@@ -7,7 +7,7 @@ import { Chrome, el, type Item } from './chrome.ts';
 import { fresh, nextJack, unused } from './blocks.ts';
 import { behind as beyond, channelsOnAir, colorOf, isPack, nextChannel, packPiece, put as plugPack, WIRELESS, wirelessPanel } from './wireless.ts';
 import { condition, type Lifted, Mirror, newId } from './core.ts';
-import { amountFor, around as ringOf, controlFor, cvInto, cvJack, cvOf, cvPanel, EDGE, nameTag, onControl, placeText, reach, ghost, tabs, type Place, type Tab } from './cv.ts';
+import { amountFor, around as ringOf, controlFor, cvInto, cvJack, cvOf, cvPanel, EDGE, nameTag, onControl, onName, placeText, reach, ghost, tabs, type Place, type Tab } from './cv.ts';
 import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
 import { caught, freed, notch, twoWay } from './detent.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
@@ -2520,20 +2520,21 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const here = (e: MouseEvent): Point => onCanvas({ x: e.clientX, y: e.clientY });
   const on = <K extends keyof HTMLElementEventMap>(name: K, f: (e: HTMLElementEventMap[K]) => void, options: AddEventListenerOptions = {}) => canvas.addEventListener(name, f, { ...options, signal });
   /** Where the press began. It counts as a drag only a little away from there. */
-  let pressed: { at: Point; under: Under | null; moved: boolean; id: number } | null = null;
+  let pressed: { at: Point; under: Under | null; moved: boolean; id: number; /** The panel that this press has closed. */ shut?: string | null } | null = null;
   let pointer = 1;
 
   on('pointerdown', (e) => {
     if (pressed || trip) return;
     endWheel();
     pointer = e.pointerId;
+    const shut = chrome.open ? swaying : null;
     chrome.hide();
     canvas.focus();
     mouse = here(e);
     const at = bench(mouse);
     survey();
     const u = under(at, e.shiftKey);
-    pressed = { at: mouse, under: u, moved: false, id: e.pointerId };
+    pressed = { at: mouse, under: u, moved: false, id: e.pointerId, shut };
     canvas.setPointerCapture(e.pointerId);
     if (e.button !== 0 && e.shiftKey) hand = { type: 'tilt', last: mouse, button: e.button };
     else if (e.button !== 0 || (!u && e.pointerType === 'touch')) hand = { type: 'pan', last: mouse, button: e.button };
@@ -2754,7 +2755,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   on('pointerup', (e) => {
     if (!pressed || e.pointerId !== pressed.id) return;
-    const { moved, under: u } = pressed;
+    const { moved, under: u, shut } = pressed;
     const h = hand;
     hands.release('mouse');
     pressed = hand = null;
@@ -2768,8 +2769,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         choose(ids);
       } else if (h?.type !== 'value' && h?.type !== 'sway' && h?.type !== 'grip' && h?.type !== 'pan' && h?.type !== 'tilt' && !(e.shiftKey && !u)) many = new Set();
       if (h?.type !== 'value' && h?.type !== 'sway' && h?.type !== 'grip' && h?.type !== 'pan' && h?.type !== 'press' && !e.shiftKey) picked = !u || same(u, picked) || u.on === 'control' || u.on === 'grip' || u.on === 'socket' ? null : u.on === 'plug' ? { on: 'cable', id: u.id } : u;
-      const at = !h && u?.on === 'plug' && e.button === 0 ? placeOf(wires.get(u.id)?.[u.side]) : null;
-      if (at) swayPanel(at);
+      // A click on a control that CV moves, or on the plug or the name of that CV, opens what it does. A second one closes it, as does a double click.
+      const at = e.button || e.shiftKey ? null : !h && u?.on === 'plug' ? placeOf(wires.get(u.id)?.[u.side]) : h?.type === 'value' || h?.type === 'sway' ? movedAt(u) : !u || u.on === 'cable' ? cvNameAt(bench(mouse)) : null;
+      if (at && cvJack(at) !== shut) swayPanel(at);
       if (h?.type === 'gear' && isPack(h.piece) && !e.shiftKey) {
         picked = u;
         packPanel(h.piece.id);
@@ -2975,15 +2977,30 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** The parameter that a cable ends at. */
   const placeOf = (s: Spot | undefined): Place | null => (s && 'jack' in s ? cvOf(s.jack) : null);
-  /** What moves a control, and how far, beside the pointer. */
+  /** What moves a control, how far, and its limits, beside the pointer. */
   function swayPanel(at: Place): void {
     const where = { ...mouse };
     const show = () => {
       const parts = cvPanel(mirror, at, () => chrome.open && show());
-      if (parts) chrome.panel(where.x + 34, where.y - 60, () => {}, ...parts);
-      else chrome.hide();
+      if (parts) chrome.panel(where.x + 34, where.y - 60, () => (swaying = null), ...parts);
+      else return chrome.hide();
+      swaying = cvJack(at);
     };
     show();
+  }
+  /** What that panel is about while it is open. */
+  let swaying: string | null = null;
+  /** The parameter of this control that CV moves, if there is one. */
+  function movedAt(u: Under | null): Place | null {
+    const action = u?.on === 'control' ? u.piece.actions.get(u.id) : undefined;
+    return action?.does === 'param' ? ([action, ...(action.also ?? [])].find((q) => cvInto(mirror, q).length) ?? null) : null;
+  }
+  /** The parameter whose name stands here beside its CV, before the lower edge of its gear. */
+  function cvNameAt(at: Point): Place | null {
+    for (const { piece: p, socket: s, cv } of sockets.values()) {
+      if (cv && onName(targetName(mirror, cv), s.x, p.h, { x: at.x - p.x, y: at.y - p.y })) return cv;
+    }
+    return null;
   }
   /** Which controls of a MIDI controller turn a control. Without one, it waits for something to be moved. */
   function controllerPanel(action: Extract<Action, { does: 'param' }>): void {
@@ -3086,7 +3103,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const about = { block: action.block, param: action.param, steps: action.spec.unit === 'switch' };
         items.push({ text: `Put on ${mirror.patch.blocks[unit]?.name}`, go: () => tiesPanel(unit, about) });
       }
-      if (action?.does === 'param') items.push({ text: cvInto(mirror, action).length ? 'What moves it…' : 'Move it with CV…', go: () => swayPanel(action) });
+      const sways = movedAt(u);
+      if (sways) items.unshift({ text: 'What moves it…', go: () => swayPanel(sways) });
+      else if (action?.does === 'param') items.push({ text: 'Move it with CV…', go: () => swayPanel(action) });
       if (action?.does === 'param') items.push({ text: bindingsOf(mirror, action).length ? 'MIDI controller…' : 'Turn it with a MIDI controller…', go: () => controllerPanel(action) });
       if (action?.does === 'param' && channelsOnAir(mirror) && !sockets.get(cvJack(action))?.pack) items.push({ text: 'Plug in a wireless module', go: () => void plugModule(newId('w'), { jack: cvJack(action) }) });
       if (u.on === 'control') items.push(...adjust(p, u.id));
@@ -3167,7 +3186,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     else if (u?.on === 'gear') {
       const key = named(u.piece, at);
       if (key) rename(u.piece.id, key);
-    } else if (!u) fit();
+    } else if (!u && !cvNameAt(at)) fit();
   });
   /** What a double click there adds, if it is such a place. */
   function addsAt(p: Piece, at: Point): (() => Edit[] | null) | null {
@@ -3294,6 +3313,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       else if (key === 'a') around ? around.open('library') : chrome.blocks();
       else if (key === 'f') fit();
       else if (key === 't') hand || tiltOver();
+      else if (key === 'c') {
+        // For the control under the pointer, also when nothing moves it yet.
+        if (hand || !over) return;
+        survey();
+        const u = under(bench(mouse));
+        const action = u?.on === 'control' ? u.piece.actions.get(u.id) : undefined;
+        const at = movedAt(u) ?? (action?.does === 'param' ? action : u?.on === 'plug' ? placeOf(wires.get(u.id)?.to) : cvNameAt(bench(mouse)));
+        if (!at) return;
+        swayPanel(at);
+      }
       else if (e.key === 'Enter') {
         const unit = [picked, hover].find((u): u is Extract<Under, { piece: Piece }> => !!u && 'piece' in u && isUnit(u.piece.kind));
         if (!unit) return;
