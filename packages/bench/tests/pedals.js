@@ -25,9 +25,11 @@ await step('reverb',async()=>{
  await S(()=>t.mirror.step(true));await p.waitForTimeout(300);ok('undo thaws it',await read('r','freeze')===0);
 });
 await step('looper',async()=>{
+ // Drawn in software, a press can take a while to arrive.
+ const until=async(does)=>{for(let i=0;i<50&&(await trace())[0]!==does;i++)await p.waitForTimeout(100)};
  const steps=()=>S(()=>t.mirror.undos.length);const before=await steps();
  const c=await ctl('l','record');await p.mouse.move(...c);await p.mouse.down();await p.waitForTimeout(150);ok('it records as soon as it is pressed',await read('l','record')===1);await p.mouse.up();
- await p.waitForTimeout(2500);ok('recording',(await trace())[0]===3);await press('record');await p.waitForTimeout(400);
+ await p.waitForTimeout(2500);ok('recording',(await trace())[0]===3);await press('record');await until(2);
  const a=await trace();ok('and it plays',a[0]===2&&a[2]>2&&a[2]<6,a.slice(0,3));ok('with a picture',Math.max(...a.slice(3))>.05&&await S(()=>[...t.shown.keys()].some(k=>k==='l wave')));
  await p.waitForTimeout(700);ok('that moves',(await trace())[1]!==a[1]);
  ok('none of it is a step to undo',await steps()===before);
@@ -35,9 +37,9 @@ await step('looper',async()=>{
  z=await pull('l','end',-40,0);ok('its end too',near(z[0],-40,1.5),await read('l','end'));
  const wide=await read('l','end')-await read('l','start');z=await pull('l','part',15,0);ok('and both together',near(z[0],15,1.5)&&near(await read('l','end')-await read('l','start'),wide,1e-6));
  const heads=[];for(let i=0;i<12;i++){heads.push((await trace())[1]*100);await p.waitForTimeout(120)}const [s,e]=[await read('l','start'),await read('l','end')];ok('it plays only between them',heads.every(h=>h>s-1&&h<e+1),`${s} ${e} ${heads.map(Math.round)}`);
- await press('record');await p.waitForTimeout(300);ok('more on top',(await trace())[0]===4);await press('record');
- await press('play');await p.waitForTimeout(400);ok('stopped',(await trace())[0]===1);
- await S(()=>t.mirror.edit([{edit:'removeCable',id:'c3'}]));await p.waitForTimeout(400);await press('play');await p.waitForTimeout(400);const k=await trace();ok('it keeps the loop without its cable',k[0]===2&&near(k[2],a[2],.01),k.slice(0,3));
- await press('clear');await p.waitForTimeout(400);ok('empty',(await trace())[0]===0&&Math.max(...(await trace()).slice(3))===0);
+ await press('record');await until(4);ok('more on top',(await trace())[0]===4);await press('record');
+ await press('play');await until(1);ok('stopped',(await trace())[0]===1);
+ await S(()=>t.mirror.edit([{edit:'removeCable',id:'c3'}]));await p.waitForTimeout(400);await press('play');await until(2);const k=await trace();ok('it keeps the loop without its cable',k[0]===2&&near(k[2],a[2],.01),k.slice(0,3));
+ await press('clear');await until(0);const z0=await trace();ok('empty',z0[0]===0&&Math.max(...z0.slice(3))===0,[z0[0],Math.max(...z0.slice(3))]);
 });
 await end()})().catch(e=>{console.log(e);process.exit(1)});

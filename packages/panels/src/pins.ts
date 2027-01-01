@@ -1,6 +1,6 @@
 /* Cards that stay in view while the bench moves under them: the levels of some gear, and its knobs if wanted. They snap to
    the corners of the bench and stack there, so they never cover each other. Taken over from LiveBench (packages/workspace/src/pins). */
-import { el, KINDS, pieces, say, valueOf, type Bench, type Mirror, type Piece } from '@livepatch/bench';
+import { el, KINDS, allPieces, say, valueOf, type Bench, type Mirror, type Piece } from '@livepatch/bench';
 import { fromTravel, toTravel, type Param } from '@livepatch/protocol';
 import { iconButton } from './parts.ts';
 import { keep, recall } from './store.ts';
@@ -81,7 +81,7 @@ export class Pins {
     const { mirror } = this.bench;
     if (!mirror || this.lifted) return;
     if (!this.list.length && !this.cards.size) return;
-    const gear = new Map(pieces(mirror).map((p) => [p.id, p]));
+    const gear = new Map(allPieces(mirror).map((p) => [p.id, p]));
     const shown = this.list.filter(({ id }) => gear.get(id)?.meters.length);
     for (const [id, card] of this.cards) {
       if (shown.some((pin) => pin.id === id)) continue;

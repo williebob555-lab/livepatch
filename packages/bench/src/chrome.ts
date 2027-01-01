@@ -6,6 +6,7 @@ import { LEARN_STYLE } from './learn.ts';
 import { MIXER_STYLE } from './mixer.ts';
 import { isPortal } from './unit.ts';
 import { STYLE } from './style.ts';
+import { TABS, TABS_STYLE } from './workspaces.ts';
 
 type Child = Node | string;
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
@@ -28,17 +29,21 @@ export class Chrome {
   private readonly way = el('nav', { className: 'lp-way', hidden: true, ariaLabel: 'Where you are' });
   private readonly status = el('div', { className: 'lp-status' });
   private readonly said = el('div', { className: 'lp-say', hidden: true, role: 'status' });
+  private readonly hint = el('p');
   private readonly empty: HTMLDivElement;
   private pop: HTMLElement | null = null;
   private quiet = 0;
+  /** What is covered at the top. */
+  private readonly top: number;
   private closed: (() => void) | null = null;
   private inside = false;
 
   constructor(host: HTMLElement, private readonly add: (kind: string, at?: { x: number; y: number }) => void, bar: boolean) {
+    this.top = bar ? 44 + TABS : 44;
     const more = el('button', { className: 'lp-main', textContent: '+ Add block', title: 'A' });
     more.onclick = () => this.blocks();
-    this.empty = el('div', { className: 'lp-empty', hidden: true }, el('p', { textContent: 'The bench is empty. While LivePatch is on, apps are only heard through a cable to an output.' }), this.start);
-    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE + CV_STYLE + LEARN_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.way, this.status)] : [this.way]), this.empty, this.said);
+    this.empty = el('div', { className: 'lp-empty', hidden: true }, this.hint, this.start);
+    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE + CV_STYLE + LEARN_STYLE + TABS_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.way, this.status)] : [this.way]), this.empty, this.said);
     host.append(this.root);
   }
   tell(text: string, bad: boolean): void {
@@ -56,8 +61,11 @@ export class Chrome {
       return button;
     }));
   }
-  bare(is: boolean): void {
+  /** On an empty bench. The first one offers a patch to begin with, the others say what they are for. */
+  bare(is: 'first' | 'more' | null): void {
     this.empty.hidden = !is;
+    this.start.hidden = is !== 'first';
+    this.hint.textContent = is === 'more' ? 'This workspace is empty. It plays along with the others. Press A to add a block, and use wireless modules to send sound from one workspace to another.' : 'The bench is empty. While LivePatch is on, apps are only heard through a cable to an output.';
   }
   say(text: string): void {
     this.said.textContent = text;
@@ -85,7 +93,7 @@ export class Chrome {
     this.root.append(pop);
     if (x !== undefined && y !== undefined) {
       pop.style.left = `${Math.max(8, Math.min(this.root.clientWidth - pop.offsetWidth - 8, x))}px`;
-      pop.style.top = `${Math.max(52, Math.min(this.root.clientHeight - pop.offsetHeight - 8, y))}px`;
+      pop.style.top = `${Math.max(this.top + 8, Math.min(this.root.clientHeight - pop.offsetHeight - 8, y))}px`;
     }
     pop.querySelector<HTMLElement>('button, select')?.focus();
   }
