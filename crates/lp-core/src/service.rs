@@ -90,6 +90,8 @@ pub struct Service {
     apps: Vec<Device>,
     programs: Vec<Program>,
     calls: Calls,
+    /// Somebody has said what to do on calls, which may be for one that goes on.
+    new_rules: bool,
     status: Status,
     /// Somebody has a window open.
     watched: bool,
@@ -163,6 +165,7 @@ impl Service {
             apps: Vec::new(),
             programs: Vec::new(),
             calls: Calls::default(),
+            new_rules: false,
             keyboards: Vec::new(),
             down: BTreeMap::new(),
             controls: Controls::new(moved),
@@ -477,7 +480,10 @@ impl Service {
     }
 
     fn follow_calls(&mut self) {
-        let (ended, started) = self.calls.turned(Instant::now());
+        let (ended, mut started) = self.calls.turned(Instant::now());
+        if std::mem::take(&mut self.new_rules) {
+            started = self.calls.on();
+        }
         let before = self.calls.away.clone();
         for app in &ended {
             let (back, still) = std::mem::take(&mut self.calls.away).into_iter().partition(|(_, away)| away.app == *app);
@@ -589,6 +595,7 @@ impl Service {
             edits.iter().for_each(|edit| self.turn(edit, seconds.unwrap_or(0.0)));
         }
         self.note_scenes(&edits, seconds);
+        self.new_rules |= edits.iter().any(|edit| matches!(edit, Edit::SetConfig { key, .. } if key == "follow"));
         self.revision += 1;
         self.save.within(Duration::from_secs(1));
         self.show_scenes.within(SHOW);
