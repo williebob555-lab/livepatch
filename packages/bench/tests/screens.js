@@ -7,7 +7,9 @@ await q.reset([B('h','hardware-in','Mic 1',-420,40,{config:{device:'',channels:[
 const drawn=id=>S(id=>{t.survey();return JSON.stringify(t.list().find(q=>q.id===id).drawn)},id);
 const edit=e=>S(e=>t.mirror.edit(e),e);
 ok('as large as before',await S(()=>{t.survey();return ['e','c','g'].every(id=>{const q=t.list().find(q=>q.id===id);return q.w===200&&q.h===260&&q.sockets.every(s=>s.y===(s.id==='g:gate'?180:140))})}));
-await p.waitForTimeout(300);ok('a gate that rests is open',await S(()=>t.shownOf('g gate 0')?.lamps===1));await pic('rest');
+// At twice the size, software drawing needs more than 0.3 s to get there.
+const rests=Date.now();while(Date.now()-rests<4000&&await S(()=>t.shownOf('g gate 0')?.lamps!==1))await p.waitForTimeout(50);
+ok('a gate that rests is open',await S(()=>t.shownOf('g gate 0')?.lamps===1),`${Date.now()-rests} ms`);await pic('rest');
 // Letters reach .36 of their size above the middle and below it, and those like g another .22.
 ok('nothing lies on the round edges',await S(()=>t.list().filter(q=>q.form==='pedal').every(q=>{const r=(q.round??11)/.508,at=[...q.words.flatMap(w=>[w.y-w.size*.36,w.y+w.size*.58]),...(q.panes??[]).flatMap(s=>[s.y-4.9,s.y+s.h+4.9])];return at.every(y=>y>=r&&y<=q.h-r)})));
 const flat=await drawn('e');await q.drag(await q.jack('e:in',-60).then(async()=>q.ctl('e','low')),(await q.ctl('e','low')).map((v,i)=>i?v-40:v));
