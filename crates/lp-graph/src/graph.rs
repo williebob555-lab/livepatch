@@ -1,9 +1,9 @@
 use crate::params::{AtomicF32, Range, Shared, SharedSway, Target, Way};
 use crate::plan::{Amount, Late, Plan, PlanEdge, PlanMidi, PlanNode, PlanParam, PlanTap, Work};
-use crate::processor::{Effect, MOST_MIDI, Place, Value};
+use crate::processor::{Effect, MOST_MIDI, Midi, Place, Value};
 use crate::render::{self, Renderer};
 use crate::{CHUNK, LOOP_DELAY, MAX_CHANNELS};
-use rtrb::{Consumer, RingBuffer};
+use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::*;
@@ -113,6 +113,7 @@ pub struct Graph {
     serial: u64,
     shared: Arc<render::Shared>,
     used: Consumer<Box<Plan>>,
+    played: Producer<(usize, Midi)>,
     params: HashMap<String, Vec<Arc<Shared>>>,
     amounts: HashMap<String, Arc<SharedSway>>,
     meters: HashMap<String, Arc<[AtomicF32]>>,
@@ -181,6 +182,7 @@ impl Graph {
     pub fn new(rate: u32) -> (Self, Renderer) {
         // It is emptied before the next plan is sent, so one would be enough.
         let (used_there, used) = RingBuffer::new(4);
+        let (played, played_there) = RingBuffer::new(MOST_MIDI);
         let shared = Arc::new(render::Shared::default());
         shared.rate.store(rate, Relaxed);
         let empty = Box::new(Plan {
@@ -198,6 +200,7 @@ impl Graph {
             plan: empty,
             used: used_there,
             shared: shared.clone(),
+            played: played_there,
             arrived: Vec::with_capacity(4 * MOST_MIDI),
             leaving: Vec::with_capacity(4 * MOST_MIDI),
         };
@@ -209,6 +212,7 @@ impl Graph {
             serial: 0,
             shared,
             used,
+            played,
             params: HashMap::new(),
             amounts: HashMap::new(),
             meters: HashMap::new(),
@@ -276,6 +280,12 @@ impl Graph {
         if let Some(shared) = self.params.get(node).and_then(|p| p.get(param)) {
             shared.target.store(travel, seconds);
         }
+    }
+
+    /// A MIDI message for the start of the next cycle, as if it arrived at this
+    /// port. False when it is lost, because nothing has computed for too long.
+    pub fn play(&mut self, port: usize, bytes: [u8; 3]) -> bool {
+        self.played.push((port, Midi { at: 0, bytes })).is_ok()
     }
 
     pub fn set_sway(&mut self, edge: &str, new: Sway) {

@@ -58,17 +58,27 @@ impl Gate {
     }
 }
 
-/// `follows`: every output has the channels of the first input. Otherwise it has one.
+/// `midi`: it hears MIDI, with or without a jack for it. `follows`: every output
+/// has the channels of the first input. Otherwise it has one.
 pub fn effect(kind: Kind, midi: bool, follows: bool, build: fn(f32, &[usize]) -> Box<dyn Processor>) -> Arc<dyn Effect> {
-    let count = |direction| kind.ports.iter().filter(|p| p.direction == direction).count();
-    Arc::new(Patchable { inputs: count(Direction::In), outputs: count(Direction::Out), params: kind.params, midi, follows, build })
+    let count = |direction, midi| kind.ports.iter().filter(|p| p.direction == direction && (p.signal == Signal::Midi) == midi).count();
+    Arc::new(Patchable {
+        inputs: count(Direction::In, false),
+        outputs: count(Direction::Out, false),
+        midi_inputs: count(Direction::In, true).max(usize::from(midi)),
+        midi_outputs: count(Direction::Out, true),
+        params: kind.params,
+        follows,
+        build,
+    })
 }
 
 struct Patchable {
     params: Vec<Param>,
     inputs: usize,
     outputs: usize,
-    midi: bool,
+    midi_inputs: usize,
+    midi_outputs: usize,
     follows: bool,
     build: fn(f32, &[usize]) -> Box<dyn Processor>,
 }
@@ -84,7 +94,10 @@ impl Effect for Patchable {
         self.outputs
     }
     fn midi_inputs(&self) -> usize {
-        usize::from(self.midi)
+        self.midi_inputs
+    }
+    fn midi_outputs(&self) -> usize {
+        self.midi_outputs
     }
     fn width(&self, _: usize, inputs: &[usize]) -> usize {
         if self.follows { inputs.first().copied().unwrap_or(1) } else { 1 }
