@@ -266,12 +266,14 @@ export class Mirror {
       this.fail(e);
     }
   }
-  async step(back: boolean): Promise<void> {
+  /** Gives the edits that it made, or null when there were none. */
+  async step(back: boolean): Promise<Edit[] | null> {
     const edits = (back ? this.undos : this.redos).pop();
     // Many values at once came from a scene.
     const glides = !!edits && edits.length > 1 && edits.every((e) => e.edit === 'setParam');
     const other = edits && (await this.send(edits, glides ? TRAVEL_SECONDS : 0));
     if (other) (back ? this.redos : this.undos).push(other);
+    return other ? edits! : null;
   }
 
   /** New levels, or false when none are to be had. */
