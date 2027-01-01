@@ -3,6 +3,7 @@ import type { Event, LevelsLayout, Reply, Request } from './generated.ts';
 /** See crates/lp-protocol/src/wire.rs. */
 const JSON_FRAME = 0;
 const LEVELS_FRAME = 1;
+const SAMPLE_FRAME = 2;
 
 export interface Levels {
   /** The `id` of the layout that says what the numbers mean. */
@@ -20,6 +21,25 @@ export function encodeRequest(request: Request): Uint8Array {
   new DataView(frame.buffer).setUint32(0, text.length + 1, true);
   frame[4] = JSON_FRAME;
   frame.set(text, 5);
+  return frame;
+}
+
+/** A recording for a Sampler. The answer is `sampled`. */
+export function encodeSample(id: number, name: string, rate: number, left: Float32Array, right: Float32Array): Uint8Array {
+  const text = new TextEncoder().encode(name);
+  const frame = new Uint8Array(5 + 12 + text.length + left.length * 8);
+  const view = new DataView(frame.buffer);
+  view.setUint32(0, frame.length - 4, true);
+  frame[4] = SAMPLE_FRAME;
+  [id, rate, text.length].forEach((n, i) => view.setUint32(5 + 4 * i, n, true));
+  frame.set(text, 17);
+  // In an array of its own, because this place in the frame need not be one where numbers can begin.
+  const sound = new Float32Array(left.length * 2);
+  for (let i = 0; i < left.length; i++) {
+    sound[2 * i] = left[i]!;
+    sound[2 * i + 1] = right[i]!;
+  }
+  frame.set(new Uint8Array(sound.buffer), 17 + text.length);
   return frame;
 }
 

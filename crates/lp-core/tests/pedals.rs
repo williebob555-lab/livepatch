@@ -120,7 +120,7 @@ fn hertz(samples: &[f32]) -> f64 {
 
 #[test]
 fn dry_or_off_they_change_nothing() {
-    for kind in ["delay", "reverb", "looper"] {
+    for kind in ["delay", "reverb", "looper", "wavefolder", "vowel", "shifter", "comb"] {
         let mut bench = Bench::new(kind, if kind == "looper" { &[] } else { &[("mix", 0.0)] });
         let played = bench.play(0.2, noise);
         for (i, sample) in played[1].iter().enumerate() {

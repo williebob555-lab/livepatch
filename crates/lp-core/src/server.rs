@@ -1,6 +1,7 @@
 //! The socket. Threads here only move bytes, and everything is decided in
 //! [`crate::service`].
 
+use crate::samples::Sent;
 use lp_protocol::{Request, wire};
 use std::fs::{self, DirBuilder, File};
 use std::io;
@@ -14,6 +15,8 @@ use std::time::Duration;
 pub enum FromClient {
     Joined(u64, Client),
     Said(u64, Result<Request, String>),
+    /// A recording for a Sampler.
+    Sampled(u64, Sent),
     Left(u64),
 }
 
@@ -88,6 +91,12 @@ fn welcome(id: u64, stream: UnixStream, tell: impl Fn(FromClient) -> bool + Send
             return;
         }
         while let Ok(Some((kind, content))) = wire::read(&mut from) {
+            if kind == wire::SAMPLE
+                && let Some(sent) = Sent::read(&content)
+                && !tell(FromClient::Sampled(id, sent))
+            {
+                return;
+            }
             if kind != wire::JSON {
                 continue;
             }

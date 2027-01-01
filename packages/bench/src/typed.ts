@@ -1,6 +1,7 @@
 /* Values that somebody types, such as "-6", "1.2k", "off" or "30 L". */
 import type { Param } from '@livepatch/protocol';
 import { ECHOES } from './gear.ts';
+import { ROOTS } from './modulation.ts';
 
 /** What `text` means for this parameter, or null when it means nothing. `shown` is how its value reads now: a number
     without a unit is in the unit that stands there. */
@@ -13,6 +14,12 @@ export function typed(p: Param, text: string, shown: string): number | null {
     const [, name, sharp, octave] = plain.match(/^([a-g])([#♯b♭]?)(-?\d)?$/) ?? [];
     if (name) return Math.max(p.min, Math.min(p.max, { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[name]! + (!sharp ? 0 : '#♯'.includes(sharp) ? 1 : -1) + 12 * (Number(octave ?? 4) - 4)));
   }
+  if (p.id === 'root') {
+    const at = ROOTS.indexOf(plain.toUpperCase().replace('♯', '#'));
+    const flat = ['DB', 'EB', 'GB', 'AB', 'BB'].indexOf(plain.toUpperCase().replace('♭', 'B'));
+    if (at >= 0 || flat >= 0) return at >= 0 ? at : [1, 3, 6, 8, 10][flat]!;
+  }
+  if (p.id === 'sides' && plain === 'any') return p.max;
   // A note of a clock, such as "1/8", "1/8d" or "1/4 t".
   if (p.id === 'note') {
     const at = ECHOES.findIndex(([name]) => name.toLowerCase().replace(' ', '') === plain.replace(/\s/g, '').replace(/\.$|dot\w*$/, 'd').replace(/tri\w*$/, 't'));

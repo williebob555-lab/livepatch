@@ -11,7 +11,7 @@ import { amountFor, around as ringOf, controlFor, cvInto, cvJack, cvOf, cvPanel,
 import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
 import { caught, freed, notch, twoWay } from './detent.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
-import { hasRows, isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Hold, type Piece } from './gear.ts';
+import { hasRows, isHardware, KINDS, knows, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Hold, type Piece } from './gear.ts';
 import { carry as overNetwork, channelsIn, combine, isApp, MOST_INPUTS, pull, single, strands, trunkOf, type Some } from './inputs.ts';
 import { bind, bindingsOf, learnPanel, type Hear } from './learn.ts';
 import { disarm, mixerMenu } from './mixer.ts';
@@ -20,6 +20,7 @@ import { put, takes } from './modules.ts';
 import { freePlace, onRack, openRow, rackPlace, type Lump } from './rack.ts';
 import { carries, extract, insert, reachOf, throughOf, type Through } from './insert.ts';
 import { besides, fan, place as onPath, tapsOf, without, type Tap, type Taps } from './share.ts';
+import { fill, nameOfSample, readSound, SAMPLER } from './sampler.ts';
 import { scenesOf } from './scenes.ts';
 import { typed } from './typed.ts';
 import { Motors } from './motors.ts';
@@ -36,6 +37,7 @@ export { BODIES } from './bodies.ts';
 export { fresh } from './blocks.ts';
 export { el } from './chrome.ts';
 export type { Preset } from './workspaces.ts';
+export { isPoint } from './modulation.ts';
 export { PRESETS } from './presets.ts';
 export { onRack, setRack } from './rack.ts';
 export { isPortal } from './unit.ts';
@@ -75,7 +77,7 @@ type Hand =
   | { type: 'value'; piece: string; action: Extract<Action, { does: 'param' }>; control: string; travel: number; reach: number; long: number; last: Point; was: Edit[] }
   /** A place on a screen. `x` and `y` are where it would be without an end to its way, as in `Grip.at`. `reach` is the
       height of the hand, which differs from `y` close to 0. */
-  | { type: 'grip'; piece: string; held: Hold; x: number; y: number; reach: number; last: Point; was: Edit[] }
+  | { type: 'grip'; piece: string; held: Hold; x: number; y: number; reach: number; last: Point; was: Edit[]; /** Of one that is drawn on: where the hand was, see `Hold.draws`. */ path: [number, number][] }
   /** How far CV moves a control, set at the control itself. `reach` is the height of the hand, as 0 to 1. */
   | { type: 'sway'; piece: string; control: string; id: string; amount: number; reach: number; last: Point; was: Edit[] }
   /** Plays on a Keyboard, also from one key to the next. */
@@ -1164,7 +1166,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const grip = hand?.type === 'grip' ? { piece: hand.piece, id: hand.held.id } : !hand && hover?.on === 'grip' ? { piece: hover.piece.id, id: hover.id } : null;
     const on = grip && list.find((q) => q.id === grip.piece);
     const held = on && on.grips?.find((g) => g.id === grip.id);
-    if (held) {
+    if (held && !held.draws) {
       const [x, y] = spotOf(held);
       all.push({ kind: 'ring', x: on.x + x - 6.5, y: on.y + y - 6.5 - up(on, x, y), w: 13, h: 13, r: 6.5, color: WHITE, line: 0.8 });
     }
@@ -2101,7 +2103,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     void mirror.finish(pulled?.lifted, [...packs.map((id): Edit => ({ edit: 'removeCable', id })), ...[...gone].map((id): Edit => ({ edit: 'removeBlock', id })), ...portals]);
     touch('marks', 'cables');
   }
-  async function add(kind: string, at?: Point): Promise<void> {
+  /** `more` is what the new block has besides what is usual. */
+  async function add(kind: string, at?: Point, more: Partial<Block> = {}): Promise<void> {
     carriedAt = null;
     if (!mirror.up) return chrome.say("LivePatch's sound is off, so nothing can be added.");
     if (kind === WIRELESS) return addPack(at && bench(at));
@@ -2116,7 +2119,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       return;
     }
     const id = newId('b');
-    const block = fresh(mirror, kind, id);
+    const block = { ...fresh(mirror, kind, id), ...more };
     const unit = unitAt(mirror, floor.id);
     if (isPortal(kind) && !unit) return chrome.say('A portal is the inside of a jack. Go into a custom block first.');
     if (isPortal(kind)) {
@@ -2473,6 +2476,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const d = Math.min(Math.hypot(dx, dy), g.grip.line && low + up(q, gx, gy) > g.y && low + up(q, gx, gy) < g.y + g.h ? (typeof g.grip.line !== 'number' ? dx + 4 : dx < g.grip.line ? 4 + dx / 100 : Infinity) : Infinity);
         if (d < far) [grip, far] = [g, d];
       }
+      grip ??= (q.grips ?? []).find((g) => g.draws && x > g.x && x < g.x + g.w && low + up(q, x, low) > g.y && low + up(q, x, low) < g.y + g.h) ?? null;
       if (grip) return { on: 'grip', piece: q, id: grip.id };
       // What hangs over a face is in front of it, and so is what lies before its side.
       const before = !shut && (low < 0 || low > q.h);
@@ -2527,6 +2531,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** Where a grip is seen on its piece. */
   const spotOf = ({ x, y, w, h, grip: { at } }: Hold): [number, number] => [x + Math.max(0, Math.min(1, at[0])) * w, y + (1 - Math.max(0, Math.min(1, at[1]))) * h];
+  /** A hand that draws on a screen is here now. */
+  function draws(h: Extract<Hand, { type: 'grip' }>, at: Point, straight: boolean): void {
+    const p = list.find((q) => q.id === h.piece);
+    if (!p || !h.held.draws) return;
+    const { x, y, w, h: tall } = h.held;
+    h.path.push([(at.x - p.x - x) / w, 1 - (at.y - p.y - y + up(p, x + w / 2, y + tall / 2)) / tall]);
+    mirror.hold(h.held.draws(h.path, straight));
+  }
   const holdOf = (u: { piece: Piece; id: string }) => list.find((q) => q.id === u.piece.id)?.grips?.find((g) => g.id === u.id);
   /** How far a place is from a line. */
   const off = (path: Path, p: Point): number => {
@@ -2598,7 +2610,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     else if (e.button !== 0 && e.shiftKey && !only) hand = { type: 'tilt', last: mouse, button: e.button };
     else if (e.button !== 0 || (!u && e.pointerType === 'touch')) hand = { type: 'pan', last: mouse, button: e.button };
     else if (!u) hand = { type: 'box', from: at, to: at, before: new Set(e.shiftKey ? chosen().map((p) => p.id) : []) };
-    else if (u.on === 'gear') {
+    else if (u.on === 'gear' && !e.shiftKey && playsAt(u.piece, at)) {
+      const does = playsAt(u.piece, at)!;
+      if ('key' in does) {
+        hand = { type: 'keys', piece: u.piece.id };
+        hands.press('mouse', u.piece.blocks[0]!, does.key, 100);
+      } else hand = { type: 'press', go: does.go };
+    } else if (u.on === 'gear') {
       const { piece } = u;
       // A module on a jack goes where its block goes.
       const rest = many.has(piece.id) && !isPack(piece) ? chosen().filter((q) => q.id !== piece.id && !(isPack(q) && q.pack!.way)) : [];
@@ -2608,7 +2626,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const held = holdOf(u);
       held?.pick?.();
       if (held?.pick) touch('gear', 'words');
-      if (held) hand = { type: 'grip', piece: u.piece.id, held, x: held.grip.at[0], y: held.grip.at[1], reach: held.grip.zero ? freed(held.grip.at[1], held.grip.zero(held.grip.at[0]), notch(held.h * view.scale)) : held.grip.at[1], last: mouse, was: held.now() };
+      if (held) hand = { type: 'grip', piece: u.piece.id, held, x: held.grip.at[0], y: held.grip.at[1], reach: held.grip.zero ? freed(held.grip.at[1], held.grip.zero(held.grip.at[0]), notch(held.h * view.scale)) : held.grip.at[1], last: mouse, was: held.now(), path: [] };
+      if (hand?.type === 'grip' && held?.draws) draws(hand, at, false);
     } else if (u.on === 'control') {
       const c = control(u);
       const action = u.piece.actions.get(u.id);
@@ -2645,7 +2664,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!pressed) {
       const u = under(at, e.shiftKey);
       const type = u?.on === 'control' ? control(u)?.type : null;
-      canvas.style.cursor = !u ? 'default' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? (only ? 'default' : 'move') : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
+      canvas.style.cursor = !u ? 'default' : u.on === 'grip' && holdOf(u)?.draws ? 'crosshair' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? (!e.shiftKey && playsAt(u.piece, at) ? 'pointer' : only ? 'default' : 'move') : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
       if (!same(u, hover)) {
         hover = u;
         touch('marks', 'words');
@@ -2719,6 +2738,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       Object.assign(hand, { reach, amount: travel * 2 - 1 });
       hand.last = mouse;
       mirror.hold([{ edit: 'setAmount', id: hand.id, amount: Math.round(hand.amount * 1000) / 1000 }]);
+    } else if (hand.type === 'grip' && hand.held.draws) {
+      draws(hand, at, e.shiftKey);
     } else if (hand.type === 'grip') {
       const { held, last } = hand;
       const long = held.h * view.scale;
@@ -2843,7 +2864,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       rack = onRack();
     }
     else if (h?.type === 'cable') void plugIn(h);
-    if (h?.type === 'value' || (h && (h.type === 'grip' || h.type === 'sway') && moved)) void mirror.release();
+    if (h?.type === 'value' || (h?.type === 'grip' && h.held.draws) || (h && (h.type === 'grip' || h.type === 'sway') && moved)) void mirror.release();
     give(null);
     shelf.aim(undefined);
     hover = null;
@@ -3229,7 +3250,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     else if (u?.on === 'grip') {
       const held = holdOf(u);
       // Back to the usual, as with a knob.
-      if (held) void mirror.edit(held.twice?.() ?? held.now().map((q) => (q.edit === 'setParam' ? { ...q, value: null } : q)));
+      // What the two clicks drew has to be let go of first.
+      if (held) void mirror.release().then(() => mirror.edit(held.twice?.() ?? held.now().map((q) => (q.edit === 'setParam' ? { ...q, value: null } : q))));
     } else if (u?.on === 'control') {
       const action = u.piece.actions.get(u.id);
       const type = control(u)?.type;
@@ -3251,6 +3273,30 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const [left, top] = [(at.x - p.x - x) / w, (at.y - p.y - y + up(p, x + w / 2, y + h / 2)) / h];
     return left < 0 || left > 1 || top < 0 || top > 1 ? null : () => p.adds!.at(left, 1 - top);
   }
+  /** What a press there does, if it is such a place. */
+  function playsAt(p: Piece, at: Point): { key: number } | { go(): void } | null {
+    if (!p.touches) return null;
+    const { x, y, w, h } = p.touches;
+    const [left, top] = [(at.x - p.x - x) / w, (at.y - p.y - y + up(p, x + w / 2, y + h / 2)) / h];
+    return left < 0 || left > 1 || top < 0 || top > 1 ? null : p.touches.at(left);
+  }
+  // A sound file goes into the Sampler that it is dropped on, or into a new one.
+  on('dragover', (e) => {
+    if (!e.dataTransfer?.types.includes('Files') || !knows(mirror, SAMPLER)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  on('drop', (e) => {
+    const file = e.dataTransfer?.files[0];
+    if (!file || !knows(mirror, SAMPLER)) return;
+    e.preventDefault();
+    const place = { x: e.clientX, y: e.clientY };
+    const at = bench(here(e));
+    survey();
+    const into = list.findLast((q) => q.kind === SAMPLER && at.x > q.x && at.x < q.x + q.w && at.y > q.y && at.y < q.y + q.h);
+    if (into) void fill(mirror, into.blocks[0]!, file);
+    else void readSound(mirror, file).then((sample) => void (sample && add(SAMPLER, onCanvas(place), { name: unused(mirror, nameOfSample(sample)), config: { sample } })));
+  });
   let settling: ReturnType<typeof setTimeout> | undefined;
   function endWheel(): void {
     if (settling === undefined) return;

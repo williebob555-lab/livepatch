@@ -1,4 +1,4 @@
-import { FrameReader, encodeRequest, type Levels } from './frames.ts';
+import { FrameReader, encodeRequest, encodeSample, type Levels } from './frames.ts';
 import type { Answer, Edit, Event, Patch, Problem, Request } from './generated.ts';
 
 type Without<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -10,6 +10,8 @@ export const HUNG_UP: Problem = { code: 'noAudio', message: 'LivePatch\'s sound 
 export interface Core {
   /** Rejects with a `Problem`. */
   request(command: Command): Promise<Answer>;
+  /** Keeps a recording as a file. Answered with `sampled`. Rejects with a `Problem`. */
+  sample(name: string, rate: number, left: Float32Array, right: Float32Array): Promise<Answer>;
   /** The next frame of levels. Ask for another one when this one is drawn. */
   levels(): Promise<Levels>;
   onEvent(listener: (event: Event) => void): () => void;
@@ -78,8 +80,9 @@ export function connect(open: OpenLine = window.livepatchLine ?? webSocketLine):
   };
   dial();
 
+  const next = () => (last = (last % 0x7fffffff) + 1);
   const send = (command: Command): number => {
-    const id = (last = (last % 0x7fffffff) + 1);
+    const id = next();
     line?.send(encodeRequest({ id, ...command } as Request));
     return id;
   };
@@ -88,6 +91,13 @@ export function connect(open: OpenLine = window.livepatchLine ?? webSocketLine):
       new Promise((done, failed) => {
         if (!up) return failed(HUNG_UP);
         waiting.set(send(command), { done, failed });
+      }),
+    sample: (name, rate, left, right) =>
+      new Promise((done, failed) => {
+        if (!up) return failed(HUNG_UP);
+        const id = next();
+        line?.send(encodeSample(id, name, rate, left, right));
+        waiting.set(id, { done, failed });
       }),
     levels: () =>
       new Promise((done, failed) => {
@@ -137,6 +147,11 @@ export function follow(patch: Patch, event: { edits: Edit[]; patch?: Patch }): P
       next.blocks[edit.id] = { ...block, params };
     } else if (edit.edit === 'moveBlock') {
       next.blocks[edit.id] = { ...next.blocks[edit.id]!, at: edit.at };
+    } else if (edit.edit === 'setConfig') {
+      const config = { ...next.blocks[edit.id]!.config };
+      if (edit.value === null) delete config[edit.key];
+      else config[edit.key] = edit.value;
+      next.blocks[edit.id] = { ...next.blocks[edit.id]!, config };
     } else if (edit.edit === 'setLook') {
       next.blocks[edit.id] = { ...next.blocks[edit.id]!, look: edit.look };
     }

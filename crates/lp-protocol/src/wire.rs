@@ -11,8 +11,13 @@ pub const JSON: u8 = 0;
 /// one f32 per number in the layout.
 pub const LEVELS: u8 = 1;
 
-/// Far above any real patch. More means that the other side is confused.
-pub const MAX_FRAME: u32 = 64 << 20;
+/// A recording from a window, for a Sampler: u32 id of the request, u32 samples per
+/// second, u32 length of its name, the name in UTF-8, then f32 left and right in turn.
+/// Answered with [`crate::Answer::Sampled`], like any request.
+pub const SAMPLE: u8 = 2;
+
+/// Above five minutes of sound. More means that the other side is confused.
+pub const MAX_FRAME: u32 = 128 << 20;
 
 /// Where the core listens.
 pub fn socket() -> Option<PathBuf> {

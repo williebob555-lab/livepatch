@@ -55,7 +55,16 @@ export const LOOKS = {
   glow: { body: '#1b1c1e', metal: false, ink: WHITE, soft: rgb('#c3c7cb'), knob: 'black', cable: rgb('#ff3b2f') },
   sky: { body: '#4db3d6', metal: false, ink: DARK, soft: rgb('#0f3442'), knob: 'black', cable: rgb('#7fdcf7') },
   violet: { body: '#7a55e0', metal: true, ink: WHITE, soft: rgb('#e3d8ff'), knob: 'black', cable: rgb('#a98bff') },
+  // Those that mangle a sound.
+  bronze: { body: '#9a5a22', metal: true, ink: WHITE, soft: rgb('#ffe2c4'), knob: 'black', cable: rgb('#f0a55c') },
+  rose: { body: '#f0a3b6', metal: false, ink: DARK, soft: rgb('#54202f'), knob: 'black', cable: rgb('#ffb0c4') },
+  mint: { body: '#8ed9bd', metal: false, ink: DARK, soft: rgb('#17453a'), knob: 'black', cable: rgb('#a2f2d5') },
+  olive: { body: '#6a6c22', metal: true, ink: WHITE, soft: rgb('#eef0c8'), knob: 'black', cable: rgb('#d8dc62') },
   navy: { body: '#24406e', metal: true, ink: WHITE, soft: rgb('#c5d8f7'), knob: 'black', cable: rgb('#7fb4ff') },
+  petrol: { body: '#0f5c73', metal: true, ink: WHITE, soft: rgb('#bfe6f2'), knob: 'black', cable: rgb('#3fc4ea') },
+  blush: { body: '#ee9fb4', metal: false, ink: DARK, soft: rgb('#5a2434'), knob: 'black', cable: rgb('#ff6a9a') },
+  plum: { body: '#5d2468', metal: true, ink: WHITE, soft: rgb('#efd0f6'), knob: 'black', cable: rgb('#e07cf5') },
+  sage: { body: '#86d9b4', metal: false, ink: DARK, soft: rgb('#14493a'), knob: 'black', cable: rgb('#7ff0c0') },
   // Panels after real modules. All are pale, so their cables tell them apart.
   maths: { body: '#dfe0dd', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ffd34a') },
   sto: { body: '#d3d5d4', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ff9f5a') },

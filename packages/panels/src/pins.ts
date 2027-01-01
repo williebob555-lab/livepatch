@@ -1,6 +1,6 @@
 /* Cards that stay in view while the bench moves under them: the levels of some gear, and its knobs if wanted. They snap to
    the corners of the bench and stack there, so they never cover each other. Taken over from LiveBench (packages/workspace/src/pins). */
-import { el, KINDS, allPieces, say, valueOf, type Bench, type Mirror, type Piece } from '@livepatch/bench';
+import { el, isPoint, KINDS, allPieces, say, valueOf, type Bench, type Mirror, type Piece } from '@livepatch/bench';
 import { fromTravel, toTravel, type Param } from '@livepatch/protocol';
 import { iconButton } from './parts.ts';
 import { keep, recall } from './store.ts';
@@ -109,7 +109,7 @@ export class Pins {
     const turns = [
       ...(kind?.params ?? []).map((spec) => ({ path: spec.id, label: p.style.labels?.[spec.id] ?? spec.title, spec })),
       ...(block.mixes ?? []).flatMap((mix) => (kind?.mix?.params ?? []).map((spec) => ({ path: `mix.${mix.id}/${spec.id}`, label: `${mix.name} ${spec.title.toLowerCase()}`, spec }))),
-    ].filter(({ spec }) => spec.unit !== 'switch');
+    ].filter(({ spec }) => spec.unit !== 'switch' && !isPoint(spec.id));
     const label = (meter: string): string => {
       const strip = block.strips?.findIndex((s) => meter === `strip.${s.id}`) ?? -1;
       if (strip >= 0) return p.words.find((w) => w.names === block.strips![strip]!.id)?.text || `In ${strip + 1}`;
