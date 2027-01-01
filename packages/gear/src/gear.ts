@@ -24,6 +24,8 @@ export interface Control {
   model?: string;
   /** How far a key is held down, in millimetres. */
   sunk?: number;
+  /** How much larger it is than its model. */
+  scale?: number;
   /** How far the cap of a fader tips to the front, in radians. */
   rock?: number;
   /** Has a motor of this name, which can stand for one parameter after another. */

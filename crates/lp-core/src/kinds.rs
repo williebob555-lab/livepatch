@@ -46,6 +46,12 @@ pub trait KindOf: Send + Sync {
     fn sounds_alone(&self) -> bool {
         false
     }
+
+    /// Has lamps or keys of its own, which should work with no sound anywhere. It
+    /// computes as long as there is a window, and sleeps without one.
+    fn shows(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Default)]

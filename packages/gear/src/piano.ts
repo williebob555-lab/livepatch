@@ -28,11 +28,20 @@ function black(): THREE.Object3D {
   return group(solid(shapes.slab(w, h, 5, 0.7, 0.5), paint(0.5)), solid(shapes.slab(w - 1.5, h - 5, 7, 0.7, 0.6, [], 3), paint(0.36), 0, -2));
 }
 
+/** Keys of a calculator stand close together, `wide` of them in the room of one. Width and height of a cap, in units. */
+export const PAD_KEY = [33, 27] as const;
+const pad = (wide: number) => () => {
+  const [w, h] = [(40 * wide - 40 + PAD_KEY[0]) * MM, PAD_KEY[1] * MM];
+  return group(solid(shapes.slab(w + 1.6, h + 1.6, 0.8, 2, 0.35), shapes.materials().recess), solid(shapes.slab(w, h, 3.6, 1.7, 1, [], 3), paint(0.5)));
+};
+
 export const MODULE_FORM: Form = {
   high: MODULE,
   parts: {
     keyBed: { make: bed, most: 24, tinted: false },
     whiteKey: { make: white, most: 360, tinted: true },
+    padKey: { make: pad(1), most: 240, tinted: true },
+    widePad: { make: pad(2), most: 24, tinted: true },
     blackKey: { make: black, most: 240, tinted: true },
   },
 };

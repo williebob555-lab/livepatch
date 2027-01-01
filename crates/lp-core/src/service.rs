@@ -4,6 +4,7 @@
 use crate::audio::{self, Audio, Simulation, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
 use crate::calls::{self, Away, Calls};
 use crate::cards::{Cards, Found};
+use crate::blocks::keypad::KEYPAD;
 use crate::midi::{KEYBOARD, port_of};
 use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap, traces};
 use crate::document::{self, find_param, problem};
@@ -90,6 +91,8 @@ pub struct Service {
     programs: Vec<Program>,
     calls: Calls,
     status: Status,
+    /// Somebody has a window open.
+    watched: bool,
     windows: HashMap<u64, Window>,
     folder: Option<PathBuf>,
     main: MainLoopRc,
@@ -165,6 +168,7 @@ impl Service {
             controls: Controls::new(moved),
             learner: None,
             status: Status::default(),
+            watched: false,
             windows: HashMap::new(),
             folder,
             main,
@@ -258,13 +262,20 @@ impl Service {
             Message::Controls => self.moved(),
             Message::End => self.end(),
         }
+        let watched = self.windows.values().any(|w| w.greeted);
+        if watched != self.watched {
+            self.watched = watched;
+            if self.compiled.shows {
+                self.want_audio();
+            }
+        }
         self.let_go();
     }
 
     // ---- keyboards on the bench ----------------------------------------------
 
     fn play(&mut self, from: u64, block: BlockId, key: u8, velocity: u8) -> Result<Answer, Problem> {
-        if self.patch.blocks.get(&block).is_none_or(|b| b.kind != KEYBOARD) || key > 127 || velocity > 127 {
+        if self.patch.blocks.get(&block).is_none_or(|b| b.kind != KEYBOARD && b.kind != KEYPAD) || key > 127 || velocity > 127 {
             return Err(problem(ProblemCode::Invalid, "There is no such key."));
         }
         let port = port_of(&block);
@@ -830,7 +841,7 @@ impl Service {
         let controls = self.listen_to();
         self.controls.listen_to(controls.clone());
         // Nothing arrives from a controller while the node sleeps.
-        let awake = self.compiled.awake || self.keyboards.iter().any(|k| controls.contains(&k.id)) || controls.iter().any(String::is_empty) && !self.keyboards.is_empty();
+        let awake = self.compiled.awake || self.compiled.shows && self.watched || self.keyboards.iter().any(|k| controls.contains(&k.id)) || controls.iter().any(String::is_empty) && !self.keyboards.is_empty();
         let Some(audio) = &mut self.audio else { return };
         let want = |place: &Place| Want {
             endpoint: place.endpoint.clone(),

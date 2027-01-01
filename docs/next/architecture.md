@@ -498,6 +498,34 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   checks patching with the mouse, `piano.js` the Keyboard, and `sequence.js` the
   Sequencer and the modules beside it.
 
+## Logic, and patches that come with the app
+
+Logic, Keypad and Display (`logic.rs`, `keypad.rs`, `display.rs` in `crates/lp-core/src/blocks`;
+looks in `packages/bench/src/logic.ts`) work with the gates of the synth modules: above
+1 V is on. They make no sound, so they alone would leave the node asleep. A kind that
+shows something by itself says so (`KindOf::shows`), and then the node runs while a
+window is open, and sleeps again when the last one closes.
+
+- A kind with keys needs a port for them in `compile.rs` (`listens`), or its presses are dropped.
+- The Keypad holds the digit's four bits until the next key. Each press lasts at least
+  20 ms with a gap after it, and up to 16 wait in line, so quick typing loses nothing.
+- **Ready patches** are in `packages/bench/presets`, listed in `src/presets.ts`, and stand in
+  the Library under Patches. One opens with `Bench.openTab`, never in the workspace that is open.
+- The Calculator has 74 blocks and 152 cables, made by `presets/calculator.mjs`.
+  `crates/lp-core/tests/calculator.rs` tries all 200 sums of two digits, and
+  `packages/panels/tests/preset.js` opens it in the window. It is also the big patch to measure with.
+
+## Drawing big patches
+
+- Bodies with the same look are one `Bodies` in `stage.ts`: made once, and drawn together
+  wherever they stand. What shares one is its key, so whatever `body()` or a form paints has
+  to be in that key, and nothing that differs from block to block without being seen, such as
+  the id of a jack. The Calculator takes about 130 draw calls a frame, and 700 without this.
+- While something is dragged, all cables are written anew for each frame. `Paint.cables`
+  writes straight into one array: lists made per corner took a third of the frame.
+- To ask for the channels of every jack, `pieces` sorts the cables by block once.
+- Settings shows how much of its time a processor core spends on the sound (`Mirror.load`).
+
 ## Pressing faster than the core answers
 
 A switch turns to the opposite of what it shows, so the window has to show a press
