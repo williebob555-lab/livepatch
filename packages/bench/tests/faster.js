@@ -1,6 +1,7 @@
 // Copies with their cables, and a MIDI controller that turns things. The server's core needs LIVEPATCH_SIMULATE_MIDI=$MIDI,
 // a file that this test writes messages into.
 const fs=require('fs');const FILE=process.env.MIDI;
+if(!FILE)throw Error('Set MIDI to the file that the core of the server reads (LIVEPATCH_SIMULATE_MIDI).');
 const B=(id,kind,name,x,params={})=>({edit:'addBlock',id,block:{kind,name,at:{x,y:0},params}});
 const C=(id,a,b,more={})=>{const [f,o]=a.split('.');const [t,i]=b.split('.');return {edit:'addCable',id,cable:{from:{block:f,port:o},to:i[0]==='='?{block:t,param:i.slice(1)}:{block:t,port:i},...more}}};
 (async()=>{const q=await require('./lib.js')({width:1500,height:860},+process.env.DSF||1);const {p,S,ok}=q;const wait=n=>p.waitForTimeout(n);
