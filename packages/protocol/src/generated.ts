@@ -355,7 +355,12 @@ quantum: number | null,
  * The [`Card::id`] of each sound card that LivePatch leaves to the desktop and
  * other apps. It takes all others for itself.
  */
-leave: Array<string>, };
+leave: Array<string>, 
+/**
+ * The system's default output, which is what the volume keys of a keyboard turn,
+ * is always the Audio In that plays.
+ */
+followSound: boolean, };
 
 /**
  * A key that works in every app. There are none without KDE, and without a scene.

@@ -355,6 +355,34 @@ What was expensive to find:
   card's inputs and outputs for two clocks and resamples all channels of one of
   them: wasted time everywhere, and permanent dropouts on a slow computer.
 - KDE's volume menu hides devices with `node.virtual`, so ours say `false`.
+- **The volume keys follow the sound** (`volume.rs`, the setting `followSound`, on at
+  first). KDE's keys turn the system's default output and nothing else, so that one
+  becomes the Audio In that plays: the one that began last, once it has sounded for 2
+  seconds. When it is silent for 10 seconds while another one plays, that one gets
+  the keys. One that somebody picked by hand keeps them until something begins to play.
+  The level is what arrives at our inputs, divided by the volume of the device, and one
+  that is muted keeps the keys, or nobody could unmute it.
+  - Apps that follow the default output must not move with it. While another device
+    stands in for the one that was picked (`Home`), they are sent to that one with
+    `target.object` in PipeWire's metadata, **by its name and never by its number**.
+    WirePlumber remembers a number for the app for ever, and a name not at all.
+    An app is only sent once it is connected, because WirePlumber says before
+    that where the app was last.
+  - PipeWire 1.6.2 does not always tell a client what is in the metadata for a stream
+    that has just begun (about 1 in 100). Such an app looked as if nobody had sent
+    it anywhere, was sent away, and lost its device for good. So `ask` binds the
+    metadata anew for each new stream, which says all again, before anything is done.
+  - An app that asks for a device by itself needs that too. Once its device is the
+    default, WirePlumber takes this for a wish to follow the default from then on
+    (`linking.follow-default-target`), and the app wandered off with the next change.
+  - `home.json` and the note `put-back-home` give the picked one back after a crash.
+  - Apps with sockets of their own (DAWs) pick the default output by themselves when their
+    driver starts. Without a block that they are plugged into, they get the one that plays.
+- **Apps find their device again after a restart of the core.** One that plays on
+  meanwhile still has the number of the device that is gone, so it fell back to the
+  default output. `call_back` knows the old numbers from `devices.json` in the runtime
+  folder. It waits until the new device is connected: WirePlumber forgets where an app
+  belongs when it is sent to a device that it has not heard of yet (1 in 36 restarts).
 - A card in a split ALSA profile (HiFi) has a whole device beside many small ones.
   Playing into the whole one goes past the volume set on the small one, so it can
   suddenly be louder. LivePatch always plays into the whole one.
@@ -786,6 +814,9 @@ tested without a DAW: PipeASIO's own `asio_loopback.exe` under Wine sends number
 samples and says whether they come back whole and how late. Give Wine a clean
 environment (`env -i`), and look for a core left over from an aborted test first
 (`pgrep -af livepatch-core`): two at once double the sound and shift channels.
+
+`volume.py` plays and pauses apps and looks who gets the volume keys and where every app
+goes. It needs WirePlumber 0.5, as 0.4 has other rules.
 
 `takeover.py` checks the taking of cards. It needs a kernel with `snd-aloop` and a
 WirePlumber of its own, so run it on a virtual computer. There, compare dropouts
