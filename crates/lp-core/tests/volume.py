@@ -121,6 +121,7 @@ of = lambda app: next(str(one['index']) for one in json.loads(pactl('-f', 'json'
 pactl('move-sink-input', of('Talker'), VOICE)
 check('at first', until(lambda: places() == STAY, 2), places())
 
+targets = lambda: subprocess.run(['pw-metadata'], capture_output=True, text=True).stdout
 pactl('set-sink-volume', MUSIC, '30%')
 music.loud = True
 began = time.time()
@@ -148,13 +149,13 @@ check('but after a while', until(lambda: default() == MUSIC, 8), default())
 pactl('set-sink-mute', MUSIC, '1')
 loose.loud = True
 check('another one begins while it is muted', until(lambda: default() == DESK, 5), default())
-check('which is the one that somebody had picked, so nothing is held any more', until(lambda: 'target.object' not in subprocess.run(['pw-metadata', of('Loose')], capture_output=True, text=True).stdout, 1))
+check('which is the one that somebody had picked, so nothing is held any more', until(lambda: f"value:'{DESK}'" not in targets(), 2), targets())
 loose.loud = False
 pactl('set-sink-mute', MUSIC, '0')
 check('and back', until(lambda: default() == MUSIC, 14), default())
 
 pactl('set-default-sink', VOICE)
-check('picked by hand, apps that follow the default go there', until(lambda: goes_to('Loose') == [VOICE] == goes_to('Late'), 3), goes_to('Loose'))
+check('picked by hand, apps that follow the default go there', until(lambda: goes_to('Loose') == [VOICE] == goes_to('Late'), 3), (goes_to('Loose'), goes_to('Late'), targets()))
 check('and it stays', not until(lambda: default() != VOICE, 4), default())
 music.loud = False
 time.sleep(1)

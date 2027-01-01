@@ -76,6 +76,8 @@ pub enum Event {
     Quantum { forced: bool, value: u32 },
     /// From PipeWire's metadata: which device a stream was sent to.
     Target { stream: u32, key: String, value: Option<String> },
+    /// PipeWire has done all that it was told before the `sync` with this number.
+    Done(i32),
     /// What a stream of an app says about it. `aim`: the device that it asks for itself.
     Stream { id: u32, program: Option<Program>, aim: Option<String> },
     /// The loudest channel of a device of ours, as somebody has set it. 0 when muted.
@@ -365,6 +367,8 @@ struct Stream {
     plays: bool,
     /// The device that it asks for itself, if it does, once that is known.
     aim: Option<Option<String>>,
+    /// It is certain that `targets` has it if it was sent somewhere.
+    known: bool,
 }
 
 /// Everything in here is gone from PipeWire when this is dropped.
@@ -416,11 +420,15 @@ pub struct Audio {
     /// The same from before a restart, until it is known whether it still holds.
     was_home: Option<Home>,
     picked: bool,
+    /// The default output that we chose was not said again yet.
+    unsaid: bool,
+    /// Asked anew where these streams were sent, and the number of the `sync` after it.
+    asked: Option<(i32, Vec<u32>)>,
     /// Our devices by their numbers in PipeWire, and those of the core before us.
     numbers: BTreeMap<String, String>,
     old_numbers: BTreeMap<String, String>,
     // The rest goes in this order.
-    metadata: BTreeMap<u32, (pw::metadata::MetadataListener, pw::metadata::Metadata)>,
+    metadata: BTreeMap<u32, (pw::metadata::MetadataListener, pw::metadata::Metadata, GlobalObject<PropertiesBox>)>,
     filter: Option<Filter>,
     sound: Sound,
     tell: Tell,
@@ -454,8 +462,14 @@ impl Audio {
         let core = context.connect_rc(None)?;
         let registry = core.get_registry_rc()?;
         let on_error = tell.clone();
+        let on_done = tell.clone();
         let core_listener = core
             .add_listener_local()
+            .done(move |id, seq| {
+                if id == pw::core::PW_ID_CORE {
+                    on_done(Event::Done(seq.seq()));
+                }
+            })
             .error(move |id, _, result, message| {
                 // Errors of single objects arrive at their own listeners.
                 if id == pw::core::PW_ID_CORE && result == -EPIPE {
@@ -502,6 +516,8 @@ impl Audio {
             home: Home::default(),
             was_home: Some(home).filter(Home::is_away),
             picked: false,
+            unsaid: false,
+            asked: None,
             numbers: BTreeMap::new(),
             old_numbers: numbers_file().and_then(|file| files::load(&file)).unwrap_or_default(),
             lines,
@@ -548,7 +564,9 @@ impl Audio {
         match event {
             Event::Global(global) => return self.global(global),
             Event::Gone(id) => {
-                self.metadata.remove(&id);
+                if self.metadata.remove(&id).is_some() {
+                    (self.unsaid, self.asked) = (false, None);
+                }
                 self.targets.retain(|(stream, _), _| *stream != id);
                 self.apps.remove(&id);
                 self.streams.remove(&id);
@@ -613,6 +631,15 @@ impl Audio {
                 self.devices.values_mut().filter(|d| d.made.number == number).for_each(|d| d.volume = volume);
                 return false;
             }
+            Event::Done(seq) => {
+                if let Some((_, streams)) = self.asked.take_if(|(asked, _)| *asked == seq) {
+                    for (_, stream) in self.streams.iter_mut().filter(|(id, _)| streams.contains(id)) {
+                        stream.known = true;
+                    }
+                    self.hold();
+                }
+                return false;
+            }
             Event::Running(_) => {}
             Event::Failed(_) | Event::Disconnected(_) => return false,
         }
@@ -647,27 +674,7 @@ impl Audio {
                 self.set_clock(Clock::from(&self.settings));
                 return false;
             }
-            let tell = self.tell.clone();
-            let listener = metadata
-                .add_listener_local()
-                .property(move |stream, key, _, value| {
-                    if let Some(key @ ("target.object" | "target.node")) = key {
-                        tell(Event::Target { stream, key: key.into(), value: value.map(Into::into) });
-                    }
-                    let (direction, chosen) = match key {
-                        Some("default.audio.source") => (DeviceDirection::Input, false),
-                        Some("default.audio.sink") => (DeviceDirection::Output, false),
-                        Some("default.configured.audio.source") => (DeviceDirection::Input, true),
-                        Some("default.configured.audio.sink") => (DeviceDirection::Output, true),
-                        _ => return 0,
-                    };
-                    let value: Option<serde_json::Value> = value.and_then(|v| serde_json::from_str(v).ok());
-                    let name = value.as_ref().and_then(|v| v.get("name")?.as_str()).unwrap_or_default();
-                    tell(Event::Default { direction, chosen, name: name.into() });
-                    0
-                })
-                .register();
-            self.metadata.insert(id, (listener, metadata));
+            self.listen_to_metadata(global, metadata);
             return false;
         }
         if global.type_ == ObjectType::Client {
@@ -710,6 +717,31 @@ impl Audio {
         true
     }
 
+    /// PipeWire says all that is in there first, and then what changes.
+    fn listen_to_metadata(&mut self, global: GlobalObject<PropertiesBox>, metadata: pw::metadata::Metadata) {
+        let tell = self.tell.clone();
+        let listener = metadata
+            .add_listener_local()
+            .property(move |stream, key, _, value| {
+                if let Some(key @ ("target.object" | "target.node")) = key {
+                    tell(Event::Target { stream, key: key.into(), value: value.map(Into::into) });
+                }
+                let (direction, chosen) = match key {
+                    Some("default.audio.source") => (DeviceDirection::Input, false),
+                    Some("default.audio.sink") => (DeviceDirection::Output, false),
+                    Some("default.configured.audio.source") => (DeviceDirection::Input, true),
+                    Some("default.configured.audio.sink") => (DeviceDirection::Output, true),
+                    _ => return 0,
+                };
+                let value: Option<serde_json::Value> = value.and_then(|v| serde_json::from_str(v).ok());
+                let name = value.as_ref().and_then(|v| v.get("name")?.as_str()).unwrap_or_default();
+                tell(Event::Default { direction, chosen, name: name.into() });
+                0
+            })
+            .register();
+        self.metadata.insert(global.id, (listener, metadata, global));
+    }
+
     /// The registry does not say which program a stream is from. The stream does.
     fn listen_to_stream(&mut self, global: &GlobalObject<PropertiesBox>) {
         let class = global.props.as_ref().and_then(|p| p.get("media.class"));
@@ -726,7 +758,7 @@ impl Audio {
                 tell(Event::Stream { id, program: program(records, |key| props.get(key)), aim });
             })
             .register();
-        self.streams.insert(id, Stream { _listener: listener, _node: node, program: None, plays: !records, aim: None });
+        self.streams.insert(id, Stream { _listener: listener, _node: node, program: None, plays: !records, aim: None, known: false });
     }
 
     /// The apps that play or record, sorted by name.
@@ -1173,6 +1205,8 @@ impl Audio {
     fn chosen_anew(&mut self, had: &str) {
         let now = self.chosen_output().to_string();
         if now == had {
+            self.unsaid = false;
+            self.hold();
             return;
         }
         let was = self.was_home.take();
@@ -1240,16 +1274,17 @@ impl Audio {
     pub fn go_home(&mut self) {
         if self.home.is_away() && !self.metadata.is_empty() {
             let home = std::mem::take(&mut self.home);
-            self.choose(&home.chosen);
             self.let_loose(&home);
+            self.choose(&home.chosen);
         }
     }
 
     fn choose(&mut self, node: &str) {
-        for (_, metadata) in self.metadata.values() {
+        for (_, metadata, _) in self.metadata.values() {
             choose_output(metadata, node);
         }
         // It is said again by PipeWire, and is no news then.
+        self.unsaid = self.chosen_output() != node;
         self.chosen[DeviceDirection::Output as usize] = node.into();
     }
 
@@ -1261,27 +1296,75 @@ impl Audio {
     /// By the name of the node and not by its number, as everybody else does: the
     /// session manager remembers only numbers for an app. So nobody is sent there
     /// next time, and it shows which ones we have sent.
-    fn hold(&self) {
+    fn hold(&mut self) {
+        let mut connected = BTreeSet::new();
+        connected.extend(self.wires.values().filter_map(|(from, _)| self.ports.get(from)).map(|port| port.node));
+        // Before it is connected, the session manager may still know where it was last.
+        let new = |(id, stream): &(&u32, &Stream)| stream.plays && !stream.known && stream.aim.is_some() && connected.contains(*id);
+        let new: Vec<u32> = self.streams.iter().filter(new).map(|(&id, _)| id).collect();
+        if !new.is_empty() {
+            self.ask(new);
+        }
         if !self.home.is_away() || self.home.node.is_empty() {
             return;
         }
-        for (&id, stream) in self.streams.iter().filter(|(_, stream)| stream.plays) {
-            let Some(aim) = &stream.aim else { continue };
+        let mut sends = Vec::new();
+        for (&id, stream) in self.streams.iter().filter(|(id, stream)| stream.plays && stream.known && connected.contains(id)) {
             // -1 is the default one.
             let sent = |key: &str| self.targets.get(&(id, key.into())).is_some_and(|to| to != "-1");
             if sent("target.object") || sent("target.node") {
                 continue;
             }
-            // Before it is connected, the session manager may still know where it was last.
-            if !self.wires.values().any(|(from, _)| self.ports.get(from).is_some_and(|port| port.node == id)) {
-                continue;
-            }
+            let Some(aim) = &stream.aim else { continue };
             let to = match aim {
                 Some(aim) => self.nodes.values().find(|p| p.get("object.serial") == Some(aim)).and_then(|p| p.get("node.name")).unwrap_or(aim),
                 None => &self.home.node,
             };
-            self.send(id, Some(to));
+            sends.push((id, to.to_string()));
         }
+        sends.into_iter().for_each(|(id, to)| self.send(id, Some(&to)));
+    }
+
+    /// Asks anew where all streams were sent. PipeWire (1.6.2) sometimes does not say
+    /// it for one that has just begun, about 1 in 100. That one would be sent away
+    /// from the device that somebody had given it, and the session manager forgets
+    /// that device.
+    fn ask(&mut self, streams: Vec<u32>) {
+        // What we chose last could be missing in the answer.
+        if self.asked.is_some() || self.unsaid {
+            return;
+        }
+        for (_, _, global) in std::mem::take(&mut self.metadata).into_values() {
+            if let Ok(metadata) = self.registry.bind::<pw::metadata::Metadata, _>(&global) {
+                self.listen_to_metadata(global, metadata);
+            }
+        }
+        self.asked = self.core.sync(0).ok().map(|seq| (seq.seq(), streams));
+    }
+
+    /// Nothing may be chosen now, because what was chosen before is still to be said.
+    pub fn is_asking(&self) -> bool {
+        self.asked.is_some()
+    }
+
+    fn let_loose(&mut self, home: &Home) {
+        let asks = |stream: &u32| self.streams.get(stream).is_some_and(|stream| matches!(stream.aim, Some(Some(_))));
+        let ours = |to: &str| to == home.node || to.starts_with(OWN);
+        let sent = self.targets.iter().filter(|((stream, key), to)| key == "target.object" && !asks(stream) && ours(to));
+        let sent: Vec<u32> = sent.map(|((stream, _), _)| *stream).collect();
+        sent.into_iter().for_each(|stream| self.send(stream, None));
+    }
+
+    fn send(&mut self, stream: u32, to: Option<&str>) {
+        for (_, metadata, _) in self.metadata.values() {
+            metadata.set_property(stream, "target.object", to.map(|_| "Spa:String"), to);
+        }
+        // PipeWire does not always say it again.
+        let key = (stream, "target.object".to_string());
+        match to {
+            Some(to) => self.targets.insert(key, to.into()),
+            None => self.targets.remove(&key),
+        };
     }
 
     /// An app that was sent to one of our devices, and played on while we restarted,
@@ -1299,7 +1382,7 @@ impl Audio {
                 && self.ready()
                 && self.is_connected(id)
             {
-                for (_, metadata) in self.metadata.values() {
+                for (_, metadata, _) in self.metadata.values() {
                     metadata.set_property(*stream, key, Some("Spa:Id"), Some(new));
                 }
             }
@@ -1309,21 +1392,6 @@ impl Audio {
             if let Some(Err(error)) = numbers_file().map(|file| files::save(&file, &self.numbers)) {
                 eprintln!("The numbers of the devices could not be saved: {error}");
             }
-        }
-    }
-
-    fn let_loose(&self, home: &Home) {
-        for ((stream, key), to) in &self.targets {
-            let asks = self.streams.get(stream).is_some_and(|stream| matches!(stream.aim, Some(Some(_))));
-            if key == "target.object" && !asks && (*to == home.node || to.starts_with(OWN)) {
-                self.send(*stream, None);
-            }
-        }
-    }
-
-    fn send(&self, stream: u32, to: Option<&str>) {
-        for (_, metadata) in self.metadata.values() {
-            metadata.set_property(stream, "target.object", to.map(|_| "Spa:String"), to);
         }
     }
 
@@ -1347,7 +1415,7 @@ impl Audio {
                 }
             }
         }
-        for (_, metadata) in self.metadata.values() {
+        for (_, metadata, _) in self.metadata.values() {
             for (stream, key, value) in &moves {
                 metadata.set_property(*stream, key, Some("Spa:Id"), Some(value));
             }

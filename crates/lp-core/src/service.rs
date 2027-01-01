@@ -600,6 +600,9 @@ impl Service {
     /// Makes the Audio In that plays the system's default output.
     fn follow_sound(&mut self) {
         let Some(audio) = &mut self.audio else { return };
+        if audio.is_asking() {
+            return self.listen.within(volume::EVERY);
+        }
         let on = self.settings.follow_sound;
         self.meter.listen(on);
         let mut sounds: BTreeMap<String, Sounds> = BTreeMap::new();
