@@ -37,6 +37,7 @@ export { BODIES } from './bodies.ts';
 export { fresh } from './blocks.ts';
 export { el } from './chrome.ts';
 export type { Preset } from './workspaces.ts';
+export { isPoint } from './modulation.ts';
 export { PRESETS } from './presets.ts';
 export { onRack, setRack } from './rack.ts';
 export { isPortal } from './unit.ts';
@@ -76,7 +77,7 @@ type Hand =
   | { type: 'value'; piece: string; action: Extract<Action, { does: 'param' }>; control: string; travel: number; reach: number; long: number; last: Point; was: Edit[] }
   /** A place on a screen. `x` and `y` are where it would be without an end to its way, as in `Grip.at`. `reach` is the
       height of the hand, which differs from `y` close to 0. */
-  | { type: 'grip'; piece: string; held: Hold; x: number; y: number; reach: number; last: Point; was: Edit[] }
+  | { type: 'grip'; piece: string; held: Hold; x: number; y: number; reach: number; last: Point; was: Edit[]; /** Of one that is drawn on: where the hand was, see `Hold.draws`. */ path: [number, number][] }
   /** How far CV moves a control, set at the control itself. `reach` is the height of the hand, as 0 to 1. */
   | { type: 'sway'; piece: string; control: string; id: string; amount: number; reach: number; last: Point; was: Edit[] }
   /** Plays on a Keyboard, also from one key to the next. */
@@ -1109,7 +1110,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const grip = hand?.type === 'grip' ? { piece: hand.piece, id: hand.held.id } : !hand && hover?.on === 'grip' ? { piece: hover.piece.id, id: hover.id } : null;
     const on = grip && list.find((q) => q.id === grip.piece);
     const held = on && on.grips?.find((g) => g.id === grip.id);
-    if (held) {
+    if (held && !held.draws) {
       const [x, y] = spotOf(held);
       all.push({ kind: 'ring', x: on.x + x - 6.5, y: on.y + y - 6.5 - up(on, x, y), w: 13, h: 13, r: 6.5, color: WHITE, line: 0.8 });
     }
@@ -2404,6 +2405,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const d = Math.min(Math.hypot(dx, dy), g.grip.line && low + up(q, gx, gy) > g.y && low + up(q, gx, gy) < g.y + g.h ? (typeof g.grip.line !== 'number' ? dx + 4 : dx < g.grip.line ? 4 + dx / 100 : Infinity) : Infinity);
         if (d < far) [grip, far] = [g, d];
       }
+      grip ??= (q.grips ?? []).find((g) => g.draws && x > g.x && x < g.x + g.w && low + up(q, x, low) > g.y && low + up(q, x, low) < g.y + g.h) ?? null;
       if (grip) return { on: 'grip', piece: q, id: grip.id };
       // What hangs over a face is in front of it, and so is what lies before its side.
       const before = !shut && (low < 0 || low > q.h);
@@ -2458,6 +2460,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** Where a grip is seen on its piece. */
   const spotOf = ({ x, y, w, h, grip: { at } }: Hold): [number, number] => [x + Math.max(0, Math.min(1, at[0])) * w, y + (1 - Math.max(0, Math.min(1, at[1]))) * h];
+  /** A hand that draws on a screen is here now. */
+  function draws(h: Extract<Hand, { type: 'grip' }>, at: Point, straight: boolean): void {
+    const p = list.find((q) => q.id === h.piece);
+    if (!p || !h.held.draws) return;
+    const { x, y, w, h: tall } = h.held;
+    h.path.push([(at.x - p.x - x) / w, 1 - (at.y - p.y - y + up(p, x + w / 2, y + tall / 2)) / tall]);
+    mirror.hold(h.held.draws(h.path, straight));
+  }
   const holdOf = (u: { piece: Piece; id: string }) => list.find((q) => q.id === u.piece.id)?.grips?.find((g) => g.id === u.id);
   /** How far a place is from a line. */
   const off = (path: Path, p: Point): number => {
@@ -2544,7 +2554,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const held = holdOf(u);
       held?.pick?.();
       if (held?.pick) touch('gear', 'words');
-      if (held) hand = { type: 'grip', piece: u.piece.id, held, x: held.grip.at[0], y: held.grip.at[1], reach: held.grip.zero ? freed(held.grip.at[1], held.grip.zero(held.grip.at[0]), notch(held.h * view.scale)) : held.grip.at[1], last: mouse, was: held.now() };
+      if (held) hand = { type: 'grip', piece: u.piece.id, held, x: held.grip.at[0], y: held.grip.at[1], reach: held.grip.zero ? freed(held.grip.at[1], held.grip.zero(held.grip.at[0]), notch(held.h * view.scale)) : held.grip.at[1], last: mouse, was: held.now(), path: [] };
+      if (hand?.type === 'grip' && held?.draws) draws(hand, at, false);
     } else if (u.on === 'control') {
       const c = control(u);
       const action = u.piece.actions.get(u.id);
@@ -2581,7 +2592,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!pressed) {
       const u = under(at, e.shiftKey);
       const type = u?.on === 'control' ? control(u)?.type : null;
-      canvas.style.cursor = !u ? 'default' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? (!e.shiftKey && playsAt(u.piece, at) ? 'pointer' : 'move') : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
+      canvas.style.cursor = !u ? 'default' : u.on === 'grip' && holdOf(u)?.draws ? 'crosshair' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? (!e.shiftKey && playsAt(u.piece, at) ? 'pointer' : 'move') : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
       if (!same(u, hover)) {
         hover = u;
         touch('marks', 'words');
@@ -2654,6 +2665,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       Object.assign(hand, { reach, amount: travel * 2 - 1 });
       hand.last = mouse;
       mirror.hold([{ edit: 'setAmount', id: hand.id, amount: Math.round(hand.amount * 1000) / 1000 }]);
+    } else if (hand.type === 'grip' && hand.held.draws) {
+      draws(hand, at, e.shiftKey);
     } else if (hand.type === 'grip') {
       const { held, last } = hand;
       const long = held.h * view.scale;
@@ -2778,7 +2791,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       rack = onRack();
     }
     else if (h?.type === 'cable') void plugIn(h);
-    if (h?.type === 'value' || (h && (h.type === 'grip' || h.type === 'sway') && moved)) void mirror.release();
+    if (h?.type === 'value' || (h?.type === 'grip' && h.held.draws) || (h && (h.type === 'grip' || h.type === 'sway') && moved)) void mirror.release();
     give(null);
     shelf.aim(undefined);
     hover = null;
@@ -3140,7 +3153,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     else if (u?.on === 'grip') {
       const held = holdOf(u);
       // Back to the usual, as with a knob.
-      if (held) void mirror.edit(held.twice?.() ?? held.now().map((q) => (q.edit === 'setParam' ? { ...q, value: null } : q)));
+      // What the two clicks drew has to be let go of first.
+      if (held) void mirror.release().then(() => mirror.edit(held.twice?.() ?? held.now().map((q) => (q.edit === 'setParam' ? { ...q, value: null } : q))));
     } else if (u?.on === 'control') {
       const action = u.piece.actions.get(u.id);
       const type = control(u)?.type;

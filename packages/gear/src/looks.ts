@@ -61,6 +61,10 @@ export const LOOKS = {
   mint: { body: '#8ed9bd', metal: false, ink: DARK, soft: rgb('#17453a'), knob: 'black', cable: rgb('#a2f2d5') },
   olive: { body: '#6a6c22', metal: true, ink: WHITE, soft: rgb('#eef0c8'), knob: 'black', cable: rgb('#d8dc62') },
   navy: { body: '#24406e', metal: true, ink: WHITE, soft: rgb('#c5d8f7'), knob: 'black', cable: rgb('#7fb4ff') },
+  petrol: { body: '#0f5c73', metal: true, ink: WHITE, soft: rgb('#bfe6f2'), knob: 'black', cable: rgb('#3fc4ea') },
+  blush: { body: '#ee9fb4', metal: false, ink: DARK, soft: rgb('#5a2434'), knob: 'black', cable: rgb('#ff6a9a') },
+  plum: { body: '#5d2468', metal: true, ink: WHITE, soft: rgb('#efd0f6'), knob: 'black', cable: rgb('#e07cf5') },
+  sage: { body: '#86d9b4', metal: false, ink: DARK, soft: rgb('#14493a'), knob: 'black', cable: rgb('#7ff0c0') },
   // Panels after real modules. All are pale, so their cables tell them apart.
   maths: { body: '#dfe0dd', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ffd34a') },
   sto: { body: '#d3d5d4', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ff9f5a') },

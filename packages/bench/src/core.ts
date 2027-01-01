@@ -240,8 +240,11 @@ export class Mirror {
     if (!held) return;
     while (held.busy) await new Promise((go) => setTimeout(go, 5));
     if (this.held === held) this.held = null;
-    if (held.undo) {
-      this.undos.push(held.undo);
+    // Two can wait for the same hand.
+    const { undo } = held;
+    held.undo = null;
+    if (undo) {
+      this.undos.push(undo);
       this.redos = [];
     }
   }

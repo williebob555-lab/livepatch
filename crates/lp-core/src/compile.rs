@@ -344,7 +344,7 @@ pub fn tap(block: &str, path: &str) -> String {
 
 /// The kinds besides those with a place in a mixer that say something about
 /// their work.
-const SAYS: [&str; 11] = [KEYBOARD, SEQUENCER, LOGIC, KEYPAD, DISPLAY, "maths", "plaits", "clouds", "pamela", "follower", "beat"];
+const SAYS: [&str; 12] = [KEYBOARD, SEQUENCER, LOGIC, KEYPAD, DISPLAY, "maths", "plaits", "clouds", "pamela", "follower", "beat", "quantizer"];
 
 /// Every effect that can say something about its work, with its node.
 pub fn readings(patch: &Patch, kinds: &Kinds) -> Vec<(Reading, String)> {

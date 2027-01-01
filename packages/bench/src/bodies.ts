@@ -7,6 +7,7 @@ import { rgb } from '@livepatch/gear';
 import { fitted, foot, glass, gripsOf, heading, key, KINDS, knob, lookOf, part, pedal as effect, sides, valueOf, word, type Piece } from './gear.ts';
 import { buildKeypad } from './logic.ts';
 import { buildKeyboard } from './piano.ts';
+import { buildChance, buildCurves, buildDice, buildQuantizer, buildXy } from './modulation.ts';
 import { buildParametric } from './parametric.ts';
 import { rings, type Box } from './screens.ts';
 import { buildSampler } from './sampler.ts';
@@ -190,5 +191,6 @@ export const BODIES: Record<string, Body[]> = {
   keyboard: [module((...all) => buildKeyboard(...all)), pedal((...all) => buildKeyboard(...all, true))],
   keypad: [module((...all) => buildKeypad(...all)), pedal((...all) => buildKeypad(...all, true))],
   sampler: [module((...all) => buildSampler(...all)), pedal((...all) => buildSampler(...all, true))],
+  ...Object.fromEntries(Object.entries({ curves: buildCurves, chance: buildChance, dice: buildDice, quantizer: buildQuantizer, xy: buildXy }).map(([kind, build]) => [kind, [module((...all) => build(...all)), pedal((...all) => build(...all, true))]])),
   sequencer: [module((...all) => buildSequencer(...all)), pedal((...all) => buildSequencer(...all, true))],
 };
