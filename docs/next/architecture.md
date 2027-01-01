@@ -448,7 +448,7 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   takes messages from the file that `LIVEPATCH_SIMULATE_MIDI` names. It also tests
   copying, cutting and duplicating.
 - A block let go with its middle on a cable goes into it (`packages/bench/src/insert.ts`,
-  `tests/insert.js`). It needs an unused way through: `in` or `gate` to `out`, or the
+  `tests/insert.js`). It needs an unused way through: `in`, `in2`, `a`, `b` or `gate` to `out` or `sum`, or the
   first portals of a custom block, with the same kind of signal as the cable. A reset or
   pitch input is no way through. The amount and limits of a CV cable stay on the half
   that ends at the control. While a block is carried out of the Library no cable is laid
