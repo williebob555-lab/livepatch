@@ -10,6 +10,7 @@ import { buildKeyboard } from './piano.ts';
 import { buildChance, buildCurves, buildDice, buildQuantizer, buildXy } from './modulation.ts';
 import { buildParametric } from './parametric.ts';
 import { rings, type Box } from './screens.ts';
+import { buildSampler } from './sampler.ts';
 import { buildSequencer } from './sequencer.ts';
 import { buildModule, PANELS } from './synth.ts';
 import { buildTracker } from './tracker.ts';
@@ -189,6 +190,7 @@ export const BODIES: Record<string, Body[]> = {
   ...Object.fromEntries(['midi-in', 'oscillator', 'filter', 'envelope', 'vca', 'lfo', 'noise', 'sample-hold', 'math', 'logic', 'display', 'follower', 'beat'].map((kind) => [kind, [rack, stomp]])),
   keyboard: [module((...all) => buildKeyboard(...all)), pedal((...all) => buildKeyboard(...all, true))],
   keypad: [module((...all) => buildKeypad(...all)), pedal((...all) => buildKeypad(...all, true))],
+  sampler: [module((...all) => buildSampler(...all)), pedal((...all) => buildSampler(...all, true))],
   ...Object.fromEntries(Object.entries({ curves: buildCurves, chance: buildChance, dice: buildDice, quantizer: buildQuantizer, xy: buildXy }).map(([kind, build]) => [kind, [module((...all) => build(...all)), pedal((...all) => build(...all, true))]])),
   sequencer: [module((...all) => buildSequencer(...all)), pedal((...all) => buildSequencer(...all, true))],
 };

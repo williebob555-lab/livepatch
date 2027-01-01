@@ -10,13 +10,14 @@ import { buildMixer, mixerSettings } from './mixer.ts';
 import { POD_GO } from './pod-go.ts';
 import { SCREENS, screenOf, VOWELS, type Box, type Grip, type Screen } from './screens.ts';
 import { bodyOf } from './bodies.ts';
-import { SLOPES, TYPES, type Screen as Curve } from './parametric.ts';
+import { SLOPES, TYPES } from './parametric.ts';
 import { buildClouds, buildMaths, buildPamela, buildPlaits, buildRipples, buildSto, GOALS, MODELS, plaitsSettings, RATES, SCALES, WAVES } from './eurorack.ts';
+import { CUTS, MODES, samplerSettings } from './sampler.ts';
 import { GATES } from './logic.ts';
 import { ANY, ROOTS, type Scene } from './modulation.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { keyboardSettings } from './synth.ts';
-import { VIEWS, type Picture } from './tuner.ts';
+import { VIEWS } from './tuner.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
 import { buildPack, channelsOnAir, WIRELESS } from './wireless.ts';
 
@@ -54,6 +55,7 @@ export const KINDS: Record<string, Kind> = {
   shifter: { title: 'Frequency Shifter', about: 'Moves every tone by the same hertz, up or down', look: 'mint', group: 'Effects', also: 'bode shift hertz ring modulator bell metallic detune barber pole phaser mangle pedal eurorack module' },
   comb: { title: 'Comb', about: 'Rings at one note, like a string or a pipe', look: 'olive', group: 'Effects', also: 'comb filter resonator string pluck karplus strong flanger tune metallic mangle pedal eurorack module' },
   tuner: { title: 'Tuner', about: 'Which note it is, and how far off', look: 'navy', group: 'Effects', also: 'tune tuning pitch note cents hertz strobe needle chromatic guitar bass string a4 440 frequency cv mute pedal eurorack module' },
+  sampler: { title: 'Sampler', about: 'Plays a recording: whole, in slices, or as a cloud', look: 'violet', group: 'Synth', also: 'sample slice chop breakbeat drum loop granular grains cloud texture record wav file stretch one shot pedal eurorack module', settings: (m, id) => samplerSettings(m, id) },
   'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', settings: (m, id) => keyboardSettings(m, id) },
   keyboard: { title: 'Keyboard', about: 'Notes from the mouse or the computer’s keys', look: 'black', group: 'Synth', also: 'piano keys midi play type note button pitch gate cv virtual' },
   oscillator: { title: 'Oscillator', about: 'A tone in four shapes', look: 'yellow', group: 'Synth', also: 'vco osc sine saw pulse square triangle tone sound source' },
@@ -202,11 +204,13 @@ export interface Piece extends Gear {
   wave?: Box & { part: string; block: string; from: number; to: number; color: Rgb };
   /** A picture that goes on by itself, from what the core tells of this block (`Trace`), with lettering. What it draws counts
       from the corner of its box. `past` is from the call before, `time` is in seconds, and `sample` is for a picture of the block. */
-  moving?: Box & { part: string; block: string; sample: number[]; draw(told: Iterable<number> | undefined, time: number, past: unknown): Picture | Curve | Scene };
+  moving?: Box & { part: string; block: string; sample: number[]; draw(told: Iterable<number> | undefined, time: number, past: unknown): Scene };
   /** The places on its screens that a hand can take. */
   grips?: Hold[];
   /** A place where a double click puts something new, from 0 to 1 from the lower left. It is null when there is no room, and `none` says so. */
   adds?: Box & { none: string; at(x: number, y: number): Edit[] | null };
+  /** A place that does something as soon as it is pressed: a key that sounds while it is held, or something else when it is let go. */
+  touches?: Box & { at(x: number): { key: number } | { go(): void } | null };
   /** For a parameter that has no control now: the one that stands for it. */
   stands?(param: string): string;
   /** Where the face lies in the body. */
@@ -343,6 +347,9 @@ export function say(p: Param, value: number): string {
       if (/^(x|y|low|high|point\d+)$/.test(p.id)) return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
       if (p.id === 'offset') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
       if (/^note\d+$/.test(p.id)) return noteName(value);
+      if (p.id === 'mode') return MODES[Math.round(value)] ?? '';
+      if (p.id === 'cut') return CUTS[Math.round(value)] ?? '';
+      if (p.id === 'slice') return String(Math.round(value));
       if (p.id === 'octave') return `${Math.round(value) > 0 ? '+' : ''}${Math.round(value) || 0}`;
       return digits(value);
   }
@@ -517,7 +524,7 @@ function finish(p: Piece): void {
   const line = trace(shape, body.w, body.h);
   Object.assign(p, { w: body.w, h: body.h, face: { x: body.x, y: body.y } });
   if (style.shape) p.outline = line;
-  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.stages ?? []).flat(), ...(p.dot ? [p.dot] : []), ...(p.wave ? [p.wave] : []), ...(p.moving ? [p.moving] : []), ...(p.grips ?? [])];
+  const all = (): { part?: string; x: number; y: number }[] => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.stages ?? []).flat(), ...(p.dot ? [p.dot] : []), ...(p.wave ? [p.wave] : []), ...(p.moving ? [p.moving] : []), ...(p.adds ? [p.adds] : []), ...(p.touches ? [p.touches] : []), ...(p.grips ?? [])];
   for (const q of all()) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
   p.rules = p.rules.map(([a, b, c, d]) => [a + body.x, b + body.y, c + body.x, d + body.y]);
   // Jacks first, because the lettering of the others must stay clear of them.

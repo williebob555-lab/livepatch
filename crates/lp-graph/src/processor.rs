@@ -27,6 +27,10 @@ pub trait Effect: Send + Sync {
     fn trace(&self) -> usize {
         0
     }
+    /// Something of its own that the program around the graph looks after, such as a recording.
+    fn holds(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
     /// Called off the audio thread. All memory is taken here.
     fn build(&self, rate: f32, inputs: &[usize]) -> Box<dyn Processor>;
 }

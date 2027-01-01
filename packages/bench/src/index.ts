@@ -11,7 +11,7 @@ import { amountFor, around as ringOf, controlFor, cvInto, cvJack, cvOf, cvPanel,
 import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
 import { caught, freed, notch, twoWay } from './detent.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
-import { hasRows, isHardware, KINDS, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Hold, type Piece } from './gear.ts';
+import { hasRows, isHardware, KINDS, knows, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Hold, type Piece } from './gear.ts';
 import { carry as overNetwork, channelsIn, combine, isApp, MOST_INPUTS, pull, single, strands, trunkOf, type Some } from './inputs.ts';
 import { bind, bindingsOf, learnPanel, type Hear } from './learn.ts';
 import { disarm, mixerMenu } from './mixer.ts';
@@ -20,6 +20,7 @@ import { put, takes } from './modules.ts';
 import { freePlace, onRack, openRow, rackPlace, type Lump } from './rack.ts';
 import { carries, extract, insert, reachOf, throughOf, type Through } from './insert.ts';
 import { besides, fan, place as onPath, tapsOf, without, type Tap, type Taps } from './share.ts';
+import { fill, nameOfSample, readSound, SAMPLER } from './sampler.ts';
 import { scenesOf } from './scenes.ts';
 import { typed } from './typed.ts';
 import { Motors } from './motors.ts';
@@ -2035,7 +2036,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     void mirror.finish(pulled?.lifted, [...packs.map((id): Edit => ({ edit: 'removeCable', id })), ...[...gone].map((id): Edit => ({ edit: 'removeBlock', id })), ...portals]);
     touch('marks', 'cables');
   }
-  async function add(kind: string, at?: Point): Promise<void> {
+  /** `more` is what the new block has besides what is usual. */
+  async function add(kind: string, at?: Point, more: Partial<Block> = {}): Promise<void> {
     carriedAt = null;
     if (!mirror.up) return chrome.say("LivePatch's sound is off, so nothing can be added.");
     if (kind === WIRELESS) return addPack(at && bench(at));
@@ -2050,7 +2052,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       return;
     }
     const id = newId('b');
-    const block = fresh(mirror, kind, id);
+    const block = { ...fresh(mirror, kind, id), ...more };
     const unit = unitAt(mirror, floor.id);
     if (isPortal(kind) && !unit) return chrome.say('A portal is the inside of a jack. Go into a custom block first.');
     if (isPortal(kind)) {
@@ -2536,7 +2538,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (e.button !== 0 && e.shiftKey) hand = { type: 'tilt', last: mouse, button: e.button };
     else if (e.button !== 0 || (!u && e.pointerType === 'touch')) hand = { type: 'pan', last: mouse, button: e.button };
     else if (!u) hand = { type: 'box', from: at, to: at, before: new Set(e.shiftKey ? chosen().map((p) => p.id) : []) };
-    else if (u.on === 'gear') {
+    else if (u.on === 'gear' && !e.shiftKey && playsAt(u.piece, at)) {
+      const does = playsAt(u.piece, at)!;
+      if ('key' in does) {
+        hand = { type: 'keys', piece: u.piece.id };
+        hands.press('mouse', u.piece.blocks[0]!, does.key, 100);
+      } else hand = { type: 'press', go: does.go };
+    } else if (u.on === 'gear') {
       const { piece } = u;
       // A module on a jack goes where its block goes.
       const rest = many.has(piece.id) && !isPack(piece) ? chosen().filter((q) => q.id !== piece.id && !(isPack(q) && q.pack!.way)) : [];
@@ -2584,7 +2592,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!pressed) {
       const u = under(at, e.shiftKey);
       const type = u?.on === 'control' ? control(u)?.type : null;
-      canvas.style.cursor = !u ? 'default' : u.on === 'grip' && holdOf(u)?.draws ? 'crosshair' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? 'move' : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
+      canvas.style.cursor = !u ? 'default' : u.on === 'grip' && holdOf(u)?.draws ? 'crosshair' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? (!e.shiftKey && playsAt(u.piece, at) ? 'pointer' : 'move') : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
       if (!same(u, hover)) {
         hover = u;
         touch('marks', 'words');
@@ -3168,6 +3176,30 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const [left, top] = [(at.x - p.x - x) / w, (at.y - p.y - y + up(p, x + w / 2, y + h / 2)) / h];
     return left < 0 || left > 1 || top < 0 || top > 1 ? null : () => p.adds!.at(left, 1 - top);
   }
+  /** What a press there does, if it is such a place. */
+  function playsAt(p: Piece, at: Point): { key: number } | { go(): void } | null {
+    if (!p.touches) return null;
+    const { x, y, w, h } = p.touches;
+    const [left, top] = [(at.x - p.x - x) / w, (at.y - p.y - y + up(p, x + w / 2, y + h / 2)) / h];
+    return left < 0 || left > 1 || top < 0 || top > 1 ? null : p.touches.at(left);
+  }
+  // A sound file goes into the Sampler that it is dropped on, or into a new one.
+  on('dragover', (e) => {
+    if (!e.dataTransfer?.types.includes('Files') || !knows(mirror, SAMPLER)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  on('drop', (e) => {
+    const file = e.dataTransfer?.files[0];
+    if (!file || !knows(mirror, SAMPLER)) return;
+    e.preventDefault();
+    const place = { x: e.clientX, y: e.clientY };
+    const at = bench(here(e));
+    survey();
+    const into = list.findLast((q) => q.kind === SAMPLER && at.x > q.x && at.x < q.x + q.w && at.y > q.y && at.y < q.y + q.h);
+    if (into) void fill(mirror, into.blocks[0]!, file);
+    else void readSound(mirror, file).then((sample) => void (sample && add(SAMPLER, onCanvas(place), { name: unused(mirror, nameOfSample(sample)), config: { sample } })));
+  });
   let settling: ReturnType<typeof setTimeout> | undefined;
   function endWheel(): void {
     if (settling === undefined) return;

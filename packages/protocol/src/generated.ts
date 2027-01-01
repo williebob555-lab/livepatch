@@ -3,7 +3,7 @@
 
 export const PROTOCOL = 3;
 
-export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, cards: Array<Card>, apps: Array<Device>, programs: Array<Program>, shortcuts: Array<Shortcut>, keyboards: Array<Keyboard>, saved: Array<SavedWorkspace>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "opened", patch: Patch, leftOut: Array<string>, picture: string | null, } | { "answer": "done" };
+export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, cards: Array<Card>, apps: Array<Device>, programs: Array<Program>, shortcuts: Array<Shortcut>, keyboards: Array<Keyboard>, saved: Array<SavedWorkspace>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "opened", patch: Patch, leftOut: Array<string>, picture: string | null, } | { "answer": "sampled", sample: string, } | { "answer": "done" };
 
 /**
  * A knob, key or pad of a MIDI controller that turns a parameter. A key or pad
@@ -427,6 +427,11 @@ export type Target = Jack | { block: string, param: string, } | Loose;
  * sample in each of `count - 3` equal parts of its loop. The 3 are what it does (0 empty,
  * 1 stopped, 2 playing, 3 recording the loop, 4 adding to it), where it is in the loop, from 0 to
  * 1, and how many seconds the loop has.
+ *
+ * A sampler has what it does (0 empty, 1 ready, 2 recording, 3 reading its file, 4 its
+ * file is missing), seconds, and how many slices there are. Then where each of 64 slices
+ * begins, as a share of the recording. Then 32 pairs for what sounds: a place, or -1, and
+ * for a grain its side from -1 to 1, for a whole voice 2. The rest is the picture.
  */
 export type Trace = { block: string, count: number, };
 

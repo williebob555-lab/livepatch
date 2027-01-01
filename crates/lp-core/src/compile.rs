@@ -1,8 +1,9 @@
 //! From the patch to what the graph computes and which devices it needs.
 
 use crate::document::{find_param, path};
-use crate::blocks::{display::DISPLAY, keypad::KEYPAD, logic::LOGIC, sequencer::SEQUENCER};
+use crate::blocks::{display::DISPLAY, keypad::KEYPAD, logic::LOGIC, sampler::SAMPLER, sequencer::SEQUENCER};
 use crate::names::Names;
+use crate::samples::Held;
 use crate::kinds::{APP_IN, APP_OUT, GROUP, HARDWARE_IN, HARDWARE_OUT, Kinds, group_jack};
 use crate::midi::{KEYBOARD, KEYBOARD_PORTS, MIDI_IN, MIDI_JACK, keyboard_of, port_of};
 use lp_graph::{Edge, Effect, End, Io, Node, Processor, Sway, Values, What, Wiring};
@@ -48,6 +49,13 @@ pub struct Effects {
 impl Default for Effects {
     fn default() -> Self {
         Self { used: HashMap::new(), through: Arc::new(Through { midi: false }), through_midi: Arc::new(Through { midi: true }) }
+    }
+}
+
+impl Effects {
+    /// What the sampler with this id has in it.
+    pub fn held(&self, id: &str, block: &Block) -> Option<&Held> {
+        self.used.get(&main_node(id, block))?.holds()?.downcast_ref()
     }
 }
 
@@ -131,7 +139,7 @@ pub fn compile(
             wiring.nodes.insert(from.clone(), Node { what: What::MidiIn { port }, params: vec![] });
             wiring.edges.insert(format!("keys of {id}"), Edge { from: (from, 0), to: End::Midi(main.clone(), 0), may_lag: false });
         };
-        if block.kind == KEYBOARD || block.kind == KEYPAD {
+        if [KEYBOARD, KEYPAD, SAMPLER].contains(&block.kind.as_str()) {
             listens(port_of(id), format!("{id} keys"));
         }
         let cabled = |c: &Cable| matches!(&c.to, Target::Jack(jack) if jack.block == *id && jack.port == MIDI_JACK) && c.from.jack().is_some();
