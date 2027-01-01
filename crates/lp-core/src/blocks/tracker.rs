@@ -81,8 +81,9 @@ const LEVEL_SECONDS: f32 = 0.03;
 /// How far beyond the middle between two notes a snapped pitch stays, in semitones.
 const STICKS: f32 = 0.62;
 
-/// For the screen: the pitch in hertz, whether the gate is open, the level, and where the gate opens.
-const TOLD: usize = 4;
+/// For the screen: the pitch in hertz, whether the gate is open, the level, and where the gate opens, and what goes out
+/// as pitch, which can be snapped or on its way.
+const TOLD: usize = 5;
 
 impl KindOf for Tracker {
     fn kind(&self) -> Kind {
@@ -440,7 +441,7 @@ impl Processor for Tracking {
     }
 
     fn trace(&self, to: &[AtomicF32]) {
-        for (to, now) in to.iter().zip([self.hertz, f32::from(self.open), self.now, self.threshold]) {
+        for (to, now) in to.iter().zip([self.hertz, f32::from(self.open), self.now, self.threshold, self.pitch]) {
             to.store(now);
         }
     }
