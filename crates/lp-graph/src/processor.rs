@@ -36,7 +36,7 @@ pub trait Processor: Send {
     fn process(&mut self, io: &mut Io, values: &Values);
 
     /// True when the first output is the same as the first input at these
-    /// values, and MIDI passes unchanged too. The graph then stops calling
+    /// values, MIDI passes unchanged too, and every other output is silent. The graph then stops calling
     /// `process` until that changes, and calls `reset` before it starts again.
     fn is_neutral(&self, _values: &Values) -> bool {
         false

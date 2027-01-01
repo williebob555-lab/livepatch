@@ -552,6 +552,11 @@ export function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string):
   const middle = app ? 60 : 140;
   for (const port of kind?.ports ?? []) {
     const out = port.direction === 'out';
+    // What it has besides the way of the sound stands below that.
+    if (port.signal !== 'audio') {
+      sides(p, id, kind, [[port.id, middle + 40]], 32);
+      continue;
+    }
     p.sockets.push(socket(`${id}:${port.id}`, out ? p.w : 0, middle, out ? 1 : -1, 0, out));
     const [jack, usual] = out ? ['jack out', 'OUT'] : ['jack in', 'IN'];
     p.names.set(`label ${jack}`, { block: id, label: { id: jack!, usual: usual! } });
@@ -642,7 +647,9 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
     key(p, id, b, spec, x, ROWS[1]!);
     part(p, spec.id, p.style.labels?.[spec.id] ?? spec.title, [x, ROWS[1]!], [x - PITCH / 2, ROWS[1]! - 20, x + PITCH / 2, ROWS[1]! + 35]);
   });
-  if (on) foot(p, id, b, on, 166, 232);
+  // Below a CV jack it is smaller, so that its lamp does not look like the lamp of that jack.
+  const [y, r] = p.sockets.length > 2 ? [237, 13] : [232, 18];
+  if (on) foot(p, id, b, on, 166, y, r);
   heading(p, id, b.name, title, 14, 236, 122, 22);
   // What kind it is, clear of the values above.
   for (const w of p.words) if (w.part === 'name' && w.y < 220) w.y = 219;
