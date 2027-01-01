@@ -1,4 +1,4 @@
-import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Settings, type Keyboard, type Shortcut, type Status } from '@livepatch/protocol';
+import { follow, indexLayout, PROTOCOL, type Card, type Catalog, type Core, type Device, type Edit, type Event, type LevelsLayout, type Patch, type Problem, type Program, type Settings, type Keyboard, type Shortcut, type Status } from '@livepatch/protocol';
 import type { Hear } from './learn.ts';
 import { TRAVEL_SECONDS } from './motors.ts';
 
@@ -19,6 +19,8 @@ export class Mirror {
   shortcuts: Shortcut[] = [];
   /** Everything that plays notes. Empty with a core that hears no MIDI yet. */
   keyboards: Keyboard[] = [];
+  /** Apps that have played or recorded since the window is open, and which of them are on a call. Null with an older core. */
+  programs: Program[] | null = null;
   status: Status | null = null;
   settings: Settings = { rate: null, quantum: null, leave: [] };
   up = false;
@@ -26,7 +28,9 @@ export class Mirror {
   private layout: LevelsLayout | null = null;
   /** The channels in each cable. */
   wide = new Map<string, number>();
-  private index = indexLayout({ id: 0, cables: [], meters: [], readings: [], params: [] });
+  private index = indexLayout({ id: 0, cables: [], meters: [], readings: [], params: [], traces: [] });
+  /** The last picture of each block that has one, because there are no new ones while nothing sounds. */
+  private traced = new Map<string, Float32Array>();
   private revision = 0;
   private waiting: { revision: number; go: () => void }[] = [];
   private undos: Edit[][] = [];
@@ -53,7 +57,7 @@ export class Mirror {
       try {
         const w = await this.core.request({ command: 'hello', protocol: PROTOCOL });
         if (w.answer !== 'welcome') return;
-        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, apps: w.apps ?? [], cards: w.cards ?? [], shortcuts: w.shortcuts ?? [], keyboards: w.keyboards ?? [], status: w.status, settings: w.settings, revision: w.revision });
+        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, apps: w.apps ?? [], cards: w.cards ?? [], shortcuts: w.shortcuts ?? [], keyboards: w.keyboards ?? [], programs: w.programs ?? null, status: w.status, settings: w.settings, revision: w.revision });
         this.undos = [];
         this.redos = [];
         this.arrange(w.layout);
@@ -98,6 +102,13 @@ export class Mirror {
     } else if (e.event === 'shortcuts') {
       this.shortcuts = e.shortcuts;
       this.changed('patch');
+    } else if (e.event === 'programs') {
+      // A short sound comes and goes. Only what is new to a list is worth drawing it again.
+      const had = this.programs ?? [];
+      const calling = (list: Program[]) => list.filter((q) => q.calls).map((q) => q.id).join();
+      const gone = had.filter((q) => !e.programs.some((r) => r.id === q.id));
+      this.programs = [...e.programs, ...gone.map((q) => ({ ...q, calls: false }))].sort((a, b) => a.name.localeCompare(b.name));
+      if (this.programs.length !== had.length || calling(this.programs) !== calling(had)) this.changed('patch');
     } else if (e.event === 'keyboards') {
       this.keyboards = e.keyboards;
       this.changed('patch');
@@ -148,7 +159,8 @@ export class Mirror {
   }
   /** Switches that were pressed and are not in the core yet. Somebody can press faster than it answers. */
   private readonly pressed = new Map<string, number>();
-  async press(id: string, param: string, usual: number): Promise<void> {
+  /** With `passing` it is no step to undo, as for the keys of a tape machine. */
+  async press(id: string, param: string, usual: number, passing = false): Promise<void> {
     const key = `${id} ${param}`;
     const was = this.patch.blocks[id]?.params?.[param] ?? null;
     const value = (was ?? usual) >= 0.5 ? 0 : 1;
@@ -156,7 +168,7 @@ export class Mirror {
     this.pressed.set(key, (this.pressed.get(key) ?? 0) + 1);
     this.patch = follow(this.patch, { edits });
     this.changed('values');
-    const done = await this.edit(edits);
+    const done = await (passing ? this.send(edits) : this.edit(edits));
     const left = this.pressed.get(key)! - 1;
     if (left) this.pressed.set(key, left);
     else this.pressed.delete(key);
@@ -269,6 +281,7 @@ export class Mirror {
       const l = await this.core.levels();
       if (l.layout !== this.layout?.id) return false;
       this.levels = l.values;
+      for (const [block, { start, count }] of this.index.traces) this.traced.set(block, l.values.subarray(start, start + count));
       return true;
     } catch {
       return false;
@@ -281,6 +294,10 @@ export class Mirror {
   }
   reading(block: string): number {
     return this.levels[this.index.readings.get(block) ?? -1] ?? NaN;
+  }
+  /** What a block holds, as the core's `Trace` has it. */
+  trace(block: string): Float32Array | undefined {
+    return this.traced.get(block);
   }
   /** Where a parameter stands with its CV, as travel. NaN when none moves it, or while nothing sounds. */
   moved(block: string, param: string): number {

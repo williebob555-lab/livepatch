@@ -88,6 +88,8 @@ pub enum Answer {
         #[serde(default)]
         apps: Vec<Device>,
         #[serde(default)]
+        programs: Vec<Program>,
+        #[serde(default)]
         shortcuts: Vec<Shortcut>,
         #[serde(default)]
         keyboards: Vec<Keyboard>,
@@ -159,6 +161,11 @@ pub enum Event {
     /// driver. An `input` is what the app plays. The id goes into `app` in the
     /// config of an app block, and which sockets into `appChannels`.
     Apps { apps: Vec<Device> },
+    /// Apps that play or record now, and whether they are on a call. A mixer can
+    /// follow them with the list `follow` in its config: `app` is a [`Program::id`],
+    /// `scene` the id of the scene for the call and `then` that of the one for
+    /// afterwards. Without `then` everything goes back to how it was.
+    Programs { programs: Vec<Program> },
     /// Which keys recall a scene in every app.
     Shortcuts { shortcuts: Vec<Shortcut> },
     /// Everything that sends MIDI, sorted by name.
@@ -193,6 +200,16 @@ pub struct Card {
     pub taken: bool,
     /// Samples per second that it can do. Empty for one that LivePatch never had.
     pub rates: Vec<u32>,
+}
+
+/// An app that plays or records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Program {
+    /// Its program file in small letters. `discord` also for the other forms of Discord.
+    pub id: String,
+    pub name: String,
+    /// It uses a microphone, or plays the voices of a call.
+    pub calls: bool,
 }
 
 /// A key that works in every app. There are none without KDE, and without a scene.
@@ -263,7 +280,7 @@ pub struct Status {
 
 /// The order of the numbers in a frame of levels: a peak for every channel of
 /// every cable and of every meter, then the readings, then for every parameter
-/// where it stands now with its CV, as travel from 0 to 1.
+/// where it stands now with its CV, as travel from 0 to 1, and last the traces.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 pub struct LevelsLayout {
     pub id: u32,
@@ -272,6 +289,8 @@ pub struct LevelsLayout {
     pub readings: Vec<Reading>,
     /// Only parameters that a CV cable moves.
     pub params: Vec<ParamPlace>,
+    #[serde(default)]
+    pub traces: Vec<Trace>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -303,6 +322,16 @@ pub struct Reading {
     pub block: BlockId,
     /// `strip.<id>/mod.<id>`, or empty for a block of its own.
     pub path: String,
+}
+
+/// What a block holds, as a picture. A looper has 3 numbers and then the loudest
+/// sample in each of `count - 3` equal parts of its loop. The 3 are what it does (0 empty,
+/// 1 stopped, 2 playing, 3 recording the loop, 4 adding to it), where it is in the loop, from 0 to
+/// 1, and how many seconds the loop has.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Trace {
+    pub block: BlockId,
+    pub count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

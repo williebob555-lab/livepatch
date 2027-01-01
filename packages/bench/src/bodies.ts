@@ -3,7 +3,8 @@
    has the kinds with several, the first being what comes out of the Library. */
 import type { Block } from '@livepatch/protocol';
 import type { Mirror } from './core.ts';
-import { fitted, foot, gripsOf, heading, KINDS, knob, lookOf, part, pedal as effect, sides, valueOf, word, type Piece } from './gear.ts';
+import { rgb } from '@livepatch/gear';
+import { fitted, foot, glass, gripsOf, heading, key, KINDS, knob, lookOf, part, pedal as effect, sides, valueOf, word, type Piece } from './gear.ts';
 import { buildKeypad } from './logic.ts';
 import { buildKeyboard } from './piano.ts';
 import { rings, type Box } from './screens.ts';
@@ -113,6 +114,48 @@ function buildPedal(p: Piece, id: string, b: Block, m: Mirror): void {
   part(p, 'name', 'Name', [x, y], [x - 3, y - size * 0.5 - 12, x + most + 2, y + size * 0.5 + 3]);
 }
 
+const [RED, GREEN] = [rgb('#ff3b2f'), rgb('#3ddc84')];
+/** Makes a control one of the keys of a tape machine. Clear only ever turns, so it has no light. */
+export function asTape(p: Piece, param: string): void {
+  const c = p.controls.find((q) => q.id === param);
+  const action = p.actions.get(param);
+  if (!c || action?.does !== 'param') return;
+  action.now = true;
+  if (param === 'clear') c.value = 0;
+  else c.lit = param === 'record' ? RED : GREEN;
+}
+/** Wide, for the loop, with a footswitch each to record and to play. */
+function buildLooper(p: Piece, id: string, b: Block, m: Mirror): void {
+  Object.assign(p, { w: 300, h: 260, round: 4.5 });
+  sides(p, id, m.kind(b.kind), [['in', 180], ['out', 180]]);
+  glass(p, id, b, m, { x: 14, y: 14, w: 272, h: 88 });
+  ['start', 'end', 'speed', 'keep', 'mix'].forEach((param, i) => {
+    const spec = m.kind(b.kind)?.params.find((q) => q.id === param);
+    if (!spec) return;
+    const [x, y] = [150 + (i - 2) * 52, 127];
+    knob(p, id, b, param, spec, x, y, 12, 50);
+    part(p, param, p.style.labels?.[param] ?? spec.title, [x, y], [x - 26, y - 20, x + 26, y + 37]);
+  });
+  for (const [param, x] of [['record', 178], ['play', 246]] as const) {
+    const spec = m.kind(b.kind)?.params.find((q) => q.id === param);
+    if (!spec) continue;
+    p.controls.push({ id: param, part: param, type: 'foot', x, y: 222, r: 18, length: 0, value: valueOf(b, param, spec) >= 0.5 ? 1 : 0 });
+    p.actions.set(param, { does: 'param', block: id, param, spec });
+    asTape(p, param);
+    p.names.set(`label ${param}`, { block: id, label: { id: param, usual: spec.title } });
+    p.words.push(fitted(word(p, p.style.labels?.[param] ?? spec.title, x, 186, 10, { part: param, names: `label ${param}` }), 60, 7));
+    part(p, param, spec.title, [x, 222], [x - 28, 178, x + 28, 250]);
+  }
+  const clear = m.kind(b.kind)?.params.find((q) => q.id === 'clear');
+  if (clear) {
+    key(p, id, b, clear, 126, 212);
+    asTape(p, 'clear');
+    part(p, 'clear', clear.title, [126, 212], [106, 198, 146, 240]);
+  }
+  heading(p, id, b.name, KINDS[b.kind]!.title, 14, 234, 92, 22);
+  part(p, 'name', 'Name', [14, 234], [11, 211, 106, 250]);
+}
+
 const pedal = (build: Body['build']): Body => ({ id: 'pedal', title: 'pedal', build });
 const module = (build: Body['build']): Body => ({ id: 'module', title: 'Eurorack module', build });
 const [stomp, rack] = [pedal(buildPedal), module(buildModule)];
@@ -123,6 +166,9 @@ export const BODIES: Record<string, Body[]> = {
   eq: [screened, rack],
   compressor: [screened, rack],
   'noise-gate': [screened, rack],
+  delay: [screened, rack],
+  reverb: [screened, rack],
+  looper: [pedal(buildLooper), rack],
   ...Object.fromEntries(['midi-in', 'oscillator', 'filter', 'envelope', 'vca', 'lfo', 'noise', 'sample-hold', 'math', 'logic', 'display'].map((kind) => [kind, [rack, stomp]])),
   keyboard: [module((...all) => buildKeyboard(...all)), pedal((...all) => buildKeyboard(...all, true))],
   keypad: [module((...all) => buildKeypad(...all)), pedal((...all) => buildKeypad(...all, true))],

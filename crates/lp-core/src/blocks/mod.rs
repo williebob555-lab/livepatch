@@ -3,6 +3,7 @@
 
 pub mod compressor;
 pub mod display;
+pub mod delay;
 pub mod envelope;
 pub mod eq;
 pub mod filter;
@@ -12,6 +13,7 @@ pub mod keyboard;
 pub mod keypad;
 pub mod lfo;
 pub mod logic;
+pub mod looper;
 pub mod midi_in;
 pub mod math;
 pub mod mix;
@@ -19,6 +21,7 @@ pub mod mixer;
 pub mod modular;
 pub mod noise;
 pub mod oscillator;
+pub mod reverb;
 pub mod sample_hold;
 pub mod sequencer;
 pub mod vca;
@@ -50,6 +53,9 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(logic::Logic),
         Box::new(keypad::Keypad),
         Box::new(display::Display),
+        Box::new(delay::Delay),
+        Box::new(reverb::Reverb),
+        Box::new(looper::Looper),
     ]
 }
 
@@ -68,6 +74,11 @@ fn effect(id: &str, title: &str, mut params: Vec<Param>) -> Kind {
         strip: None,
         mix: None,
     }
+}
+
+/// An effect that is no module of a mixer: it changes the sound from the start, and there it would do so in every channel.
+fn pedal(id: &str, title: &str, params: Vec<Param>) -> Kind {
+    Kind { as_module: false, ..effect(id, title, params) }
 }
 
 fn jack(id: &str, direction: Direction) -> Port {
@@ -107,6 +118,26 @@ fn both(value: Value, f: impl Fn(f32) -> f32) -> Value {
 
 fn amplitude(decibels: f32) -> f32 {
     10f32.powf(decibels / 20.0)
+}
+
+/// How much of the dry sound comes out, and how much of what the effect makes of it. In the middle it is all of both.
+fn shares(mix: Value) -> (Value, Value) {
+    (both(mix, |m| (2.0 - m / 50.0).min(1.0)), both(mix, |m| (m / 50.0).min(1.0)))
+}
+
+/// Between the second and the third of four samples in a row (Hermite).
+fn between([a, b, c, d]: [f32; 4], t: f32) -> f32 {
+    let slope = (c - a) / 2.0;
+    let bow = a - 2.5 * b + 2.0 * c - 0.5 * d;
+    let twist = (d - a) / 2.0 + 1.5 * (b - c);
+    ((twist * t + bow) * t + slope) * t + b
+}
+
+/// Memory that is really there. The system hands it out only when it is first written to, and that would be on the audio thread.
+fn memory<T: Copy>(count: usize, empty: T) -> Vec<T> {
+    let mut all = Vec::with_capacity(count);
+    all.resize_with(count, || std::hint::black_box(empty));
+    all
 }
 
 /// What is left of a value after one sample if it falls to a third in `seconds`.

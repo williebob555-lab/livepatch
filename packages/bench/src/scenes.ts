@@ -35,6 +35,36 @@ export function store(id: string, b: Block, at: number, kindOf: Kinds): Edit {
   list[at] = { id: list[at]?.id ?? `scene${at + 1}`, name: list[at]?.name ?? `Scene ${at + 1}`, params };
   return { edit: 'setConfig', id, key: 'scenes', value: list };
 }
+/** What the mixer does when an app is on a call. The core does it, `crates/lp-core/src/calls.rs`. */
+export interface Follow {
+  app: string;
+  /** Of the app, for when it is not running. */
+  name: string;
+  scene: string;
+  /** The scene for afterwards. Without one everything goes back to how it was. */
+  then?: string;
+}
+export function followsOf(b: Block): Follow[] {
+  const list = b.config?.['follow'];
+  return Array.isArray(list) ? (list as Follow[]) : [];
+}
+export const follow = (id: string, list: Follow[]): Edit => ({ edit: 'setConfig', id, key: 'follow', value: list.length ? list : null });
+/** A first guess from the names of the scenes: one for calls, and the main one for afterwards. */
+export function guess(b: Block, app: { id: string; name: string }): Follow {
+  const scenes = scenesOf(b).filter((s) => !!s);
+  const called = (...words: string[]) => scenes.find((s) => words.some((w) => s.name.toLowerCase().includes(w)));
+  const scene = called(app.name.toLowerCase(), 'call') ?? scenes.at(-1)!;
+  const then = scenes.find((s) => s !== scene && s.name.trim().toLowerCase() === 'main');
+  return { app: app.id, name: app.name, scene: scene.id, ...(then ? { then: then.id } : {}) };
+}
+/** Takes a scene away, and what would have recalled it. */
+export function drop(id: string, b: Block, at: number): Edit[] {
+  const gone = scenesOf(b)[at]?.id;
+  const had = followsOf(b);
+  const kept = had.filter((f) => f.scene !== gone).map(({ then, ...f }) => (then && then !== gone ? { ...f, then } : f));
+  const same = kept.length === had.length && had.every((f) => !f.then || f.then !== gone);
+  return [swap(id, b, at, null), ...(same ? [] : [follow(id, kept)])];
+}
 /** The list of scenes with another one on key `at`, or none. */
 export function swap(id: string, b: Block, at: number, scene: Scene | null): Edit {
   const list = scenesOf(b).map((s, i) => (i === at ? scene : s));

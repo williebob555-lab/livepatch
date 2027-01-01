@@ -105,6 +105,70 @@ class Lot {
   }
 }
 
+/** Everything of one look: its body is made once, and drawn in one go wherever it stands. */
+class Bodies {
+  readonly group = new THREE.Group();
+  private readonly parts: { mesh: THREE.InstancedMesh; own: THREE.Matrix4 }[] = [];
+  private readonly places: [number, number, number][] = [];
+  private shown = '';
+  private room = 0;
+
+  constructor(private readonly one: THREE.Object3D) {
+    one.updateMatrixWorld(true);
+  }
+  begin(): void {
+    this.places.length = 0;
+  }
+  add(x: number, y: number, z: number): void {
+    this.places.push([x, y, z]);
+  }
+  end(): void {
+    const now = this.places.join();
+    if (now === this.shown) return;
+    this.shown = now;
+    if (this.places.length > this.room) this.make(this.places.length);
+    for (const { mesh, own } of this.parts) {
+      this.places.forEach((at, i) => mesh.setMatrixAt(i, whole.makeTranslation(...at).multiply(own)));
+      mesh.count = this.places.length;
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.boundingSphere = null;
+    }
+  }
+  /** Room for a few more than asked for, so that adding blocks one by one seldom needs new room. */
+  private make(count: number): void {
+    this.room = count === 1 ? 1 : count + (count >> 1) + 2;
+    this.clear();
+    this.one.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const mesh = new THREE.InstancedMesh(o.geometry, o.material, this.room);
+      mesh.castShadow = o.castShadow;
+      mesh.receiveShadow = o.receiveShadow;
+      mesh.renderOrder = o.renderOrder;
+      this.parts.push({ mesh, own: o.matrixWorld.clone() });
+      this.group.add(mesh);
+    });
+  }
+  private clear(): void {
+    for (const { mesh } of this.parts) mesh.dispose();
+    this.parts.length = 0;
+    this.group.clear();
+  }
+  get used(): boolean {
+    return this.places.length > 0;
+  }
+  drop(): void {
+    this.clear();
+    this.one.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      o.geometry.dispose();
+      if (o.material.map) {
+        o.material.map.dispose();
+        o.material.dispose();
+      }
+    });
+  }
+}
+
 const solid = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh => {
   const mesh = new THREE.Mesh(g, m);
   mesh.position.set(x, y, z);
@@ -139,7 +203,7 @@ export class Stage {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
   private readonly lamp: THREE.DirectionalLight;
-  private readonly bodies = new Map<string, { key: string; group: THREE.Group }>();
+  private readonly bodies = new Map<string, Bodies>();
   private readonly skins = new Map<string, THREE.Material>();
   private readonly controls: Record<'black' | 'white' | 'fader' | 'key' | 'foot' | 'lamp' | 'socket' | 'mini' | 'tab' | 'upright', Lot>;
   /** The parts that forms bring along, by form and name. */
@@ -212,11 +276,10 @@ export class Stage {
   gear(list: Gear[], lifted: ReadonlySet<string> = new Set()): void {
     const lots = [...Object.values(this.controls), ...this.own.values(), this.net.socket].filter((lot) => lot !== this.controls.upright);
     for (const lot of lots) lot.begin();
-    const seen = new Set<string>();
+    for (const one of this.bodies.values()) one.begin();
     for (const g of list) {
-      seen.add(g.id);
       const up = lifted.has(g.id) ? 14 : 0;
-      this.body(g).position.set(g.x * MM, up, g.y * MM);
+      this.body(g).add(g.x * MM, up, g.y * MM);
       const at = (x: number, y: number) => {
         const { high, tilt } = seatOf(g, x, y);
         return { x: (g.x + x) * MM, y: high + up, z: (g.y + y) * MM, tilt };
@@ -249,10 +312,13 @@ export class Stage {
       for (const s of g.sockets) if (s.front) this.controls.mini.add({ ...at(s.x, s.y), size: MINI });
       else (s.net ? this.net.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
     }
-    for (const [id, { group }] of this.bodies) {
-      if (seen.has(id)) continue;
-      this.drop(group);
-      this.bodies.delete(id);
+    for (const [key, one] of this.bodies) {
+      if (one.used) one.end();
+      else {
+        this.scene.remove(one.group);
+        one.drop();
+        this.bodies.delete(key);
+      }
     }
     for (const lot of lots) lot.end();
     this.changed = true;
@@ -281,27 +347,16 @@ export class Stage {
     this.changed = true;
   }
 
-  private body(g: Gear): THREE.Group {
-    const key = JSON.stringify([g.form, g.round, g.look, g.pack, g.outline, g.sockets, g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
-    const old = this.bodies.get(g.id);
-    if (old?.key === key) return old.group;
-    if (old) this.drop(old.group);
-    const own = formOf(g).body;
-    const group = own && !g.outline ? new THREE.Group().add(own(g, this.skin(g.look))) : body(g, this.skin(g.look));
-    this.bodies.set(g.id, { key, group });
-    this.scene.add(group);
-    return group;
-  }
-  private drop(group: THREE.Group): void {
-    this.scene.remove(group);
-    group.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      o.geometry.dispose();
-      if (o.material.map) {
-        o.material.map.dispose();
-        o.material.dispose();
-      }
-    });
+  private body(g: Gear): Bodies {
+    const key = JSON.stringify([g.form, g.round, g.look, g.pack, g.outline, g.sockets.map((s) => ({ ...s, id: 0 })), g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
+    let one = this.bodies.get(key);
+    if (!one) {
+      const own = formOf(g).body;
+      one = new Bodies(own && !g.outline ? new THREE.Group().add(own(g, this.skin(g.look))) : body(g, this.skin(g.look)));
+      this.bodies.set(key, one);
+      this.scene.add(one.group);
+    }
+    return one;
   }
   private skin(look: Look): THREE.Material {
     const name = `${look.body} ${look.metal}`;

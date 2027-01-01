@@ -1,5 +1,5 @@
 /* What each block looks like. Everything about its controls comes from the core's catalog. */
-import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Mark, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
+import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Mark, type Rgb, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
 import { toTravel, type Block, type Device, type Kind as CoreKind, type Edit, type Param, type Source, type Target } from '@livepatch/protocol';
 import { inputSettings, type Room } from './block-settings.ts';
 import type { Mirror } from './core.ts';
@@ -40,6 +40,9 @@ export const KINDS: Record<string, Kind> = {
   compressor: { title: 'Compressor', about: 'Evens out loud and quiet', look: 'blue', group: 'Effects', also: 'dynamics loudness squash' },
   'noise-gate': { title: 'Noise Gate', about: 'Silence between the words', look: 'red', group: 'Effects', also: 'dynamics noise silence expander' },
   gain: { title: 'Gain', about: 'Louder or quieter, and adds up what goes in', look: 'teal', group: 'Mixing', also: 'volume level boost amplifier amp louder quieter attenuator trim combine sum merge pedal eurorack module' },
+  delay: { title: 'Delay', about: 'Echoes that bend like tape', look: 'sky', group: 'Effects', also: 'echo repeat tape time slapback wobble feedback pedal eurorack module' },
+  reverb: { title: 'Reverb', about: 'A room of any size, or a frozen one', look: 'violet', group: 'Effects', also: 'room hall space ambience tail freeze hold drone pedal eurorack module' },
+  looper: { title: 'Looper', about: 'Records a loop, and more on top of it', look: 'light', group: 'Effects', also: 'loop record overdub sample tape reverse half speed waveform pedal eurorack module' },
   'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', settings: (m, id) => keyboardSettings(m, id) },
   keyboard: { title: 'Keyboard', about: 'Notes from the mouse or the computer’s keys', look: 'black', group: 'Synth', also: 'piano keys midi play type note button pitch gate cv virtual' },
   oscillator: { title: 'Oscillator', about: 'A tone in four shapes', look: 'yellow', group: 'Synth', also: 'vco osc sine saw pulse square triangle tone sound source' },
@@ -135,7 +138,9 @@ export function nameOf(m: Mirror, p: Piece, { block, strip, mix, title, label, s
 /** What a control does, besides how it looks. */
 export type Action =
   /** Turns this parameter, and others along with it. */
-  | { does: 'param'; block: string; param: string; spec: Param; also?: { block: string; param: string; spec: Param }[] }
+  | { does: 'param'; block: string; param: string; spec: Param; also?: { block: string; param: string; spec: Param }[];
+      /** It acts as soon as it is pressed, and undo leaves it alone: the keys of a tape machine. */
+      now?: boolean }
   /** Plays a note for as long as it is held. */
   | { does: 'play'; block: string; key: number }
   /** Opens the settings of the piece, for the 828 at this jack. */
@@ -164,6 +169,8 @@ export interface Piece extends Gear {
   dot?: Box & { part: string; floor: number; place: NonNullable<Screen['dot']> };
   /** What lights up on it at each step that the core says it is at. */
   stages?: (Mark & { part?: string })[][];
+  /** The picture of a loop, in the core's `Trace` of this block. What lies outside of `from` and `to`, 0 to 1, is not played. */
+  wave?: Box & { part: string; block: string; from: number; to: number; color: Rgb };
   /** The places on its screens that a hand can take. */
   grips?: Hold[];
   /** Where the face lies in the body. */
@@ -272,8 +279,20 @@ export const channelsOf = (b: Block) => (b.config?.['channels'] as number[] | un
 export const appOf = (b: Block) => (b.config?.['app'] as string | undefined) || null;
 export const appChannelsOf = (b: Block) => (b.config?.['appChannels'] as number[] | undefined) ?? [1, 2];
 
+type Plugged = Map<string, Mirror['patch']['cables']>;
+/** The cables at each block. To ask for every jack in turn is slow with many cables. */
+function plugged(m: Mirror): Plugged {
+  const all: Plugged = new Map();
+  for (const [id, c] of Object.entries(m.patch.cables)) for (const q of [c.from, c.to]) {
+    if (!('port' in q)) continue;
+    const those = all.get(q.block);
+    if (those) those[id] = c;
+    else all.set(q.block, { [id]: c });
+  }
+  return all;
+}
 /** The channels of a jack, where they are known. An effect and a strip have as many as what is plugged in. */
-export function wideOf(m: Mirror, jack: string): number | undefined {
+export function wideOf(m: Mirror, jack: string, near: Plugged = plugged(m)): number | undefined {
   const [id, port] = [jack.slice(0, jack.indexOf(':')), jack.slice(jack.indexOf(':') + 1)];
   const b = m.patch.blocks[id];
   if (!b) return undefined;
@@ -283,7 +302,7 @@ export function wideOf(m: Mirror, jack: string): number | undefined {
   if (mix) return mix.channels;
   const strip = b.kind === 'mixer' || isUnit(b.kind) ? port : null;
   const at = (q: Source | Target) => 'port' in q && q.block === id && (strip === null || q.port === strip);
-  const cables = Object.entries(m.patch.cables);
+  const cables = Object.entries(near.get(id) ?? {});
   // A direct out has what goes into its channel.
   const inlet = strip?.endsWith('/out') ? strip.replace(/out$/, 'in') : strip;
   const into = cables.filter(([, { to }]) => 'port' in to && to.block === id && (strip === null || to.port === inlet));
@@ -300,7 +319,8 @@ export function pieces(m: Mirror, within: string | null = null): Piece[] {
     units.set(unit, [...(units.get(unit) ?? []), [id, b]]);
   }
   const all = [...units].map(([id, list]) => piece(m, id, list));
-  for (const s of all.flatMap((p) => p.sockets)) if (!s.net) s.wide = wideOf(m, s.id);
+  const near = plugged(m);
+  for (const s of all.flatMap((p) => p.sockets)) if (!s.net) s.wide = wideOf(m, s.id, near);
   return all;
 }
 /** The piece of gear that these blocks are, also when they are not in the patch yet. */
@@ -407,7 +427,7 @@ function finish(p: Piece): void {
   const line = trace(shape, body.w, body.h);
   Object.assign(p, { w: body.w, h: body.h, face: { x: body.x, y: body.y } });
   if (style.shape) p.outline = line;
-  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.stages ?? []).flat(), ...(p.dot ? [p.dot] : []), ...(p.grips ?? [])];
+  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.stages ?? []).flat(), ...(p.dot ? [p.dot] : []), ...(p.wave ? [p.wave] : []), ...(p.grips ?? [])];
   for (const q of all()) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
   p.rules = p.rules.map(([a, b, c, d]) => [a + body.x, b + body.y, c + body.x, d + body.y]);
   // Jacks first, because the lettering of the others must stay clear of them.
@@ -476,6 +496,13 @@ export function knob(p: Piece, block: string, b: Block, path: string, spec: Para
   p.words.push(fitted(word(p, p.style.labels?.[path] ?? spec.title, x, y + r + first, size, { part: path, names: `label ${path}` }), most, 6.5), fitted(word(p, say(spec, value), x, y + r + next, size, { part: path, color: p.look.soft }), most, 6.5));
 }
 
+/** A switch as a small key, with its name below it. */
+export function key(p: Piece, block: string, b: Block, spec: Param, x: number, y: number, lit: Rgb = p.look.cable): void {
+  p.controls.push({ id: spec.id, part: spec.id, type: 'key', x, y, r: 11, length: 21, value: valueOf(b, spec.id, spec) >= 0.5 ? 1 : 0, lit });
+  p.actions.set(spec.id, { does: 'param', block, param: spec.id, spec });
+  p.names.set(`label ${spec.id}`, { block, label: { id: spec.id, usual: spec.title } });
+  p.words.push(fitted(word(p, p.style.labels?.[spec.id] ?? spec.title, x, y + 21, 8.5, { part: spec.id, names: `label ${spec.id}` }), 40, 6.5));
+}
 export function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   const kind = m.kind(b.kind);
   const app = isApp(b.kind);
@@ -532,6 +559,10 @@ export function glass(p: Piece, id: string, b: Block, m: Mirror, pane: Box): voi
   const say = (text: string, x: number, y: number) => p.words.push(word(p, text, x, y, 7.5, { part: 'screen', color: GLASS_INK }));
   for (const { text, at } of screen.scale) say(text, box.x + at * box.w - (at === 1 ? 2 : 0), pane.y + pane.h - 7.5);
   p.grips = gripsOf(screen, box, id, b, params, 'screen');
+  if (b.kind === 'looper') {
+    const [start, end] = [read('start') / 100, read('end') / 100];
+    p.wave = { part: 'screen', ...box, block: id, from: Math.min(start, end), to: Math.max(start, end), color: AMBER };
+  }
   if (screen.dot) p.dot = { part: 'screen', ...box, floor: screen.floor ?? -60, place: screen.dot };
   const middle = pane.x + pane.w - 23;
   if (side === 'reduction') {
@@ -546,7 +577,7 @@ export function glass(p: Piece, id: string, b: Block, m: Mirror, pane: Box): voi
 }
 /** An effect with a screen: its picture above, small knobs in two rows, and the name beside the switch. It is as large as
     a pedal without one, and its jacks are at the same height, so it fits where that was. */
-const PANE: Box = { x: 14, y: 14, w: 172, h: 80 };
+export const PANE: Box = { x: 14, y: 14, w: 172, h: 80 };
 const [ROWS, SMALL, PITCH] = [[118, 176], 11, 42];
 function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void {
   const params = m.kind(b.kind)?.params ?? [];
@@ -563,13 +594,20 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
     knob(p, id, b, spec.id, spec, x, y, SMALL, PITCH - 2);
     part(p, spec.id, p.style.labels?.[spec.id] ?? spec.title, [x, y], [x - PITCH / 2, y - 20, x + PITCH / 2, y + 35]);
   });
+  // Its other switches, in the places that the knobs leave.
+  params.filter((q) => q.unit === 'switch' && q.id !== 'on').forEach((spec, i) => {
+    const x = first + (knobs.length - top + i) * PITCH;
+    key(p, id, b, spec, x, ROWS[1]!);
+    part(p, spec.id, p.style.labels?.[spec.id] ?? spec.title, [x, ROWS[1]!], [x - PITCH / 2, ROWS[1]! - 20, x + PITCH / 2, ROWS[1]! + 35]);
+  });
   if (on) foot(p, id, b, on, 166, 232);
   heading(p, id, b.name, title, 14, 236, 122, 22);
   // What kind it is, clear of the values above.
   for (const w of p.words) if (w.part === 'name' && w.y < 220) w.y = 219;
   part(p, 'name', 'Name', [14, 236], [11, 213, 137, 250]);
 }
-const GLASS_INK = rgb('#8b95a0');
+export const GLASS_INK = rgb('#8b95a0');
+const AMBER = rgb('#ffb02e');
 
 /** The 828: a row for each jack in use, with its name, the channels behind it and its level. */
 function rack(p: Piece, list: [string, Block][], m: Mirror): void {

@@ -1,6 +1,6 @@
 # The new LivePatch: architecture
 
-_Last verified: 2026-12-31._
+_Last verified: 2027-01-01._
 
 LivePatch is being rebuilt as a native part of the Linux audio system. This file
 fixes the structure and the boundaries, so that the parts can be built side by
@@ -76,6 +76,18 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
    goes through `systemd-run --user`, because a child of the core would end
    together with it. A simulated core shows it only with `LIVEPATCH_TRAY`, and
    `crates/lp-core/tests/tray.py` tests it.
+   A mixer can also follow the calls of apps (`calls.rs`), by the list `follow` in its
+   config: the scene for a call in Discord, and the one for afterwards, or else back to
+   how it was. Only the start and the end of a call change anything, so a scene picked by
+   hand during it stays. An app is on a call while it records from anything but a copy of
+   what plays, or plays as `WEBRTC VoiceEngine`, the name of Discord's own voice part. So
+   a muted Discord still counts, and its message sounds do not. The registry of PipeWire
+   does not say which program a stream is from, so `audio.rs` binds every stream for its
+   `application.process.binary`. A call counts after 1 s and is over after 5 s, because
+   apps try the microphone and calls reconnect. What was before is kept in `calls.json`,
+   for a core that is restarted during a call. The event `programs` tells windows who is
+   on one. `crates/lp-core/tests/calls.py` tests it with streams that say what those of
+   Discord say; the real Discord has not been seen with it.
    In launchers up to 0.2.3 every call of `livepatch-core` counts as a start, and
    the second one makes them give up a version on trial. The launcher is not
    part of an update. A command that has to work with those ends in
@@ -380,6 +392,26 @@ A constant stream of moving bars was too much to look at in an earlier design.
 - An effect that rests has no reading (`NaN`). The dot is then on the thin line.
 - `packages/bench/tests/screens.js` tests them.
 
+## Delay, Reverb and Looper
+
+`delay.rs`, `reverb.rs` and `looper.rs` in `crates/lp-core/src/blocks`, measured by `crates/lp-core/tests/pedals.rs`.
+Each is a pedal or a Eurorack module. They are no modules of a mixer, because they change the sound from the start.
+
+- **Mix** is whole for both in the middle: up to there the dry sound stays as it is, and above it the effect does.
+  At 100 % only the effect is left, which is what an offshoot back to the mixer needs.
+- **The time of a delay moves like tape** (at most 0.7 frames in a frame), so that it bends and never clicks.
+- **A frozen reverb keeps everything**, because its delays then have whole numbers of frames and nothing wears them off.
+- **A looper must never be built anew**, or its loop is gone. It takes two channels whatever is plugged in
+  (`Effect::takes`), since a node with another width is another node. Another sample rate, and a restart of the core,
+  still empty it: the loop is in memory only, 60 seconds at most.
+- **Record, Play and Clear are switches**, so CV and controllers can press them. Clear empties the loop whenever it
+  changes, in either direction. In the window they act on the press and not on the release, and are no steps to undo
+  (`Action.now`), or undo would start a recording.
+- **Traces:** an effect can show what it holds (`Processor::trace`), once in a cycle while somebody looks. They come
+  last in a frame of levels, so a window from before them still reads the rest. The looper's has its state, head, seconds and 128
+  bars. `Piece.wave` draws it.
+- `packages/bench/tests/pedals.js` drags on their screens and records a loop, with `BODY=module` as Eurorack modules.
+
 ## Modules of a synthesizer
 
 MIDI In, Keyboard, Sequencer, Oscillator, Noise, Filter, Envelope, VCA, LFO, Sample & Hold and Math (`crates/lp-core/src/blocks`, shared
@@ -391,7 +423,7 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
 - **Size:** 10 units of the bench are 1 HP, and every module is 260 high (a
   real one of 3U is 253). Modules may touch each other, other gear may not.
 - **Rack:** a module that lands near others falls in with their grid: rows of 260, steps
-  of 1 HP, no gap of one step. An outline shows where it will stand. Ctrl while moving,
+  of 1 HP, no gap of one step. An outline shows where it will stand. Shift while moving,
   or the switch in Settings (kept in `localStorage`), leaves it anywhere instead. The
   sums are in `packages/bench/src/rack.ts`.
 - **Jacks in the face:** a socket with `front: true` has no direction (`dx` and `dy` 0).
@@ -427,6 +459,18 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   PipeWire. `packages/bench/tests/faster.js` learns in the window: the simulated core
   takes messages from the file that `LIVEPATCH_SIMULATE_MIDI` names. It also tests
   copying, cutting and duplicating.
+- A block let go with its middle on a cable goes into it (`packages/bench/src/insert.ts`,
+  `tests/insert.js`). It needs an unused way through: `in`, `in2`, `a`, `b` or `gate` to `out` or `sum`, or the
+  first portals of a custom block, with the same kind of signal as the cable. A reset or
+  pitch input is no way through. The amount and limits of a CV cable stay on the half
+  that ends at the control. While a block is carried out of the Library no cable is laid
+  around it, or none would ever run through its middle.
+- The opposite: Alt while moving pulls blocks out of the cables that lead through them
+  and joins what is left, Ctrl leaves the gap (`extract`). The sound changes at once, not
+  at the drop, and one undo takes back the pull and the move. CV on knobs stays plugged
+  in. What has no way through, such as an oscillator, is unplugged from everything by
+  Ctrl and just moves with Alt. The cable that closed the gap does not take the block back
+  in the same drag.
 - `crates/lp-core/tests/keys.py` plays a synth from a MIDI file through a real PipeWire.
 - `crates/lp-core/tests/synth.rs` checks pitch, times and aliasing, and writes a melody
   with `TUNE=<file>` (raw 32-bit float, mono, 48 kHz). `packages/bench/tests/synth.js`

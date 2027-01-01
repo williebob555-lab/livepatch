@@ -31,6 +31,8 @@ pub struct PlanNode {
     /// The same parameters as the effect sees them.
     pub values: Vec<Value>,
     pub reading: Arc<AtomicF32>,
+    /// Empty for most.
+    pub trace: Arc<[AtomicF32]>,
     pub midi: PlanMidi,
 }
 

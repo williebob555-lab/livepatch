@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod blocks;
+pub mod calls;
 pub mod cards;
 pub mod compile;
 pub mod controls;

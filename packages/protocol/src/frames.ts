@@ -65,6 +65,8 @@ export function indexLayout(layout: LevelsLayout): {
   meters: Map<string, { start: number; channels: number }>;
   readings: Map<string, number>;
   params: Map<string, number>;
+  /** By block. */
+  traces: Map<string, { start: number; count: number }>;
 } {
   const cables = new Map<string, { start: number; channels: number }>();
   const meters = new Map<string, { start: number; channels: number }>();
@@ -81,5 +83,11 @@ export function indexLayout(layout: LevelsLayout): {
   }
   for (const { block, path } of layout.readings) readings.set(`${block} ${path}`.trim(), at++);
   for (const { block, param } of layout.params) params.set(`${block} ${param}`, at++);
-  return { cables, meters, readings, params };
+  const traces = new Map<string, { start: number; count: number }>();
+  // A core from before there were any says nothing about them.
+  for (const { block, count } of layout.traces ?? []) {
+    traces.set(block, { start: at, count });
+    at += count;
+  }
+  return { cables, meters, readings, params, traces };
 }
