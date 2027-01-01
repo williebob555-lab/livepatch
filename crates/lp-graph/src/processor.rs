@@ -1,3 +1,4 @@
+use crate::params::AtomicF32;
 use lp_protocol::Param;
 
 /// A kind of effect, or anything else that computes sound or CV.
@@ -16,6 +17,15 @@ pub trait Effect: Send + Sync {
     /// cable has one.
     fn width(&self, _output: usize, inputs: &[usize]) -> usize {
         inputs.first().copied().unwrap_or(1)
+    }
+    /// Channels of an input, given those that are plugged in. With another
+    /// number of them it is built anew and has forgotten everything.
+    fn takes(&self, _input: usize, plugged: usize) -> usize {
+        plugged
+    }
+    /// How many numbers [`Processor::trace`] writes.
+    fn trace(&self) -> usize {
+        0
     }
     /// Called off the audio thread. All memory is taken here.
     fn build(&self, rate: f32, inputs: &[usize]) -> Box<dyn Processor>;
@@ -41,6 +51,10 @@ pub trait Processor: Send {
     fn reading(&self) -> f32 {
         0.0
     }
+
+    /// A picture of what it holds, for the interface. Called once in a cycle
+    /// while somebody looks, also while it rests.
+    fn trace(&self, _to: &[AtomicF32]) {}
 
     /// Forget the past.
     fn reset(&mut self) {}
@@ -87,6 +101,8 @@ pub const MOST_MIDI: usize = 256;
 pub struct Io<'a> {
     pub(crate) memory: *mut f32,
     pub(crate) inputs: &'a [Place],
+    /// The cables of each input.
+    pub(crate) cables: &'a [std::ops::Range<usize>],
     pub(crate) outputs: &'a [Place],
     pub(crate) frames: usize,
     pub(crate) midi_in: &'a [Vec<Midi>],
@@ -100,7 +116,7 @@ impl Io<'_> {
 
     pub fn split(&mut self) -> (Inputs<'_>, Outputs<'_>) {
         (
-            Inputs { memory: self.memory, places: self.inputs, frames: self.frames, midi: self.midi_in },
+            Inputs { memory: self.memory, places: self.inputs, cables: self.cables, frames: self.frames, midi: self.midi_in },
             Outputs { memory: self.memory, places: self.outputs, frames: self.frames, midi: self.midi_out },
         )
     }
@@ -109,6 +125,7 @@ impl Io<'_> {
 pub struct Inputs<'a> {
     memory: *mut f32,
     places: &'a [Place],
+    cables: &'a [std::ops::Range<usize>],
     frames: usize,
     midi: &'a [Vec<Midi>],
 }
@@ -117,6 +134,11 @@ impl Inputs<'_> {
     /// In the order of time.
     pub fn midi(&self, input: usize) -> &[Midi] {
         &self.midi[input]
+    }
+
+    /// Whether a cable is in it. Without one it is silent.
+    pub fn is_wired(&self, input: usize) -> bool {
+        !self.cables[input].is_empty()
     }
 
     pub fn channels(&self, input: usize) -> usize {

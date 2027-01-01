@@ -17,8 +17,8 @@ export interface Grip {
   at: [number, number];
   /** Which way it goes. */
   way: 'across' | 'up' | 'both';
-  /** It can be taken anywhere along the upright line through it. */
-  line?: boolean;
+  /** It can be taken anywhere along the upright line through it, or up to this far beside that. */
+  line?: boolean | number;
   /** The picture has a knot there already. */
   drawn?: boolean;
   /** How high it is where what it sets is 0, if that goes both ways. It catches there. */
@@ -62,7 +62,7 @@ function solve(f: (v: number) => number, wanted: number, low: number, high: numb
   return Math.abs(v - low) < 1e-6 ? low : Math.abs(v - high) < 1e-6 ? high : v;
 }
 /** A ring where a hand can take the line. The dot that goes with the sound is filled, so the two can be told apart. */
-function rings(box: Box, color: Rgb, grips: Grip[]): Mark[] {
+export function rings(box: Box, color: Rgb, grips: Grip[]): Mark[] {
   return grips.filter((g) => !g.drawn).flatMap(({ at }) => {
     const [x, y] = [box.x + clamp(at[0]) * box.w, box.y + (1 - clamp(at[1])) * box.h];
     return [{ kind: 'bar', x: x - 3.4, y: y - 3.4, w: 6.8, h: 6.8, r: 3.4, color: GLASS }, { kind: 'ring', x: x - 2.8, y: y - 2.8, w: 5.6, h: 5.6, r: 2.8, line: 0.8, color }] satisfies Mark[];
@@ -234,6 +234,112 @@ const gate: Draw = (read, box, color) => {
   };
 };
 
-export const SCREENS: Record<string, Draw> = { eq, compressor, 'noise-gate': gate };
+// -------------------------------------------------------------------- space
+/** The sums of `shares` in the core: dry and wet are both whole in the middle. */
+const dryOf = (mix: number) => Math.min(1, 2 - mix / 50);
+const wetOf = (mix: number) => Math.min(1, mix / 50);
+const decibels = (gain: number) => 20 * Math.log10(Math.max(gain, 1e-9));
+/** What the mix has to be for this much wet sound. All the way up, it stays where there is as much of it. */
+const mixFor = (wet: number, mix: number) => (wet >= 1 ? Math.max(50, mix) : wet * 50);
+const post = (box: Box, x: number, high: number, wide: number, color: Rgb, alpha = 1): Mark[] => {
+  const tall = clamp(high) * box.h;
+  return tall < 1 ? [] : [{ kind: 'bar', x: x - wide / 2, y: box.y + box.h - tall, w: wide, h: tall, r: Math.min(wide, tall) / 2, color, alpha }];
+};
+const gridOf = (box: Box, across: number[], up: number[]): Mark[] => [
+  ...across.map((t): Mark => ({ kind: 'bar', x: box.x + t * box.w - 0.4, y: box.y, w: 0.8, h: box.h, color: GRID })),
+  ...up.map((v): Mark => ({ kind: 'bar', x: box.x, y: box.y + v * box.h - 0.4, w: box.w, h: 0.8, color: GRID })),
+];
+/** The dry sound can be turned down where all of the other is there. */
+const dryGrip = (mix: number, floor: number): Grip[] =>
+  mix < 50 ? [] : [{ id: 'dry', at: [0, clamp(1 - decibels(dryOf(mix)) / floor)], way: 'up', set: (_, y) => ({ mix: y <= 0 ? 100 : 100 - 50 * Math.min(1, 10 ** ((floor * (1 - y)) / 20)) }) }];
+
+/** Each echo is a post where it comes, as high as it is loud. */
+const delay: Draw = (read, box, color) => {
+  const [LONG, floor] = [2, -48];
+  const [time, repeats, tone, wobble, mix] = ['time', 'repeats', 'tone', 'wobble', 'mix'].map(read) as [number, number, number, number, number];
+  const high = (gain: number) => 1 - decibels(gain) / floor;
+  const wet = wetOf(mix);
+  const step = time / LONG;
+  const wide = Math.max(1.2, Math.min(5, step * box.w * 0.6));
+  const marks = gridOf(box, [0.25, 0.5, 0.75], [0.25, 0.5, 0.75]);
+  marks.push(...post(box, box.x + 2, high(dryOf(mix)), 4, BASE));
+  // Each one goes through the tone once more, and gets duller.
+  const dull = 0.72 + 0.28 * (Math.log(tone / 400) / Math.log(50));
+  for (let n = 1; n * step <= 1.001 && n < 200; n++) {
+    const tall = high(wet * (repeats / 100) ** (n - 1));
+    if (tall <= 0) break;
+    const x = box.x + n * step * box.w;
+    const alpha = Math.max(0.3, dull ** (n - 1));
+    const sway = (wobble / 100) * Math.min(5, 1.5 + n);
+    if (sway > 0.2) for (const side of [-1, 1]) marks.push(...post(box, x + side * sway, tall - 0.04, wide, color, alpha * 0.35));
+    marks.push(...post(box, x, tall, wide, color, alpha));
+  }
+  const first = high(wet);
+  // The second echo says how many more there will be. Past the right edge, it is where the line between them leaves the picture.
+  const n = Math.min(2, 1 / step);
+  const fall = decibels(repeats / 100);
+  const grips: Grip[] = [
+    { id: 'time', at: [step, clamp(first)], way: 'both', set: (x, y) => ({ time: Math.max(0.01, Math.min(LONG, x * LONG)), mix: y <= 0 ? 0 : mixFor(10 ** ((floor * (1 - y)) / 20), mix) }) },
+    ...(n > 1.15 && first > 0 ? [{ id: 'repeats', at: [n * step, clamp(first - ((n - 1) * fall) / floor)] as [number, number], way: 'up' as const, set: (_: number, y: number) => ({ repeats: y <= 0 ? 0 : 100 * Math.min(1, 10 ** (((first - y) * floor) / (n - 1) / 20)) }) }] : []),
+    ...dryGrip(mix, floor),
+  ];
+  return { marks, grips, rings: rings(box, color, grips), scale: [{ text: '0.5 s', at: 0.25 }, { text: '1 s', at: 0.5 }, { text: '1.5 s', at: 0.75 }] };
+};
+
+/** How the room dies away. The time gets narrower to the right, so that a short one and a long one both have room. */
+const reverb: Draw = (read, box, color) => {
+  const [LONG, floor] = [20, -60];
+  const [decay, size, pre, tone, mix, freeze] = ['decay', 'size', 'preDelay', 'tone', 'mix', 'freeze'].map(read) as [number, number, number, number, number, number];
+  const along = (seconds: number) => Math.sqrt(seconds / LONG);
+  const frozen = freeze >= 0.5;
+  const top = 1 - decibels(wetOf(mix)) / floor;
+  const level = (t: number) => (t < along(pre) ? 0 : frozen ? top : top - (t * t * LONG - pre) / decay);
+  const marks = gridOf(box, [1, 2, 5, 10].map(along), [1 / 3, 2 / 3]);
+  // The larger the room, the farther its walls are from each other.
+  const gap = 2.6 + size * 0.055;
+  const bright = 0.2 + 0.45 * (Math.log(tone / 400) / Math.log(50));
+  for (let x = along(pre) * box.w + gap / 2; x < box.w; x += gap) marks.push(...post(box, box.x + x, level(x / box.w), 1.5, color, bright));
+  const X = (t: number) => box.x + t * box.w;
+  const Y = (v: number) => box.y + (1 - clamp(v)) * box.h;
+  const last = frozen ? 1 : Math.min(1, along(pre + decay * Math.max(0, top)));
+  const from = along(pre);
+  const steps = Math.max(2, Math.round(((last - from) * box.w) / 3));
+  if (top > 0) for (let i = 0; i < steps; i++) {
+    const [a, b] = [from + ((last - from) * i) / steps, from + ((last - from) * (i + 1)) / steps];
+    const [x0, y0, x1, y1] = [X(a), Y(level(a)), X(b), Y(level(b))];
+    const long = Math.hypot(x1 - x0, y1 - y0) + 2.2;
+    marks.push({ kind: 'bar', x: (x0 + x1 - long) / 2, y: (y0 + y1 - 2.2) / 2, w: long, h: 2.2, r: 1.1, turn: Math.atan2(y1 - y0, x1 - x0), color });
+  }
+  marks.push(...post(box, box.x + 2, 1 - decibels(dryOf(mix)) / floor, 4, BASE));
+  const grips: Grip[] = [
+    // Half of the way down.
+    ...(frozen || top <= 0.05 ? [] : [{ id: 'decay', at: [along(pre + (decay * top) / 2), top / 2] as [number, number], way: 'across' as const, set: (x: number) => ({ decay: Math.max(0.2, Math.min(20, ((Math.max(0, x) ** 2 * LONG - pre) * 2) / top)) }) }]),
+    { id: 'preDelay', at: [from, clamp(top)], way: 'both', set: (x, y) => ({ preDelay: Math.min(0.25, Math.max(0, x) ** 2 * LONG), mix: y <= 0 ? 0 : mixFor(10 ** ((floor * (1 - y)) / 20), mix) }) },
+    ...(from > 0.07 ? dryGrip(mix, floor) : []),
+  ];
+  return { marks, grips, rings: rings(box, color, grips), scale: [{ text: '1 s', at: along(1) }, { text: '5', at: along(5) }, { text: '10', at: along(10) }] };
+};
+
+/** The ends of the part that is played. The loop itself comes from the core, see `Piece.wave`. */
+const looper: Draw = (read, box, color) => {
+  const [start, end] = [read('start') / 100, read('end') / 100];
+  const [low, high] = [Math.min(start, end), Math.max(start, end)];
+  const marks = gridOf(box, [0.25, 0.5, 0.75], [0.5]);
+  for (const t of [start, end]) marks.push({ kind: 'bar', x: box.x + t * box.w - 0.7, y: box.y, w: 1.4, h: box.h, color });
+  const wide = high - low;
+  const grips: Grip[] = [
+    { id: 'start', at: [start, 1], way: 'across', line: true, set: (x) => ({ start: clamp(x) * 100 }) },
+    { id: 'end', at: [end, 1], way: 'across', line: true, set: (x) => ({ end: clamp(x) * 100 }) },
+    // Takes both along.
+    ...(wide < 0.999 ? [{ id: 'part', at: [(low + high) / 2, 0] as [number, number], way: 'across' as const, set: (x: number) => {
+      const from = Math.max(0, Math.min(1 - wide, x - wide / 2));
+      return { start: 100 * (start <= end ? from : from + wide), end: 100 * (start <= end ? from + wide : from) };
+    } }] : []),
+  ];
+  if (wide < 0.999) marks.push({ kind: 'bar', x: box.x + low * box.w, y: box.y + box.h - 1.2, w: wide * box.w, h: 1.2, color });
+  return { marks, grips, rings: rings(box, color, grips), scale: [] };
+};
+
+export const SCREENS: Record<string, Draw> = { eq, compressor, 'noise-gate': gate, delay, reverb, looper };
 /** The picture of an effect, grey while it is switched off. */
 export const screenOf = (kind: string, read: Read, box: Box, color: Rgb, rate = 96_000): Screen | undefined => SCREENS[kind]?.(read, box, read('on') >= 0.5 ? color : OFF, rate);

@@ -2,7 +2,7 @@ use crate::params::{AtomicF32, Way};
 use crate::plan::{Amount, Late, Plan, PlanEdge, PlanNode, Work};
 use crate::processor::{Io, Midi, Place, push};
 use crate::{CHUNK, FADE_SECONDS, LOOP_CEILING, LOOP_DELAY};
-use rtrb::Producer;
+use rtrb::{Consumer, Producer};
 use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
@@ -47,6 +47,8 @@ pub struct Renderer {
     pub(crate) plan: Box<Plan>,
     pub(crate) used: Producer<Box<Plan>>,
     pub(crate) shared: Arc<Shared>,
+    /// From [`crate::Graph::play`].
+    pub(crate) played: Consumer<(usize, Midi)>,
     /// Messages of this cycle with their port.
     pub(crate) arrived: Vec<(usize, Midi)>,
     pub(crate) leaving: Vec<(usize, Midi)>,
@@ -83,6 +85,9 @@ impl Renderer {
         self.shared.rate.store(rate, Relaxed);
         self.shared.frames.store(frames as u32, Relaxed);
         self.take_plan();
+        while let Ok((port, message)) = self.played.pop() {
+            self.midi_arrives(port, message);
+        }
         for &output in outputs {
             if !output.is_null() {
                 // SAFETY: promised by the caller.
@@ -98,6 +103,13 @@ impl Renderer {
             // SAFETY: as above, and `at + n <= frames`.
             unsafe { chunk(plan, at, n, rate as f32, inputs, outputs, metering, &self.arrived, &mut self.leaving) };
             at += n;
+        }
+        if metering {
+            for node in plan.nodes.iter().filter(|node| !node.trace.is_empty()) {
+                if let Work::Effect { processor: Some(processor), .. } = &node.work {
+                    processor.trace(&node.trace);
+                }
+            }
         }
         self.arrived.clear();
         if plan.edges.iter().all(|e| e.gain == e.gain_to) {
@@ -257,6 +269,7 @@ unsafe fn chunk(
                 let mut io = Io {
                     memory: memory.as_mut_ptr(),
                     inputs: &node.inputs,
+                    cables: &node.input_edges,
                     outputs: &node.outputs,
                     frames: n,
                     midi_in: &midi_in[node.midi.inputs.clone()],

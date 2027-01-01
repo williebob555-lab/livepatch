@@ -215,6 +215,8 @@ export class Stage {
     for (const lot of [...Object.values(this.controls), ...this.own.values(), ...this.plugged.flatMap((q) => Object.values(q)), this.net.socket, ...Object.values(this.net.plugs), ...this.lotsOfShares()]) this.scene.add(lot.group);
   }
 
+  /** A pedal can have the parts of a synth module, such as piano keys. */
+  private readonly model = (g: Gear, name: string) => this.own.get(`${g.form} ${name}`) ?? (g.form === 'pedal' ? this.own.get(`module ${name}`) : undefined);
   /** What is `lifted` is in the hand, and hangs above the others. */
   gear(list: Gear[], lifted: ReadonlySet<string> = new Set()): void {
     const lots = [...Object.values(this.controls), ...this.own.values(), this.net.socket].filter((lot) => lot !== this.controls.upright);
@@ -228,18 +230,19 @@ export class Stage {
         const { high, tilt } = seatOf(g, x, y);
         return { x: (g.x + x) * MM, y: high + up, z: (g.y + y) * MM, tilt };
       };
-      for (const q of g.plates ?? []) this.own.get(`${g.form} ${q.model}`)?.add({ ...at(q.x, q.y), color: tint(q.color) });
+      for (const q of g.plates ?? []) this.model(g, q.model)?.add({ ...at(q.x, q.y), color: tint(q.color) });
       const coat = second.setRGB(...(g.coat ?? BLACK), THREE.SRGBColorSpace);
       const line = inkOn(g.coat ?? BLACK);
       for (const c of g.controls) {
-        const own = c.model ? this.own.get(`${g.form} ${c.model}`) : undefined;
+        const own = c.model ? this.model(g, c.model) : undefined;
         if (c.type === 'knob') {
           (own ?? this.controls.black).add({ ...at(c.x, c.y), size: (c.r * MM) / 10, color: tint(line), coat, move: motion.makeRotationY(-(c.value * 2 - 1) * shapes.TURN) });
         } else if (c.type === 'fader') {
           if (own) own.add({ ...at(c.x, c.y), move: motion.makeRotationX(c.rock ?? 0).setPosition(0, 0, (0.5 - c.value) * c.length * MM), coat, ...(c.lit ? { color: tint(c.lit) } : {}) });
           else this.controls.fader.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.75 - c.value) * FADER * MM) });
         } else if (c.type === 'key') {
-          (own ?? this.controls.key).add({ ...at(c.x, c.y), size: own ? 1 : (c.r * 2 * MM) / 9.8, color: c.value && c.lit ? tint(c.lit) : RUBBER });
+          const seat = at(c.x, c.y);
+          (own ?? this.controls.key).add({ ...seat, y: seat.y - (c.sunk ?? 0), size: own ? 1 : (c.r * 2 * MM) / 9.8, color: c.value && c.lit ? tint(c.lit) : RUBBER });
         } else if (c.type === 'pedal') {
           this.own.get('unit treadle')?.add({ ...at(c.x, c.y), color: tint(rgb(g.look.body)), move: motion.makeRotationX((0.5 - c.value) * 2 * ROCK) });
         } else if (c.lit) {

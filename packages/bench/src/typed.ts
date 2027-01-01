@@ -8,6 +8,10 @@ export function typed(p: Param, text: string, shown: string): number | null {
   if (!plain) return null;
   if (p.lowest !== null && (/^(off|-?∞|-?inf\w*)$/.test(plain) || plain === p.lowest.toLowerCase().replaceAll('−', '-'))) return p.min;
   if (p.id === 'pan' && /^c(enter|entre)?$/.test(plain)) return 0;
+  if (/^note\d+$/.test(p.id)) {
+    const [, name, sharp, octave] = plain.match(/^([a-g])([#♯b♭]?)(-?\d)?$/) ?? [];
+    if (name) return Math.max(p.min, Math.min(p.max, { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[name]! + (!sharp ? 0 : '#♯'.includes(sharp) ? 1 : -1) + 12 * (Number(octave ?? 4) - 4)));
+  }
   const [, number, rest] = plain.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(.*)$/) ?? [];
   if (number === undefined) return null;
   const unit = (rest || shown.toLowerCase().replace(/^[^a-z]*/, '')).trim();

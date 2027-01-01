@@ -46,6 +46,10 @@ pub enum Command {
     /// [`Answer::Done`]. When it has the key, [`Event::Shortcuts`] says so. When
     /// another app has that key already, nothing changes and nothing is said.
     SetShortcut { action: String, keys: String },
+    /// A key of a `keyboard` block goes down, or up with a velocity of 0. `key` is
+    /// a MIDI note before the block's own octave. This is no edit: nobody hears of
+    /// it, and there is no undo. What a window holds down is let go when it closes.
+    Play { block: BlockId, key: u8, velocity: u8 },
     /// While `on`, everything that is moved on a MIDI controller is told to this
     /// window as [`Event::Moved`] and turns nothing. Ends with the window, too.
     Learn { on: bool },
@@ -259,7 +263,7 @@ pub struct Status {
 
 /// The order of the numbers in a frame of levels: a peak for every channel of
 /// every cable and of every meter, then the readings, then for every parameter
-/// where it stands now with its CV, as travel from 0 to 1.
+/// where it stands now with its CV, as travel from 0 to 1, and last the traces.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 pub struct LevelsLayout {
     pub id: u32,
@@ -268,6 +272,8 @@ pub struct LevelsLayout {
     pub readings: Vec<Reading>,
     /// Only parameters that a CV cable moves.
     pub params: Vec<ParamPlace>,
+    #[serde(default)]
+    pub traces: Vec<Trace>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -299,6 +305,16 @@ pub struct Reading {
     pub block: BlockId,
     /// `strip.<id>/mod.<id>`, or empty for a block of its own.
     pub path: String,
+}
+
+/// What a block holds, as a picture. A looper has 3 numbers and then the loudest
+/// sample in each of `count - 3` equal parts of its loop. The 3 are what it does (0 empty,
+/// 1 stopped, 2 playing, 3 recording the loop, 4 adding to it), where it is in the loop, from 0 to
+/// 1, and how many seconds the loop has.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct Trace {
+    pub block: BlockId,
+    pub count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

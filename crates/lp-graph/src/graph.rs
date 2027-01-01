@@ -1,9 +1,9 @@
 use crate::params::{AtomicF32, Range, Shared, SharedSway, Target, Way};
 use crate::plan::{Amount, Late, Plan, PlanEdge, PlanMidi, PlanNode, PlanParam, PlanTap, Work};
-use crate::processor::{Effect, MOST_MIDI, Place, Value};
+use crate::processor::{Effect, MOST_MIDI, Midi, Place, Value};
 use crate::render::{self, Renderer};
 use crate::{CHUNK, LOOP_DELAY, MAX_CHANNELS};
-use rtrb::{Consumer, RingBuffer};
+use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::*;
@@ -113,10 +113,12 @@ pub struct Graph {
     serial: u64,
     shared: Arc<render::Shared>,
     used: Consumer<Box<Plan>>,
+    played: Producer<(usize, Midi)>,
     params: HashMap<String, Vec<Arc<Shared>>>,
     amounts: HashMap<String, Arc<SharedSway>>,
     meters: HashMap<String, Arc<[AtomicF32]>>,
     readings: HashMap<String, Arc<AtomicF32>>,
+    traces: HashMap<String, Arc<[AtomicF32]>>,
     seen: (u64, Instant),
     wiring: Wiring,
 }
@@ -181,6 +183,7 @@ impl Graph {
     pub fn new(rate: u32) -> (Self, Renderer) {
         // It is emptied before the next plan is sent, so one would be enough.
         let (used_there, used) = RingBuffer::new(4);
+        let (played, played_there) = RingBuffer::new(MOST_MIDI);
         let shared = Arc::new(render::Shared::default());
         shared.rate.store(rate, Relaxed);
         let empty = Box::new(Plan {
@@ -198,6 +201,7 @@ impl Graph {
             plan: empty,
             used: used_there,
             shared: shared.clone(),
+            played: played_there,
             arrived: Vec::with_capacity(4 * MOST_MIDI),
             leaving: Vec::with_capacity(4 * MOST_MIDI),
         };
@@ -209,10 +213,12 @@ impl Graph {
             serial: 0,
             shared,
             used,
+            played,
             params: HashMap::new(),
             amounts: HashMap::new(),
             meters: HashMap::new(),
             readings: HashMap::new(),
+            traces: HashMap::new(),
             seen: (0, Instant::now()),
             wiring: Wiring::default(),
         };
@@ -224,6 +230,11 @@ impl Graph {
         let resolved = resolve(&wiring, self.rate)?;
         for node in resolved.nodes.values() {
             self.readings.entry(node.name.clone()).or_insert_with(|| Arc::new(AtomicF32::new(f32::NAN)));
+            let numbers = if let What::Effect(effect) = &node.what { effect.trace() } else { 0 };
+            let trace = self.traces.entry(node.name.clone()).or_insert_with(|| Arc::new([]));
+            if trace.len() != numbers {
+                *trace = (0..numbers).map(|_| AtomicF32::default()).collect();
+            }
             let shared = self.params.entry(node.name.clone()).or_default();
             if shared.len() != node.params.len() {
                 *shared = node
@@ -278,6 +289,12 @@ impl Graph {
         }
     }
 
+    /// A MIDI message for the start of the next cycle, as if it arrived at this
+    /// port. False when it is lost, because nothing has computed for too long.
+    pub fn play(&mut self, port: usize, bytes: [u8; 3]) -> bool {
+        self.played.push((port, Midi { at: 0, bytes })).is_ok()
+    }
+
     pub fn set_sway(&mut self, edge: &str, new: Sway) {
         if let Some(End::Param { sway, .. }) = self.wiring.edges.get_mut(edge).map(|e| &mut e.to) {
             *sway = new;
@@ -299,6 +316,11 @@ impl Graph {
     /// What an effect says of its work, or NaN while it rests.
     pub fn reading(&self, node: &str) -> f32 {
         self.readings.get(node).map_or(f32::NAN, |r| r.load())
+    }
+
+    /// The picture that an effect has of what it holds. Empty for most.
+    pub fn trace(&self, node: &str) -> impl Iterator<Item = f32> + '_ {
+        self.traces.get(node).into_iter().flat_map(|t| t.iter().map(AtomicF32::load))
     }
 
     /// Where a parameter stands, with CV.
@@ -376,6 +398,7 @@ impl Graph {
         let names: BTreeSet<_> = self.now.nodes.values().map(|n| n.name.clone()).collect();
         self.params.retain(|name, _| names.contains(name));
         self.readings.retain(|name, _| names.contains(name));
+        self.traces.retain(|name, _| names.contains(name));
         let mut names: BTreeSet<_> = self.now.edges.values().map(|e| e.name.clone()).collect();
         self.amounts.retain(|name, _| names.contains(name));
         names.extend(self.now.taps.keys().cloned());
@@ -522,7 +545,8 @@ impl Graph {
                 .collect();
             let midi = self.midi(next, id, arriving, stays.is_some(), &jacks_of);
             let reading = self.readings[&node.name].clone();
-            plan.nodes.push(PlanNode { work, inputs, outputs, input_edges, params, values, reading, midi });
+            let trace = self.traces[&node.name].clone();
+            plan.nodes.push(PlanNode { work, inputs, outputs, input_edges, params, values, reading, trace, midi });
         }
         for (name, (node, output)) in &next.taps {
             if let Some(meter) = self.meters.get(name) {
@@ -700,7 +724,7 @@ fn widths<'a>(wiring: &'a Wiring, order: &[&'a str], late: &BTreeSet<&str>) -> W
                 What::Playback { channels, .. } => (vec![*channels], vec![]),
                 What::MidiIn { .. } | What::MidiOut { .. } => (vec![], vec![]),
                 What::Effect(effect) => {
-                    let inputs: Vec<usize> = (0..effect.inputs()).map(widest).collect();
+                    let inputs: Vec<usize> = (0..effect.inputs()).map(|input| effect.takes(input, widest(input)).clamp(1, MAX_CHANNELS)).collect();
                     let width = |o| effect.width(o, &inputs).clamp(1, MAX_CHANNELS);
                     let outputs = (0..effect.outputs()).map(width).collect();
                     (inputs, outputs)
