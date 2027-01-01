@@ -1,7 +1,7 @@
 /* The library: every block, to be dragged or clicked onto the bench. Laid out, searched and carried as LiveBench's parts
    (packages/workspace/src/panels/parts-panel.tsx and src/search.ts). */
-import { BODIES, el, fresh, isPortal, KINDS, knows, piece, PRESETS, type Bench, type Mirror, type Preset } from '@livepatch/bench';
-import { Paint, Stage } from '@livepatch/gear';
+import { BODIES, el, fresh, isPortal, KINDS, knows, piece, PRESETS, still, type Bench, type Mirror, type Preset } from '@livepatch/bench';
+import { Paint, Stage, type Mark } from '@livepatch/gear';
 import { icon, tip } from './parts.ts';
 
 /** What a block is called while it is dragged out of another window. */
@@ -300,8 +300,9 @@ function photograph(mirror: Mirror, kinds: string[], into: Map<string, string>):
     const view = { x: p.w / 2 - W / 2 / scale, y: p.h / 2 - H / 2 / scale, scale };
     stage.gear([p]);
     paint.marks('screens', p.drawn ?? []);
-    paint.marks('levels', p.meters.map((m) => ({ kind: 'bar', x: m.x, y: m.y, w: m.w, h: m.h, r: 1, color: [0.16, 0.19, 0.21] })));
-    paint.words(p.words.map((t) => ({ ...t, px: t.size * scale })), RATIO);
+    const screen = still(p, true);
+    paint.marks('levels', [...p.meters.map((m): Mark => ({ kind: 'bar', x: m.x, y: m.y, w: m.w, h: m.h, r: 1, color: [0.16, 0.19, 0.21] })), ...screen.marks]);
+    paint.words([...p.words, ...screen.words].map((t) => ({ ...t, px: t.size * scale })), RATIO);
     stage.draw(view, W, H, RATIO);
     paint.draw(view, canvas.width, canvas.height, RATIO);
     const cut = document.createElement('canvas');

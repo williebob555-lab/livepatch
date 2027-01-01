@@ -24,6 +24,7 @@ pub mod oscillator;
 pub mod reverb;
 pub mod sample_hold;
 pub mod sequencer;
+pub mod tuner;
 pub mod vca;
 pub mod beat;
 pub mod clouds;
@@ -65,6 +66,7 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(delay::Delay),
         Box::new(reverb::Reverb),
         Box::new(looper::Looper),
+        Box::new(tuner::Tuner),
         Box::new(beat::Beat),
         Box::new(clouds::Clouds),
         Box::new(follower::Follower),

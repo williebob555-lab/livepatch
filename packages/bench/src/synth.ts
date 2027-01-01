@@ -283,8 +283,7 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
   const kind = m.kind(b.kind);
   const { w } = panel;
   Object.assign(p, { form: 'module', w, h: HIGH });
-  p.names.set('name', { block: id });
-  p.words.push(fitted(word(p, b.name, w / 2, 18, 17, { font: 'heavy', names: 'name', part: 'name' }), w - 14, 8));
+  moduleName(p, id, b.name);
 
   const read = (param: string) => {
     const spec = kind?.params.find((q) => q.id === param);
@@ -327,6 +326,11 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     if (b.kind === 'looper') asTape(p, param);
   }
   jacksOf(p, id, kind, panel.jacks);
+}
+/** What a module is called, above everything else on it. */
+export function moduleName(p: Piece, id: string, name: string): void {
+  p.names.set('name', { block: id });
+  p.words.push(fitted(word(p, name, p.w / 2, 18, 17, { font: 'heavy', names: 'name', part: 'name' }), p.w - 14, 8));
 }
 /** Jacks in the face, each with its name above it. */
 export function jacksOf(p: Piece, id: string, kind: Kind | undefined, places: Place[]): void {

@@ -1,6 +1,6 @@
 /* How the picked block looks: its shape, its colour, its lettering and where its controls are. */
 import { fitPoints, formOf, Paint, rgb, SHAPES, simplify, Stage, trace, type Mark, type ShapePoint } from '@livepatch/gear';
-import { el, fits, jackPart, KINDS, lookOf, nameOf, allPieces, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
+import { el, fits, jackPart, KINDS, lookOf, nameOf, allPieces, still, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
 import type { Edit } from '@livepatch/protocol';
 import { keep, recall } from './store.ts';
 
@@ -124,8 +124,9 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
       });
     });
     paint.marks('screens', p?.drawn ?? []);
-    paint.marks('levels', dark);
-    paint.words((p?.words ?? []).map((t) => ({ ...t, px: t.size * view.scale })), ratio);
+    const screen = p ? still(p, false) : { marks: [], words: [] };
+    paint.marks('levels', [...dark, ...screen.marks]);
+    paint.words([...(p?.words ?? []), ...screen.words].map((t) => ({ ...t, px: t.size * view.scale })), ratio);
     stage.draw(view, w, h, ratio);
     paint.draw(view, canvas.width, canvas.height, ratio);
     handles();

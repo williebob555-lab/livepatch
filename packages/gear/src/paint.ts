@@ -172,14 +172,14 @@ class Letters {
 }
 const split = (text: string) => text.match(/\P{M}\p{M}*/gu) ?? [];
 
-type List = 'hide' | 'screens' | 'levels' | 'words' | 'cables' | 'over' | 'front' | 'marks';
+type List = 'hide' | 'screens' | 'levels' | 'words' | 'live' | 'cables' | 'over' | 'front' | 'marks';
 export class Paint {
   private readonly lists = new Map<List, { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; step: number; count: number }>();
   private readonly programs: Record<'mark' | 'cable' | 'text' | 'hide', { program: WebGLProgram; at: Map<string, WebGLUniformLocation> }>;
   private readonly corners: WebGLBuffer;
   private readonly letters: Letters;
-  /** The letters no longer fitted and were drawn anew: what was written before has to be written again. */
-  stale = false;
+  /** What was written last. When the letters no longer fit they are all drawn anew, elsewhere, and then the other list has to be written again. */
+  private readonly written = new Map<'words' | 'live', [Text[], number]>();
 
   constructor(private readonly gl: WebGL2RenderingContext) {
     const make = (vertex: string, fragment: string) => {
@@ -282,7 +282,14 @@ export class Paint {
     for (const m of list) data.push(m.x, m.y, m.w, m.h, (1 + (m.high ?? SKY)) * (m.kind === 'ring' ? 1 : -1), m.r ?? 0, m.line ?? 1, m.turn ?? 0, ...m.color, m.alpha ?? 1);
     this.fill(name, data, 3, true);
   }
-  words(list: Text[], ratio: number): void {
+  /** `live` is for lettering that changes with the sound, so that the rest stays as it is. */
+  words(list: Text[], ratio: number, name: 'words' | 'live' = 'words'): void {
+    this.written.set(name, [list, ratio]);
+    if (this.write(name)) for (const other of this.written.keys()) if (other !== name) this.write(other);
+  }
+  /** Whether the letters had to be drawn anew. */
+  private write(name: 'words' | 'live'): boolean {
+    const [list, ratio] = this.written.get(name)!;
     for (let again = 0; again < 2; again++) {
       try {
         const data: number[] = [];
@@ -313,13 +320,14 @@ export class Paint {
             x += g.go;
           }
         }
-        this.fill('words', data, 3, true);
-        return;
+        this.fill(name, data, 3, true);
+        return again > 0;
       } catch (e) {
         if ((e as Error).message !== FULL) throw e;
         this.letters.clear();
       }
     }
+    return true;
   }
 
   /** `sight` is what the camera saw, when it leans. */
@@ -368,6 +376,7 @@ export class Paint {
     boxes('screens', 'mark');
     boxes('levels', 'mark');
     boxes('words', 'text');
+    boxes('live', 'text');
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.depthFunc(gl.LEQUAL);

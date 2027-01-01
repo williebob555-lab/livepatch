@@ -14,6 +14,7 @@ import { buildClouds, buildMaths, buildPamela, buildPlaits, buildRipples, buildS
 import { GATES } from './logic.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { keyboardSettings } from './synth.ts';
+import { VIEWS, type Picture } from './tuner.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
 import { buildPack, channelsOnAir, WIRELESS } from './wireless.ts';
 
@@ -45,6 +46,7 @@ export const KINDS: Record<string, Kind> = {
   delay: { title: 'Delay', about: 'Echoes that bend like tape', look: 'sky', group: 'Effects', also: 'echo repeat tape time slapback wobble feedback pedal eurorack module' },
   reverb: { title: 'Reverb', about: 'A room of any size, or a frozen one', look: 'violet', group: 'Effects', also: 'room hall space ambience tail freeze hold drone pedal eurorack module' },
   looper: { title: 'Looper', about: 'Records a loop, and more on top of it', look: 'light', group: 'Effects', also: 'loop record overdub sample tape reverse half speed waveform pedal eurorack module' },
+  tuner: { title: 'Tuner', about: 'Which note it is, and how far off', look: 'navy', group: 'Effects', also: 'tune tuning pitch note cents hertz strobe needle chromatic guitar bass string a4 440 frequency cv mute pedal eurorack module' },
   'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', settings: (m, id) => keyboardSettings(m, id) },
   keyboard: { title: 'Keyboard', about: 'Notes from the mouse or the computer’s keys', look: 'black', group: 'Synth', also: 'piano keys midi play type note button pitch gate cv virtual' },
   oscillator: { title: 'Oscillator', about: 'A tone in four shapes', look: 'yellow', group: 'Synth', also: 'vco osc sine saw pulse square triangle tone sound source' },
@@ -185,6 +187,9 @@ export interface Piece extends Gear {
   tells?: Map<string, string>;
   /** The picture of a loop, in the core's `Trace` of this block. What lies outside of `from` and `to`, 0 to 1, is not played. */
   wave?: Box & { part: string; block: string; from: number; to: number; color: Rgb };
+  /** A picture that goes on by itself, from what the core tells of this block (`Trace`), with lettering. What it draws counts
+      from the corner of its box. `past` is from the call before, `time` is in seconds, and `sample` is for a picture of the block. */
+  moving?: Box & { part: string; block: string; sample: number[]; draw(told: Iterable<number> | undefined, time: number, past: unknown): Picture };
   /** The places on its screens that a hand can take. */
   grips?: Hold[];
   /** Where the face lies in the body. */
@@ -213,6 +218,13 @@ export function gripsOf(screen: Screen, box: Box, block: string, b: Block, param
       return spec ? [[param, valueOf(b, path + param, spec)]] : [];
     }))),
   }));
+}
+/** What moves by itself on a piece, as it looks at one moment: at rest, or while it hears its sample. */
+export function still({ moving }: Piece, sounds: boolean): { marks: Mark[]; words: Word[] } {
+  if (!moving) return { marks: [], words: [] };
+  const { marks, words } = moving.draw(sounds ? moving.sample : undefined, 0, undefined);
+  const there = <T extends { x: number; y: number }>(q: T): T => ({ ...q, x: q.x + moving.x, y: q.y + moving.y });
+  return { marks: marks.map(there), words: words.map(there) };
 }
 export interface End {
   x: number;
@@ -254,6 +266,7 @@ export function say(p: Param, value: number): string {
     case 'decibels':
       return `${sign(value)}${digits(value).replace('-0.0', '0.0')} dB`;
     case 'hertz':
+      if (p.id === 'a4') return `${value.toFixed(1)} Hz`;
       return value >= 1000 ? `${(value / 1000).toFixed(1)} kHz` : `${value.toFixed(0)} Hz`;
     case 'seconds':
       return value >= 1 ? `${value.toFixed(1)} s` : `${(value * 1000).toFixed(value < 0.01 ? 1 : 0)} ms`;
@@ -276,6 +289,9 @@ export function say(p: Param, value: number): string {
       if (/^(steps|loop)\d$/.test(p.id)) return Math.round(value) ? String(Math.round(value)) : 'Off';
       if (/^(hits|rotate)\d$/.test(p.id)) return String(Math.round(value));
       if (p.id === 'type') return GATES[Math.round(value)] ?? '';
+      if (p.id === 'view') return VIEWS[Math.round(value)] ?? '';
+      if (p.id === 'tolerance') return `±${value.toFixed(1)} ct`;
+      if (p.id === 'transpose') return `${Math.round(value) > 0 ? '+' : ''}${Math.round(value) || 0} st`;
       if (p.id === 'steps') return String(Math.round(value));
       if (p.id === 'offset') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
       if (/^note\d+$/.test(p.id)) return noteName(value);
@@ -453,7 +469,7 @@ function finish(p: Piece): void {
   const line = trace(shape, body.w, body.h);
   Object.assign(p, { w: body.w, h: body.h, face: { x: body.x, y: body.y } });
   if (style.shape) p.outline = line;
-  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.stages ?? []).flat(), ...(p.dot ? [p.dot] : []), ...(p.wave ? [p.wave] : []), ...(p.grips ?? [])];
+  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.stages ?? []).flat(), ...(p.dot ? [p.dot] : []), ...(p.wave ? [p.wave] : []), ...(p.moving ? [p.moving] : []), ...(p.grips ?? [])];
   for (const q of all()) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
   p.rules = p.rules.map(([a, b, c, d]) => [a + body.x, b + body.y, c + body.x, d + body.y]);
   // Jacks first, because the lettering of the others must stay clear of them.

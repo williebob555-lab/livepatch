@@ -462,6 +462,25 @@ Each is a pedal or a Eurorack module. They are no modules of a mixer, because th
   bars. `Piece.wave` draws it.
 - `packages/bench/tests/pedals.js` drags on their screens and records a loop, with `BODY=module` as Eurorack modules.
 
+## Tuner
+
+`tuner.rs` in `crates/lp-core/src/blocks`, measured in cents by `crates/lp-core/tests/tuner.rs`, and its
+looks in `packages/bench/src/tuner.ts`, tested by `packages/bench/tests/tuner.js` (`BODY=module` for the Eurorack module).
+
+- **The core tells four numbers** (`Processor::trace`): the pitch in hertz, how sure that is, and where A4 and the
+  tolerance stand with their CV. The name of the note, the cents and the pictures come from those, so the
+  screen and the Cents and Lock jacks can not disagree. Transpose, Flats and View are only kept by the core.
+- **The first delay that fits, not the best one** (YIN), or a bass is read an octave too low. Eight periods later the
+  same dip gives the last cents. The comparison is spread over all chunks, 12 looks in a second.
+- **The first look at a new note still has the old one in it**, so nothing is smoothed until two looks agree. When
+  they were smoothed at once, a new note began 14 cents off and crept to its place.
+- Pitch keeps its last voltage in silence, so that a synth that follows does not slide away. 0 V is middle C whatever
+  A4 is, because Pitch stands for hertz.
+- It is never neutral, or it would not be called, and `KindOf::shows`, so one can tune with its output going nowhere.
+- **`Piece.moving`** is for any screen that goes on by itself and has lettering that changes. It draws from the trace and from
+  what it returned before. Its words are a list of their own (`live` in `Paint.words`), so the rest is not written anew
+  for each frame. `look` has to say all that can be seen, or a change is not drawn. `still` draws it for the Library and Customize.
+
 ## Modules of a synthesizer
 
 MIDI In, Keyboard, Sequencer, Oscillator, Noise, Filter, Envelope, VCA, LFO, Sample & Hold and Math (`crates/lp-core/src/blocks`, shared

@@ -41,7 +41,7 @@ export { onRack, setRack } from './rack.ts';
 export { isPortal } from './unit.ts';
 export { condition, Mirror } from './core.ts';
 export { load } from './fonts.ts';
-export { allPieces, fits, isHardware, jackPart, KINDS, knows, lookOf, nameOf, piece, pieces, say, titleOf, valueOf, type Look, type Piece, type Style } from './gear.ts';
+export { allPieces, fits, isHardware, jackPart, KINDS, knows, lookOf, nameOf, piece, pieces, say, still, titleOf, valueOf, type Look, type Piece, type Style } from './gear.ts';
 
 /** Where an end of a cable is: in a jack, called `<block>:<port>`, or lying somewhere. */
 type Spot = { jack: string } | { x: number; y: number };
@@ -122,7 +122,7 @@ interface Floor {
   wires: Map<string, Wire>;
   resting: Map<string, Path>;
   laid: string;
-  shown: Map<string, { lamps: number; level: number; peak: number; since: number; clipped: number }>;
+  shown: Map<string, { lamps: number; level: number; peak: number; since: number; clipped: number; past?: unknown }>;
   /** What moves its faders by itself, and whether one is on its way. */
   motors: Motors;
   driving: boolean;
@@ -935,7 +935,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (dirty.gear || dirty.marks || dirty.cables) paint.marks('marks', marks());
     if (dirty.marks && !peeking) tellPicked();
     if (dirty.gear) fallen = true;
-    levels();
+    levels(ratio);
     dirty.gear = dirty.cables = dirty.words = dirty.marks = false;
     if (driving) touch('gear');
   }
@@ -1139,7 +1139,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const [HOLD, CLIP] = [1500, 3000];
   /** How much of its way a dot on a screen falls in a second. */
   const FALL = 1.8;
-  function levels(): void {
+  function levels(ratio: number): void {
     const fresh: Mark[] = [];
     const time = performance.now();
     let changed = fallen || dirty.words || (!peeking && (leaning !== wanted || leaned !== leaning));
@@ -1257,6 +1257,23 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       }
       if (long > 0 && !making) put({ kind: 'bar', x: x + head * w - 0.8, y, w: 1.6, h, r: 0.8, color: does === 4 ? rgb('#ff5a48') : rgb('#ffffff') });
     }
+    // Pictures that go on by themselves, and what stands beside them.
+    const says: Text[] = [];
+    for (const p of list) {
+      if (!p.moving) continue;
+      const { x, y, w, h, block, draw } = p.moving;
+      const key = `${p.id} moving`;
+      const before = shown.get(key)?.past as { past: unknown; look: string } | undefined;
+      const { marks, words, past, look } = draw(mirror.levels.length ? mirror.trace(block) : undefined, time / 1000, before?.past);
+      if (before?.look !== look) changed = true;
+      live.add(key);
+      shown.set(key, { lamps: 0, level: 0, peak: 0, since: 0, clipped: 0, past: { past, look } });
+      const raised = up(p, x + w / 2, y + h / 2);
+      const lies = high(p, x + w / 2, y + h / 2);
+      const [left, top] = [p.x + x, p.y + y];
+      for (const q of marks) if (!covered(p, left + q.x + q.w / 2, top + q.y + q.h / 2)) fresh.push({ ...q, x: left + q.x, y: top + q.y - raised, high: lies });
+      for (const q of words) if (!covered(p, left + q.x, top + q.y) && inView(left + q.x, top + q.y, q.size)) says.push({ ...q, x: left + q.x, y: top + q.y - raised, high: lies, px: q.size * view.scale * shorter(p, x + w / 2, y + h / 2) });
+    }
     // How far CV moves each control, and where it has it now.
     for (const [jack, { piece: p, cv }] of sockets) {
       const c = cv?.control;
@@ -1286,6 +1303,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!changed && lamps.length === fresh.length) return;
     lamps = fresh;
     paint.marks('levels', lamps);
+    paint.words(says, ratio, 'live');
   }
 
   function tellStatus(): void {
