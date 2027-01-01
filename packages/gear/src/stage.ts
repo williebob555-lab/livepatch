@@ -9,6 +9,10 @@ import { inkOn, MM, rgb, STACK, TEE, type Look, type Rgb } from './looks.ts';
 import * as shapes from './shapes.ts';
 import { ROCK } from './unit.ts';
 
+/** How far away the camera stands, and how far it sees, in millimetres. */
+const [AWAY, FAR] = [1500, 4000];
+/** How far up gear in the hand hangs, in millimetres. */
+export const RAISED = 14;
 export interface View {
   x: number;
   y: number;
@@ -18,6 +22,17 @@ export interface View {
       Jacks and cables stay where they are, and what is higher moves up, by `lift`. */
   lean?: number;
 }
+/** What stands highest at each pixel of a picture from a leaning camera, as the depth that `SIGHT` reads. */
+export interface Sight {
+  depth: WebGLTexture;
+  lean: number;
+}
+/** For shaders that draw flat things over the gear: whether something taller stands in front of a place this high, in
+    millimetres. `lean` is the sine and cosine, half the height of the picture in millimetres, and whether it leans. */
+export const SIGHT = `uniform highp sampler2D sight; uniform vec4 lean;
+bool behind(float high){ if (lean.w < .5) return false; ivec2 all = textureSize(sight, 0);
+  float d = 1. + texelFetch(sight, ivec2(gl_FragCoord.xy), 0).r * ${FAR - 1}., down = (1. - gl_FragCoord.y / float(all.y) * 2.) * lean.z;
+  return ${JACK}. + (${AWAY}. - down * lean.x - d) * lean.y > high + 1.5; }`;
 interface Place {
   x: number;
   y: number;
@@ -131,13 +146,15 @@ export const FADER = 118;
 const dimmed = (c: Rgb): Rgb => c.map((v) => 0.07 + v * 0.1) as Rgb;
 /** A 3.5 mm jack and its plug, against a 6.3 mm one. */
 const MINI = STACK.small;
+/** Only its depth counts. */
+const PLAIN = new THREE.MeshBasicMaterial();
 const RUBBER = new THREE.Color('#2c3034');
 
 export class Stage {
   readonly gl: WebGL2RenderingContext;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 4000);
+  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, FAR);
   private readonly lamp: THREE.DirectionalLight;
   private readonly bodies = new Map<string, { key: string; group: THREE.Group }>();
   private readonly skins = new Map<string, THREE.Material>();
@@ -224,7 +241,7 @@ export class Stage {
     const seen = new Set<string>();
     for (const g of list) {
       seen.add(g.id);
-      const up = lifted.has(g.id) ? 14 : 0;
+      const up = lifted.has(g.id) ? RAISED : 0;
       this.body(g).position.set(g.x * MM, up, g.y * MM);
       const at = (x: number, y: number) => {
         const { high, tilt } = seatOf(g, x, y);
@@ -329,16 +346,20 @@ export class Stage {
   part(view: View, w: number, h: number, ratio: number, { x, y, w: pw, h: ph }: { x: number; y: number; w: number; h: number }): void {
     const { renderer: r } = this;
     this.kept = this.drawn = '';
+    this.straighten(view);
     this.render(view, w, h, ratio, () => {
       r.setScissorTest(true);
       r.setScissor(x / ratio, h - (y + ph) / ratio, pw / ratio, ph / ratio);
     });
   }
+  /** Plugs that share a jack lean too, as far as the camera does not. */
+  private straighten({ lean = 0 }: View): void {
+    if (this.leaning === lean) return;
+    this.leaning = lean;
+    this.plugs(this.plugList);
+  }
   draw(view: View, w: number, h: number, ratio: number): void {
-    if (this.leaning !== (view.lean ?? 0)) {
-      this.leaning = view.lean ?? 0;
-      this.plugs(this.plugList);
-    }
+    this.straighten(view);
     const now = [view.x, view.y, view.scale, view.lean ?? 0, w, h, ratio].join();
     if (this.changed || now !== this.drawn) {
       this.drawn = now;
@@ -352,9 +373,39 @@ export class Stage {
       this.kept = now;
     }
   }
+  private target?: THREE.WebGLRenderTarget;
+  private seen = false;
+  /** What a leaning camera saw in the last picture. Straight from above nothing stands in front of anything. */
+  sight({ lean = 0 }: View): Sight | null {
+    if (!lean) return null;
+    const { renderer: r, gl, scene } = this;
+    const [w, h] = [gl.drawingBufferWidth, gl.drawingBufferHeight];
+    if (this.target && (this.target.width !== w || this.target.height !== h)) {
+      this.target.dispose();
+      this.target.depthTexture?.dispose();
+      this.target = undefined;
+    }
+    if (!this.target) {
+      this.target = new THREE.WebGLRenderTarget(w, h, { depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType), minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      this.seen = false;
+    }
+    if (!this.seen) {
+      this.seen = true;
+      r.resetState();
+      scene.overrideMaterial = PLAIN;
+      r.setRenderTarget(this.target);
+      r.render(scene, this.camera);
+      r.setRenderTarget(null);
+      scene.overrideMaterial = null;
+      r.resetState();
+    }
+    const { __webglTexture: depth } = r.properties.get(this.target.depthTexture!) as { __webglTexture?: WebGLTexture };
+    return depth ? { depth, lean } : null;
+  }
   private render(view: View, w: number, h: number, ratio: number, limit?: () => void): void {
     const { renderer: r, camera, lamp } = this;
     r.resetState();
+    this.seen = false;
     const size = [w, h, ratio].join();
     if (size !== this.shared.size) {
       this.shared.size = size;
@@ -369,9 +420,11 @@ export class Stage {
     const tall = half.z * Math.cos(lean);
     Object.assign(camera, { left: -half.x, right: half.x, top: tall, bottom: -tall });
     camera.updateProjectionMatrix();
-    camera.position.set(at.x, JACK + 1500 * Math.cos(lean), at.z + 1500 * Math.sin(lean));
+    camera.position.set(at.x, JACK + AWAY * Math.cos(lean), at.z + AWAY * Math.sin(lean));
     camera.up.set(0, 0, -1);
     camera.lookAt(at.x, JACK, at.z);
+    // The room turns along, or faces would change their colours with what they mirror.
+    this.scene.environmentRotation.x = -lean;
     // Shadows cover more than the view, so that moving around seldom needs new ones.
     const need = Math.max(half.x, half.z) + 30;
     const c = this.cover;

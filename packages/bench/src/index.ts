@@ -1,5 +1,5 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
-import { dress, formOf, Glass, GRID, CAP, LOOKS, inside, lift, PACK, PLUG, riseOf, STACK, TEE, Page, Paint, seatOf, Stage, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Socket, type Text, type View } from '@livepatch/gear';
+import { dress, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, Page, Paint, seatOf, Stage, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
 import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Jack, type Loose, type Source, type Target } from '@livepatch/protocol';
 import { BODIES, bodyOf, type Body } from './bodies.ts';
 import { Calm } from './calm.ts';
@@ -23,6 +23,7 @@ import { besides, fan, place as onPath, tapsOf, without, type Tap, type Taps } f
 import { scenesOf } from './scenes.ts';
 import { typed } from './typed.ts';
 import { Motors } from './motors.ts';
+import { LEAN, steep } from './tilt.ts';
 import { Lay, limb, PIN, type Box, type Strand } from './lie.ts';
 import { load } from './fonts.ts';
 import { SKINS, skinOf, type Skin } from './skins.ts';
@@ -63,6 +64,8 @@ interface Split {
 }
 type Hand =
   | { type: 'pan'; last: Point; button: number }
+  /** Tilts the camera. What stands up on the gear goes along with the pointer. */
+  | { type: 'tilt'; last: Point; button: number }
   /** `rest` moves along with the piece that was grabbed. */
   | { type: 'gear'; piece: Piece; off: Point; rest: { piece: Piece; by: Point }[]; into?: string | null; pulled?: Pulled; /** The cable that it would go into. */ split?: Split | null; /** It was pulled out of its cables, and these close the gap. */ closed?: string[]; /** The workspace whose tab it is held over. */ tab?: string | null | undefined }
   /** Draws a box around what is to be picked, besides what was picked `before`. */
@@ -138,7 +141,7 @@ const FIRST = 'livepatch.first-patch';
 /** The workspace that was shown last. */
 const LAST = 'livepatch.workspace';
 /** `returning`: what is held over the `bay` changed. */
-export type News = 'patch' | 'values' | 'status' | 'settings' | 'picked' | 'levels' | 'returning';
+export type News = 'patch' | 'values' | 'status' | 'settings' | 'picked' | 'levels' | 'returning' | 'tilt';
 /** What the panels around the bench can do with it. */
 export interface Bench {
   /** The copy of the patch that the bench works on, with its undo. Null until it has started. */
@@ -157,6 +160,9 @@ export interface Bench {
   /** Picks gear and brings it into view. */
   show(id: string): void;
   fit(): void;
+  /** Whether somebody tilted the camera, and the way there and back. */
+  readonly tilted: boolean;
+  tilt(): void;
   /** What each meter of some gear shows, from 0 to 1. */
   levels(id: string): { meter: Meter; rows: number[] }[];
   /** What can be set about a block besides its controls. It keeps itself up to date, until `close`. */
@@ -214,6 +220,10 @@ export function openBench(host: HTMLElement, core: Core, around?: Around): Bench
     carry: (kind, at) => now?.carry(kind, at),
     show: (id) => now?.show(id),
     fit: () => now?.fit(),
+    get tilted() {
+      return now?.tilted ?? false;
+    },
+    tilt: () => now?.tilt(),
     levels: (id) => now?.levels(id) ?? [],
     settings: (id) => now?.settings(id) ?? null,
     get level() {
@@ -391,15 +401,18 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     build(seconds, ratio);
     const panes = behind(w, h, ratio, seconds, now, 1);
     stage.draw(view, w, h, ratio);
-    for (const p of panes) p.draw();
-    paint.draw(view, canvas.width, canvas.height, ratio);
+    const sight = stage.sight(view);
+    for (const p of panes) p.draw(sight);
+    paint.draw(view, canvas.width, canvas.height, ratio, sight);
     if (calm.awake) touch('cables');
   }
   /** The camera leans when a piece asks for it, to show what a straight look down hides. */
   function lean(seconds: number): void {
     const cable = hand?.type === 'cable';
     // Not close up, where the way leads through a screen.
-    if (trip || view.scale >= LARGE) wanted = 0;
+    if (trip || atGlass()) wanted = 0;
+    else if (tilt) wanted = tilt;
+    else if (view.scale >= LARGE) wanted = 0;
     else if (!hand || cable) {
       const p = bench(mouse);
       const more = cable ? 80 : 12;
@@ -408,22 +421,55 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     if (leaning !== wanted) {
       leaning += (wanted - leaning) * (1 - Math.exp(-11 * seconds));
-      if (Math.abs(wanted - leaning) < 0.001) leaning = wanted;
+      if (Math.abs(wanted - leaning) < 0.001 || hand?.type === 'tilt' || trip?.then || still.matches) leaning = wanted;
       touch('words', 'marks', 'cables');
     }
     if ((view.lean ?? 0) !== leaning) view = { ...view, lean: leaning };
   }
   let wanted = 0;
   let leaning = 0;
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  /** How far somebody tilted the camera. At 0 it stays straight, and only leans where a piece asks for it. */
+  let tilt = 0;
+  /** The same before it catches at 0, and how far it was when it was last tilted. */
+  let reached = 0;
+  let usual = LEAN.usual;
+  function tiltTo(to: number): void {
+    reached = Math.max(-LEAN.most, Math.min(LEAN.most, to));
+    const next = steep(reached);
+    if (next === tilt) return;
+    const was = tilt;
+    tilt = next;
+    if (tilt) usual = tilt;
+    touch('words', 'marks', 'cables');
+    if (!!was !== !!tilt) news('tilt');
+  }
+  function tiltOver(): void {
+    tiltTo(tilt ? 0 : usual);
+    if (tilt) chrome.say('Hold Shift and drag with the right mouse button to tilt it more or less, also to the back. T makes it straight again.');
+  }
+  /** The glass of a unit nearly fills the window. One goes through it straight. */
+  const atGlass = () => list.some((p) => {
+    if (!p.screen) return false;
+    const a = glassOf(p);
+    const [w, h] = [across(), down()];
+    return view.scale > filling(a, w, h) * 0.6 && a.x < view.x + w / view.scale && a.x + a.w > view.x && a.y < view.y + h / view.scale && a.y + a.h > view.y;
+  });
   /** The pointer is over the bench. */
   let over = false;
   /** How far up a place on a piece is in the picture. */
-  const up = (p: Piece, x: number, y: number) => lift(seatOf(p, x, y).high, view.lean);
+  const up = (p: Piece, x: number, y: number) => lift(high(p, x, y), view.lean);
+  /** A slope that the camera sees from behind is shorter in the picture, and lettering on it smaller, so that lines keep apart. */
+  const shorter = (p: Piece, x: number, y: number) => (view.lean ? Math.max(0.4, Math.min(1, 1 + Math.tan(seatOf(p, x, y).tilt) * Math.tan(view.lean))) : 1);
+  /** How high that place is, in millimetres. */
+  const high = (p: Piece, x: number, y: number) => seatOf(p, x, y).high + raise(p.id);
+  /** Gear in the hand hangs above the other. */
+  const raise = (id: string | undefined) => (!peeking && (carried?.id === id || inHand().some((q) => q.id === id)) ? RAISED : 0);
 
   /** The glass of a unit on this level, in units of the bench. */
   const glassOf = (p: Piece): Rect => ({ x: p.x + p.screen!.x, y: p.y + p.screen!.y, w: p.screen!.w, h: p.screen!.h });
   /** Draws what is behind each glass that is in view, and gives what lays it over the glass. */
-  function behind(w: number, h: number, ratio: number, seconds: number, now: number, deep: number): { fresh: boolean; draw(): void }[] {
+  function behind(w: number, h: number, ratio: number, seconds: number, now: number, deep: number): { fresh: boolean; draw(sight?: Sight | null): void }[] {
     const [W, H] = [canvas.width, canvas.height];
     const outside = view;
     const pixels = ratio * outside.scale;
@@ -442,6 +488,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         }
         const next = inward(outside, area, showing(area, bounds(), floor.slack));
         if (Math.abs(next.scale / view.scale - 1) > 1e-6) dirty.words = true;
+        // Behind a glass all is seen straight.
+        if (view.lean) dirty = all();
         view = next;
         const before = lamps;
         const work = dirty.gear || dirty.cables || dirty.words || dirty.marks;
@@ -464,7 +512,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const cover = above && above.id !== p.id ? { x: (above.x - outside.x) * pixels, y: (above.y - outside.y) * pixels, w: above.w * pixels, h: above.h * pixels } : undefined;
       // The real screen has 480 dots in a line. Half as many are coarse enough to be seen on the way in.
       const slip = -up(p, p.screen.x, p.screen.y) * pixels;
-      return [{ fresh, draw: () => glass.draw(f.page!.texture, { ...pane, y: pane.y + slip }, near, pane.w / 240, W, H, cover, slip) }];
+      const lies = high(p, p.screen.x, p.screen.y);
+      return [{ fresh, draw: (sight = null) => glass.draw(f.page!.texture, { ...pane, y: pane.y + slip }, near, pane.w / 240, W, H, cover, slip, { sight, half: (h / 2 / outside.scale) * MM, high: lies }) }];
     });
   }
   /** If the computer can't keep up while something moves, the picture gets coarser until it stands still again. */
@@ -774,7 +823,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!view.lean) return path;
     const [a, b] = [wire.from, wire.to].map((s) => {
       const q = 'jack' in s ? sockets.get(s.jack) : null;
-      return q?.socket.front ? up(q.piece, q.socket.x, q.socket.y) : 0;
+      return q ? (q.socket.front ? up(q.piece, q.socket.x, q.socket.y) : lift(JACK + raise(q.piece.id), view.lean)) : 0;
     }) as [number, number];
     return a || b ? path.map(([x, y], i) => [x, y - a - ((b - a) * i) / (path.length - 1)]) : path;
   }
@@ -889,22 +938,26 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     return list.flatMap((p) =>
       p.words
         .filter((t) => !covered(p, p.x + t.x, p.y + t.y) && inView(p.x + t.x, p.y + t.y, t.size))
-        .map((t) => ({ text: t.text, x: p.x + t.x, y: p.y + t.y - up(p, t.x, t.y), px: t.size * view.scale, font: t.font, align: t.align, middle: t.middle, color: t.color })),
+        .map((t) => ({ text: t.text, x: p.x + t.x, y: p.y + t.y - up(p, t.x, t.y), high: high(p, t.x, t.y), px: t.size * view.scale * shorter(p, t.x, t.y), font: t.font, align: t.align, middle: t.middle, color: t.color })),
     );
   }
   function screens(): Mark[] {
     return list.flatMap((p) => {
       const [first] = p.panes ?? [];
       if (!p.drawn || !first) return [];
-      const raised = up(p, first.x + first.w / 2, first.y + first.h / 2);
+      const middle = [first.x + first.w / 2, first.y + first.h / 2] as const;
       // The screens of a console lie at different heights, and slope with its face.
-      const height = (q: Mark) => (p.form === 'console' ? up(p, q.x + q.w / 2, q.y + q.h / 2) : raised);
-      return p.drawn.filter((q) => !covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)).map((q) => ({ ...q, x: p.x + q.x, y: p.y + q.y - height(q) }));
+      const over = (q: Mark) => (p.form === 'console' ? ([q.x + q.w / 2, q.y + q.h / 2] as const) : middle);
+      return p.drawn.filter((q) => !covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)).map((q) => ({ ...q, x: p.x + q.x, y: p.y + q.y - up(p, ...over(q)), high: high(p, ...over(q)) }));
     });
   }
   function marks(): Mark[] {
     const all: Mark[] = [];
-    const framed = (p: Piece) => all.push({ kind: 'ring', x: p.x - 6, y: p.y - 6 - up(p, p.w / 2, p.h / 2), w: p.w + 12, h: p.h + 12, r: 8, color: WHITE, line: 1.6 });
+    // A slope is shorter or longer in the picture when the camera leans.
+    const framed = (p: Piece) => {
+      const [back, front] = [up(p, p.w / 2, 0), up(p, p.w / 2, p.h)];
+      all.push({ kind: 'ring', x: p.x - 6, y: p.y - 6 - back, w: p.w + 12, h: p.h + 12 + back - front, r: 8, color: WHITE, line: 1.6 });
+    };
     const ringed = (p: Piece, c: Control, line: number) => {
       const a = ringOf(c);
       all.push({ kind: 'ring', ...a, x: p.x + a.x, y: p.y + a.y - up(p, c.x, c.y), color: WHITE, line });
@@ -1073,6 +1126,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const all = rows(p, m);
         let clipped = false;
         const raised = up(p, m.x + m.w / 2, m.y + m.h / 2);
+        const lies = high(p, m.x + m.w / 2, m.y + m.h / 2);
         const long = m.upright ? m.h : m.w;
         const n = Math.max(1, m.id === 'gate' ? 1 : Math.round(long / (m.step ?? 8)));
         const wide = (m.upright ? m.w : m.h) / all.length;
@@ -1097,12 +1151,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
             const color = m.reduction ? '#ff9a2e' : m.scale ? (share > standing(m, -3) + 0.01 ? '#ff8a2a' : share > standing(m, -12) + 0.01 ? '#ffc93c' : '#3ddc84') : share > 0.99 && m.id !== 'gate' ? '#ff4a3a' : share > 0.8 && m.id !== 'gate' ? '#ffc93c' : '#3ddc84';
             const along = m.upright !== !!m.reduction ? long - (k + 1) * step + 0.8 : k * step + 0.8;
             const [x, y, w, h] = m.upright ? [across, along, thick, step - 1.6] : [along, across, step - 1.6, thick];
-            if (!covered(p, p.x + m.x + x, p.y + m.y + y)) fresh.push({ kind: 'bar', x: p.x + m.x + x, y: p.y + m.y + y - (m.scale ? up(p, m.x + x, m.y + y + h / 2) : raised), w, h, r: 1, color: rgb(on ? color : '#2a3036') });
+            if (!covered(p, p.x + m.x + x, p.y + m.y + y)) fresh.push({ kind: 'bar', x: p.x + m.x + x, y: p.y + m.y + y - (m.scale ? up(p, m.x + x, m.y + y + h / 2) : raised), high: m.scale ? high(p, m.x + x, m.y + y + h / 2) : lies, w, h, r: 1, color: rgb(on ? color : '#2a3036') });
           }
         });
         for (const [, at] of (!m.unmarked && m.scale) || []) {
           const [x, y, w, h] = m.upright ? [m.x - 5, m.y + m.h * (1 - at) - 0.5, 3.5, 1] : [m.x + m.w * at - 0.5, m.y + m.h + 1.5, 1, 3];
-          if (!covered(p, p.x + x, p.y + y)) fresh.push({ kind: 'bar', x: p.x + x, y: p.y + y - up(p, x, y), w, h, r: 0, color: rgb('#8b95a0') });
+          if (!covered(p, p.x + x, p.y + y)) fresh.push({ kind: 'bar', x: p.x + x, y: p.y + y - up(p, x, y), high: high(p, x, y), w, h, r: 0, color: rgb('#8b95a0') });
         }
         if (m.clip) {
           const { x, y, w, h } = m.clip;
@@ -1110,7 +1164,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           live.add(key);
           if (!!shown.get(key)?.lamps !== clipped) changed = true;
           shown.set(key, { lamps: clipped ? 1 : 0, level: 0, peak: 0, since: 0, clipped: 0 });
-          if (!covered(p, p.x + x, p.y + y)) fresh.push({ kind: 'bar', x: p.x + x, y: p.y + y - up(p, x, y), w, h, r: 1.5, color: rgb(clipped ? '#ff3b2f' : '#4a1d1c') });
+          if (!covered(p, p.x + x, p.y + y)) fresh.push({ kind: 'bar', x: p.x + x, y: p.y + y - up(p, x, y), high: high(p, x, y), w, h, r: 1.5, color: rgb(clipped ? '#ff3b2f' : '#4a1d1c') });
         }
       }
     }
@@ -1123,15 +1177,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const inlet = `${p.blocks[0]}:in`;
       const loudest = Math.max(0, ...[...wires].flatMap(([id, wire]) => ('jack' in wire.to && wire.to.jack === inlet ? mirror.peaks(id) : [])));
       const level = Math.max(Math.min(1, 1 - (20 * Math.log10(Math.max(loudest, 1e-6))) / least), (before?.level ?? 0) - (FALL * (time - (before?.since ?? time))) / 1000, 0);
-      const [left, high] = level > 0 ? place(least * (1 - level), mirror.reading(p.blocks[0]!)) : [0, 0];
-      const [count, peak] = [Math.round(left * w * 2), Math.round(high * h * 2)];
+      const [left, tall] = level > 0 ? place(least * (1 - level), mirror.reading(p.blocks[0]!)) : [0, 0];
+      const [count, peak] = [Math.round(left * w * 2), Math.round(tall * h * 2)];
       if (before?.lamps !== count || before.peak !== peak) changed = true;
       live.add(key);
       shown.set(key, { lamps: count, level, peak, since: time, clipped: 0 });
       const [cx, cy] = [p.x + x + count / 2, p.y + y + h - peak / 2];
       if (!count || covered(p, cx, cy)) continue;
       const raised = up(p, x + w / 2, y + h / 2);
-      for (const [r, color] of [[4.6, '#0b0e11'], [3.4, '#ffffff']] as const) fresh.push({ kind: 'bar', x: cx - r, y: cy - r - raised, w: 2 * r, h: 2 * r, r, color: rgb(color) });
+      const lies = high(p, x + w / 2, y + h / 2);
+      for (const [r, color] of [[4.6, '#0b0e11'], [3.4, '#ffffff']] as const) fresh.push({ kind: 'bar', x: cx - r, y: cy - r - raised, high: lies, w: 2 * r, h: 2 * r, r, color: rgb(color) });
     }
     // The step that a sequencer is at.
     for (const p of list) {
@@ -1144,7 +1199,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       shown.set(key, { lamps: at, level: 0, peak: 0, since: 0, clipped: 0 });
       for (const q of p.stages[at] ?? []) {
         const raised = up(p, q.x + q.w / 2, q.y + q.h / 2);
-        if (!covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
+        if (!covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised, high: high(p, q.x + q.w / 2, q.y + q.h / 2) });
       }
     }
     // A loop, and where it plays. While it is made, all of it so far.
@@ -1162,8 +1217,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       live.add(key);
       shown.set(key, { lamps: count, level: 0, peak, since: 0, clipped: 0 });
       const raised = up(p, x + w / 2, y + h / 2);
+      const lies = high(p, x + w / 2, y + h / 2);
       const put = (q: Mark) => {
-        if (!covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
+        if (!covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised, high: lies });
       };
       const making = does === 3;
       for (let i = 0; i < n; i++) {
@@ -1224,7 +1280,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   function fit(): void {
     survey();
     route();
-    view = whole(bounds(), canvas.clientWidth, canvas.clientHeight, top);
+    const box = bounds();
+    // Tilted, the gear reaches farther up in the picture, or farther down.
+    if (tilt) for (const p of list) {
+      const rises = lift(formOf(p).tall ?? formOf(p).high, tilt);
+      const [y0, y1] = [Math.min(box.y, p.y - rises), Math.max(box.y + box.h, p.y + p.h - rises)];
+      Object.assign(box, { y: y0, h: y1 - y0 });
+    }
+    view = whole(box, canvas.clientWidth, canvas.clientHeight, top);
     touch('words');
   }
   /** Shows another level, and forgets what was in the hand or picked on this one. */
@@ -2035,7 +2098,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const near = Math.max(18, 9 / view.scale);
     let best: Under | null = null;
     let least = near;
-    for (const id of wires.keys()) {
+    const shut = screened(p);
+    for (const id of shut ? [] : wires.keys()) {
       for (const side of ['from', 'to'] as const) {
         const e = end(id, side);
         const far = (p.x - e.x) * e.dx + (p.y - e.y) * e.dy;
@@ -2051,14 +2115,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (best) return best;
     const taken = new Set(another ? [] : [...wires.values()].flatMap((w) => [w.from, w.to]).flatMap((s) => ('jack' in s ? [s.jack] : [])));
     for (const [jack, { piece, socket, pack, cv }] of sockets) {
-      if (cv || socket.front || taken.has(jack)) continue;
+      if (shut || cv || socket.front || taken.has(jack)) continue;
       const along = (p.x - piece.x - socket.x) * socket.dx + (p.y - piece.y - socket.y) * socket.dy;
       const across = Math.abs((p.x - piece.x - socket.x) * socket.dy + (p.y - piece.y - socket.y) * socket.dx);
       // The name printed beside a unit's jack belongs to its face.
       if (along > (socket.title ? -8 : socket.dy ? -18 : -40) && along < (pack ? 6 : 26) && across < 19) return { on: 'socket', jack, socket };
     }
-    for (let i = list.length - 1; i >= 0; i--) {
-      const q = list[i]!;
+    for (const q of nearest()) {
       // A module can be taken by the metal of its plug too.
       if (q.form === 'pack' && q.pack) {
         const { dx, dy, way } = q.pack;
@@ -2069,8 +2132,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const x = p.x - q.x;
       const low = p.y - q.y;
       const y = low + lift(formOf(q).high, view.lean);
+      const foot = low + lift(0, view.lean);
       // On its face, or, when the camera leans, on its side.
-      if (x < 0 || x > q.w || Math.max(y, low) < 0 || Math.min(y, low) > q.h || (q.outline && !inside(q.outline, x, y) && !inside(q.outline, x, low))) continue;
+      if (x < 0 || x > q.w || Math.max(y, foot) < 0 || Math.min(y, foot) > q.h || (q.outline && ![y, low, foot].some((at) => inside(q.outline!, x, at)))) continue;
       for (const c of q.controls) {
         const [dx, dy] = [Math.abs(x - c.x), Math.abs(low + up(q, c.x, c.y) - c.y)];
         const hit = c.type === 'knob' ? Math.hypot(dx, dy) < c.r + 6 : c.type === 'foot' ? Math.hypot(dx, dy) < c.r + 5 : c.type === 'fader' ? x - c.x > -c.r - 4 && x - c.x < c.r + 25 && dy < c.length / 2 + 14 : dx < c.r + 2 && dy < c.length / 2 + 2;
@@ -2086,13 +2150,26 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         if (d < far) [grip, far] = [g, d];
       }
       if (grip) return { on: 'grip', piece: q, id: grip.id };
-      // What hangs over a face is in front of it.
-      const over = isPack(q) ? null : cableNear(p, Math.max(6, 5 / view.scale), (id) => hangs(wires.get(id)!));
+      // What hangs over a face is in front of it, and so is what lies before its side.
+      const before = !shut && (low < 0 || low > q.h);
+      const over = isPack(q) ? null : cableNear(p, Math.max(6, 5 / view.scale), (id) => before || hangs(wires.get(id)!));
       return over ? { on: 'cable', id: over } : { on: 'gear', piece: q };
     }
     const id = cableNear(p, Math.max(9, 7 / view.scale));
     return id ? { on: 'cable', id } : null;
   }
+  /** The gear from front to back. When the camera leans, one that stands nearer to it covers the next. */
+  const nearest = (): Piece[] => {
+    const all = list.slice().reverse();
+    const { lean = 0 } = view;
+    return lean ? all.sort((a, b) => +isPack(b) - +isPack(a) || Math.sign(lean) * (b.y + b.h - a.y - a.h)) : all;
+  };
+  /** Whether gear stands up in front of what lies here at the height of jacks, because the camera leans. */
+  const screened = (p: Point): boolean => !!view.lean && list.some((q) => {
+    if (isPack(q) || p.x < q.x || p.x > q.x + q.w) return false;
+    const over = lift(formOf(q).tall ?? formOf(q).high, view.lean);
+    return over > 0 ? p.y < q.y && p.y > q.y - over : p.y > q.y + q.h && p.y < q.y + q.h - over;
+  });
   /** The nearest jack in a face. They stand close together, so none has more than its half of the way to the next. */
   function faceJack(p: Point): string | null {
     let best: string | null = null;
@@ -2192,7 +2269,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const u = under(at, e.shiftKey);
     pressed = { at: mouse, under: u, moved: false, id: e.pointerId };
     canvas.setPointerCapture(e.pointerId);
-    if (e.button !== 0 || (!u && e.pointerType === 'touch')) hand = { type: 'pan', last: mouse, button: e.button };
+    if (e.button !== 0 && e.shiftKey) hand = { type: 'tilt', last: mouse, button: e.button };
+    else if (e.button !== 0 || (!u && e.pointerType === 'touch')) hand = { type: 'pan', last: mouse, button: e.button };
     else if (!u) hand = { type: 'box', from: at, to: at, before: new Set(e.shiftKey ? chosen().map((p) => p.id) : []) };
     else if (u.on === 'gear') {
       const { piece } = u;
@@ -2232,7 +2310,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   });
   on('pointermove', (e) => {
     mouse = here(e);
-    if (!over || (!hand && list.some((p) => p.lean))) touch();
+    if (!over || (!hand && !tilt && list.some((p) => p.lean))) touch();
     over = true;
     if (pressed && e.pointerId !== pressed.id) return;
     const at = bench(mouse);
@@ -2273,6 +2351,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       canvas.style.cursor = 'grabbing';
       if (view.scale >= LARGE) touch('words');
       touch();
+    } else if (hand.type === 'tilt') {
+      tiltTo(reached + (hand.last.y - mouse.y) * LEAN.pixel);
+      hand.last = mouse;
+      canvas.style.cursor = 'ns-resize';
     } else if (hand.type === 'box') {
       hand.to = at;
       const { before } = hand;
@@ -2399,13 +2481,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     hands.release('mouse');
     pressed = hand = null;
     if (!moved) {
-      if (h?.type === 'pan' && h.button === 2) menu(u);
+      if ((h?.type === 'pan' || h?.type === 'tilt') && h.button === 2) menu(u);
       else if (h?.type === 'press') h.go();
       else if (e.shiftKey && e.button === 0 && u?.on === 'gear') {
         const ids = new Set(chosen().map((p) => p.id));
         if (!ids.delete(u.piece.id)) ids.add(u.piece.id);
         choose(ids);
-      } else if (h?.type !== 'value' && h?.type !== 'sway' && h?.type !== 'grip' && h?.type !== 'pan' && !(e.shiftKey && !u)) many = new Set();
+      } else if (h?.type !== 'value' && h?.type !== 'sway' && h?.type !== 'grip' && h?.type !== 'pan' && h?.type !== 'tilt' && !(e.shiftKey && !u)) many = new Set();
       if (h?.type !== 'value' && h?.type !== 'sway' && h?.type !== 'grip' && h?.type !== 'pan' && h?.type !== 'press' && !e.shiftKey) picked = !u || same(u, picked) || u.on === 'control' || u.on === 'grip' || u.on === 'socket' ? null : u.on === 'plug' ? { on: 'cable', id: u.id } : u;
       const at = !h && u?.on === 'plug' && e.button === 0 ? placeOf(wires.get(u.id)?.[u.side]) : null;
       if (at) swayPanel(at);
@@ -2812,6 +2894,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (trip) spent = true;
       else if (anew) spent = false;
       if (spent) return;
+      if (e.altKey && !hand) return tiltTo(reached - e.deltaY * (e.deltaMode ? 33 : 1) * LEAN.wheel);
       chrome.hide();
       zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0015)), here(e), anew);
     },
@@ -2864,6 +2947,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       else if (e.key === 'Delete' || e.key === 'Backspace') many.size ? removeAll(chosen()) : remove(picked);
       else if (key === 'a') around ? around.open('library') : chrome.blocks();
       else if (key === 'f') fit();
+      else if (key === 't') hand || tiltOver();
       else if (e.key === 'Enter') {
         const unit = [picked, hover].find((u): u is Extract<Under, { piece: Piece }> => !!u && 'piece' in u && isUnit(u.piece.kind));
         if (!unit) return;
@@ -2877,6 +2961,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   chrome.undo.onclick = () => void step(true);
   chrome.redo.onclick = () => void step(false);
   chrome.fit.onclick = fit;
+  chrome.tilt.onclick = () => (tiltOver(), canvas.focus());
   chrome.start.onclick = () => void begin();
   document.addEventListener(
     'visibilitychange',
@@ -2923,6 +3008,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       touch('gear', 'cables', 'words');
     },
     fit,
+    get tilted() {
+      return !!tilt;
+    },
+    tilt: () => hand || tiltOver(),
     settings: (id) => {
       const s = settings(id);
       if (!s) return null;
