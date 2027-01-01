@@ -184,7 +184,7 @@ export function ghost(c: Control, [low, high]: [number, number], live: number | 
 }
 
 /** What a cable or module brings, in words. */
-function sourceText(m: Mirror, c: Cable): string {
+export function sourceText(m: Mirror, c: Cable): string {
   if (c.wireless) return `Wireless ${c.wireless}${senderOf(m, c) ? `, ${senderOf(m, c)!.name}` : ''}`;
   if (!('port' in c.from)) return '';
   const { block, port } = c.from;

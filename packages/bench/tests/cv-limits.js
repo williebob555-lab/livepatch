@@ -14,7 +14,7 @@ await p.mouse.click(...knob);ok('a second click closes it',await open()===0);awa
 await S(()=>t.mirror.edit([{edit:'setParam',id:'q',param:'mid',value:3}]));await p.mouse.dblclick(...knob);await p.waitForTimeout(300);
 ok('a double click still goes back to the usual value',await S(()=>!t.mirror.patch.blocks.q.params?.mid)&&await open()===0);
 await p.waitForTimeout(500);await p.mouse.move(knob[0]+1,knob[1]);await p.waitForTimeout(200);await p.keyboard.press('c');ok('C opens it',await open()===1);await shut();
-const plug=await jack('q:=mid',0),scale=await S(()=>t.view.scale);await p.mouse.click(plug[0]+32*scale,plug[1]);ok('so does a click on its name below',await open()===1);await shut();
+const plug=await jack('q:=mid',0);await p.mouse.click(...plug);ok('so does a click on its plug',await open()===1);await shut();
 await p.mouse.click(...await ctl('q','low'));ok('a control without CV opens nothing',await open()===0);
 await p.keyboard.press('c');ok('but C does, to choose what moves it',await p.locator('.lp-ties button').count()>0);await shut();
 await p.mouse.move(...knob);await p.mouse.down();await p.mouse.move(knob[0],knob[1]-30,{steps:4});await p.mouse.up();ok('turning it opens nothing',await open()===0);
