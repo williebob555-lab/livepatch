@@ -28,12 +28,13 @@ import { SKINS, skinOf, type Skin } from './skins.ts';
 import { choices, darkJack, freshPortal, idle, isPortal, isUnit, placesOf, portalPlace, portalsOf, retied, seat, signalOf, targetName, tie, tiesOf, turnPage, wear } from './unit.ts';
 
 export { blockSettings } from './block-settings.ts';
+export { BODIES } from './bodies.ts';
 export { fresh } from './blocks.ts';
 export { el } from './chrome.ts';
 export { onRack, setRack } from './rack.ts';
 export { condition, Mirror } from './core.ts';
 export { load } from './fonts.ts';
-export { fits, isHardware, KINDS, knows, lookOf, nameOf, piece, pieces, say, titleOf, valueOf, type Look, type Piece, type Style } from './gear.ts';
+export { fits, isHardware, jackPart, KINDS, knows, lookOf, nameOf, piece, pieces, say, titleOf, valueOf, type Look, type Piece, type Style } from './gear.ts';
 
 /** Where an end of a cable is: in a jack, called `<block>:<port>`, or lying somewhere. */
 type Spot = { jack: string } | { x: number; y: number };

@@ -5,7 +5,7 @@ import { rgb, type Mark, type Rgb } from '@livepatch/gear';
 import type { Block, Kind } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
-import { fitted, gripsOf, knob, part, valueOf, word, type Piece } from './gear.ts';
+import { fitted, glass, gripsOf, knob, part, valueOf, word, type Piece } from './gear.ts';
 import { rings, type Box, type Grip, type Read } from './screens.ts';
 
 type Place = [id: string, x: number, y: number, r?: number];
@@ -19,6 +19,8 @@ interface Panel {
   high?: number;
   /** The places on its screen that a hand can take. */
   grips?(read: Read): Grip[];
+  /** Its screen is that of the pedal. */
+  glass?: true;
   /** What is on its screen. */
   draw?(read: Read, box: Box, color: Rgb): Mark[];
   /** A level in place of a picture. */
@@ -47,6 +49,8 @@ export const HIGH = 260;
 const SCREEN = { y: 36, h: 36 };
 const [ONE, TWO, UPPER, LOWER] = [90, 144, 207, 243];
 const MID = 114;
+/** Rows of knobs below a higher screen. */
+const [FIRST, SECOND] = [121, 180];
 const R = 10;
 
 export const PANELS: Record<string, Panel> = {
@@ -115,6 +119,9 @@ export const PANELS: Record<string, Panel> = {
     },
   },
   vca: { w: 80, knobs: [['level', 40, ONE], ['amount', 40, TWO]], jacks: [['in', 22, UPPER], ['cv', 58, UPPER], ['out', 58, LOWER]], level: 'out' },
+  eq: { w: 180, high: 60, glass: true, knobs: [['lowCut', 35, FIRST], ['low', 90, FIRST], ['mid', 145, FIRST], ['midFreq', 35, SECOND], ['high', 90, SECOND]], jacks: [['in', 35, LOWER], ['out', 145, LOWER]], switch: [145, SECOND] },
+  compressor: { w: 180, high: 60, glass: true, knobs: [['threshold', 35, FIRST], ['ratio', 90, FIRST], ['attack', 145, FIRST], ['release', 35, SECOND], ['makeUp', 90, SECOND]], jacks: [['in', 35, LOWER], ['out', 145, LOWER]], switch: [145, SECOND] },
+  'noise-gate': { w: 160, high: 60, glass: true, knobs: [['threshold', 40, FIRST], ['depth', 120, FIRST], ['hold', 40, SECOND], ['release', 120, SECOND]], jacks: [['in', 40, LOWER], ['out', 120, LOWER]], switch: [80, 232] },
   gain: { w: 60, knobs: [['gain', 30, ONE + 4, 15]], jacks: [['in', 30, UPPER], ['out', 30, LOWER]], level: 'out', switch: [30, 160] },
   mix: { w: 120, knobs: [['level1', 23, MID, 12], ['level2', 60, MID, 12], ['level3', 97, MID, 12]], jacks: [['in1', 23, UPPER], ['in2', 60, UPPER], ['in3', 97, UPPER], ['out', 97, LOWER]], level: 'out' },
   noise: {
@@ -202,7 +209,8 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
   };
   const pane: Box = { x: 10, y: SCREEN.y, w: w - 20, h: panel.high ?? SCREEN.h };
   const lit = p.look.cable;
-  if (panel.level) p.meters.push({ id: 'level', x: pane.x + 4, y: pane.y + 10, w: pane.w - 8, h: 16, upright: false });
+  if (panel.glass) glass(p, id, b, m, pane);
+  else if (panel.level) p.meters.push({ id: 'level', x: pane.x + 4, y: pane.y + 10, w: pane.w - 8, h: 16, upright: false });
   else {
     p.panes = [{ part: 'screen', ...pane }];
     const box: Box = { x: pane.x + 6, y: pane.y + 5, w: pane.w - 12, h: pane.h - 10 };

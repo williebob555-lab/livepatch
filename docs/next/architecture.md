@@ -184,8 +184,12 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   the jack (`STACK` in `gear/src/looks.ts`). Aim all cables before any plug is
   placed: a Y asks where its trunk is, and ids are random, so the trunk may come
   later. Getting this wrong opened a saved patch empty, about half the time.
-- **One block may have several bodies** (`bench/src/bodies.ts`): Gain and Mix are
-  each a pedal or a Eurorack module. `look.body` says which. The kind, its
+- **One block may have several bodies** (`bench/src/bodies.ts`): every small block, so
+  all but the Mixer, the custom block, and what goes in and out, is a pedal or a
+  Eurorack module. `look.body` says which. A module's face is in `PANELS` (`synth.ts`), a pedal's in
+  `FLOORS`, which takes its screen from `PANELS`, and effects share `glass`. Jacks in a side are named
+  `jack <port>` among the parts of a face, and stand at least 40 apart, or plugs cover
+  each other. `bench/tests/bodies.js` changes each block there and back. The kind, its
   parameters and the names of its jacks are the same in every body, so cables and
   settings stay when it changes. Read `BODIES` only inside functions, because
   `gear.ts` and `bodies.ts` import each other.
