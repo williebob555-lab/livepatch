@@ -1,6 +1,6 @@
 /* How the picked block looks: its shape, its colour, its lettering and where its controls are. */
 import { fitPoints, formOf, Paint, rgb, SHAPES, simplify, Stage, trace, type Mark, type ShapePoint } from '@livepatch/gear';
-import { el, fits, jackPart, KINDS, lookOf, nameOf, allPieces, still, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
+import { el, fits, isPoint, jackPart, KINDS, lookOf, nameOf, allPieces, still, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
 import type { Edit } from '@livepatch/protocol';
 import { keep, recall } from './store.ts';
 
@@ -349,7 +349,7 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
       return el('label', {}, el('span', { textContent: label }), input);
     };
     const titles: [string, string][] = p.form !== 'pedal' ? [] : [
-      ...(mirror.kind(p.kind)?.params ?? []).filter((q) => q.unit !== 'switch').map((q): [string, string] => [q.id, q.title]),
+      ...(mirror.kind(p.kind)?.params ?? []).filter((q) => q.unit !== 'switch' && !isPoint(q.id)).map((q): [string, string] => [q.id, q.title]),
       ...p.sockets.flatMap((s): [string, string][] => {
         const label = p!.names.get(`label ${jackPart(s)}`)?.label;
         return label ? [[label.id, label.usual]] : [];
