@@ -2,11 +2,11 @@
    and have small jacks in their face. Outputs stand on a light plate. What is where is in `PANELS`, everything about the
    values comes from the core's catalog. The sums of the pictures are those of the core (crates/lp-core/src/blocks). */
 import { rgb, type Mark, type Rgb } from '@livepatch/gear';
-import type { Block } from '@livepatch/protocol';
+import type { Block, Kind } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
-import { fitted, knob, part, valueOf, word, type Piece } from './gear.ts';
-import type { Box, Read } from './screens.ts';
+import { fitted, gripsOf, knob, part, valueOf, word, type Piece } from './gear.ts';
+import { rings, type Box, type Grip, type Read } from './screens.ts';
 
 type Place = [id: string, x: number, y: number, r?: number];
 interface Panel {
@@ -15,12 +15,16 @@ interface Panel {
   jacks: Place[];
   /** Where its switch is, if it can be turned off. */
   switch?: [number, number];
+  /** How high its screen is, if not as usual. */
+  high?: number;
+  /** The places on its screen that a hand can take. */
+  grips?(read: Read): Grip[];
   /** What is on its screen. */
   draw?(read: Read, box: Box, color: Rgb): Mark[];
   /** A level in place of a picture. */
   level?: string;
   /** Or words. */
-  text?(b: Block, m: Mirror): string;
+  text?(b: Block, m: Mirror, id: string): string;
 }
 /** The keyboard that is set, or an empty text for any. */
 const keyboardOf = (b: Block) => (b.config?.['keyboard'] as string | undefined) ?? '';
@@ -35,7 +39,7 @@ export function keyboardSettings(m: Mirror, id: string): () => HTMLElement[] {
     if (now && !m.keyboards.some((k) => k.id === now)) list.append(option(now, 'Unplugged'));
     list.value = now;
     list.onchange = () => void m.edit([{ edit: 'setConfig', id, key: 'keyboard', value: list.value }]);
-    return [el('label', {}, 'Keyboard', list), el('small', { textContent: 'It plays one note at a time, the newest key.' })];
+    return [el('label', {}, 'Keyboard', list), el('small', { textContent: 'It plays one note at a time, the newest key. A cable in its MIDI jack takes the place of the keyboard.' })];
   };
 }
 export const HIGH = 260;
@@ -49,8 +53,9 @@ export const PANELS: Record<string, Panel> = {
   'midi-in': {
     w: 100,
     knobs: [['glide', 50, MID, 17]],
-    jacks: [['pitch', 30, UPPER], ['gate', 70, UPPER], ['velocity', 30, LOWER], ['mod', 70, LOWER]],
-    text: (b, { keyboards }) => {
+    jacks: [['midi', 18, UPPER], ['pitch', 50, UPPER], ['gate', 82, UPPER], ['velocity', 50, LOWER], ['mod', 82, LOWER]],
+    text: (b, { keyboards, patch }, block) => {
+      if (Object.values(patch.cables).some((c) => 'port' in c.to && c.to.block === block && c.to.port === 'midi' && 'port' in c.from)) return 'MIDI cable';
       const id = keyboardOf(b);
       if (id) return keyboards.find((k) => k.id === id)?.name ?? 'Unplugged';
       return keyboards.length ? 'Any keyboard' : 'No keyboard';
@@ -112,6 +117,56 @@ export const PANELS: Record<string, Panel> = {
   vca: { w: 80, knobs: [['level', 40, ONE], ['amount', 40, TWO]], jacks: [['in', 22, UPPER], ['cv', 58, UPPER], ['out', 58, LOWER]], level: 'out' },
   gain: { w: 60, knobs: [['gain', 30, ONE + 4, 15]], jacks: [['in', 30, UPPER], ['out', 30, LOWER]], level: 'out', switch: [30, 160] },
   mix: { w: 120, knobs: [['level1', 23, MID, 12], ['level2', 60, MID, 12], ['level3', 97, MID, 12]], jacks: [['in1', 23, UPPER], ['in2', 60, UPPER], ['in3', 97, UPPER], ['out', 97, LOWER]], level: 'out' },
+  noise: {
+    w: 60,
+    knobs: [],
+    jacks: [['white', 30, 112], ['pink', 30, 168], ['red', 30, 224]],
+    draw: (_, box, color) => {
+      // Always the same picture: it only says what this is.
+      const n = 20;
+      return Array.from({ length: n }, (_, i): Mark => {
+        const h = box.h * (0.16 + 0.8 * Math.abs(Math.sin(i * i * 12.9898 + 4) * 43.7 % 1));
+        return { kind: 'bar', x: box.x + ((i + 0.5) / n) * box.w - 0.6, y: box.y + (box.h - h) / 2, w: 1.2, h, r: 0.6, color };
+      });
+    },
+  },
+  'sample-hold': {
+    w: 100,
+    knobs: [['glide', 50, MID, 17]],
+    jacks: [['in', 26, UPPER], ['trigger', 74, UPPER], ['out', 74, LOWER]],
+    draw: (read, box, color) => {
+      const steps = [0.45, 0.85, 0.25, 0.65, 0.1, 0.5];
+      const n = steps.length - 1;
+      const glides = Math.min(1, read('glide') / 0.5);
+      return line(steps.slice(1).flatMap((v, i): [number, number][] => [[i, steps[i]!], [i + glides, v], [i + 1, v]]).map(([x, y]) => [box.x + (x / n) * box.w, box.y + (1 - y) * box.h]), color);
+    },
+  },
+  math: {
+    w: 120,
+    high: 52,
+    knobs: [['amountA', 23, MID + 6, 12], ['amountB', 60, MID + 6, 12], ['offset', 97, MID + 6, 12]],
+    jacks: [['a', 23, UPPER], ['b', 60, UPPER], ['sum', 23, LOWER], ['inverted', 60, LOWER], ['product', 97, LOWER]],
+    // What comes out for each voltage in A, from -5 to 5 both ways, and thinner for B.
+    draw: (read, box, color) => {
+      const [x, y] = [(t: number) => box.x + t * box.w, (volts: number) => box.y + box.h * (0.5 - volts / 10)];
+      const grey: Rgb = [0.2, 0.24, 0.28];
+      const cross: Mark[] = [{ kind: 'bar', x: box.x, y: y(0) - 0.4, w: box.w, h: 0.8, color: grey }, { kind: 'bar', x: x(0.5) - 0.4, y: box.y, w: 0.8, h: box.h, color: grey }];
+      const offset = read('offset');
+      const of = (amount: number, thick: number, c: Rgb) => {
+        const volts = (t: number) => (t - 0.5) * (amount / 10) + offset;
+        const n = 40;
+        return line(Array.from({ length: n + 1 }, (_, i): [number, number] => [x(i / n), y(Math.max(-5, Math.min(5, volts(i / n))))]), c, thick);
+      };
+      return [...cross, ...of(read('amountB'), 0.9, [0.45, 0.5, 0.55]), ...of(read('amountA'), 1.9, color)];
+    },
+    grips: (read) => {
+      const [a, offset] = [read('amountA'), read('offset')];
+      return [
+        { id: 'offset', at: [0.5, 0.5 + offset / 10], way: 'up', zero: () => 0.5, set: (_, y) => ({ offset: (y - 0.5) * 10 }) },
+        { id: 'amountA', at: [1, 0.5 + (a / 20 + offset) / 10], way: 'up', zero: () => 0.5 + offset / 10, set: (_, y) => ({ amountA: ((y - 0.5) * 10 - offset) * 20 }) },
+      ];
+    },
+  },
   lfo: {
     w: 110,
     knobs: [['rate', 55, MID, 17]],
@@ -125,7 +180,7 @@ export const PANELS: Record<string, Panel> = {
   },
 };
 
-function line(places: [number, number][], color: Rgb, thick = 1.9): Mark[] {
+export function line(places: [number, number][], color: Rgb, thick = 1.9): Mark[] {
   return places.slice(1).map(([x1, y1], i) => {
     const [x0, y0] = places[i]!;
     const long = Math.hypot(x1 - x0, y1 - y0) + thick;
@@ -145,18 +200,24 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     const spec = kind?.params.find((q) => q.id === param);
     return spec ? valueOf(b, param, spec) : 0;
   };
-  const pane: Box = { x: 10, y: SCREEN.y, w: w - 20, h: SCREEN.h };
+  const pane: Box = { x: 10, y: SCREEN.y, w: w - 20, h: panel.high ?? SCREEN.h };
   const lit = p.look.cable;
   if (panel.level) p.meters.push({ id: 'level', x: pane.x + 4, y: pane.y + 10, w: pane.w - 8, h: 16, upright: false });
   else {
     p.panes = [{ part: 'screen', ...pane }];
-    if (panel.draw) p.drawn = panel.draw(read, { x: pane.x + 6, y: pane.y + 5, w: pane.w - 12, h: pane.h - 10 }, lit);
-    if (panel.text) p.words.push(fitted(word(p, panel.text(b, m), w / 2, pane.y + pane.h / 2, 10, { color: lit }), pane.w - 10, 6));
+    const box: Box = { x: pane.x + 6, y: pane.y + 5, w: pane.w - 12, h: pane.h - 10 };
+    if (panel.draw) p.drawn = panel.draw(read, box, lit);
+    if (panel.grips) {
+      const grips = panel.grips(read);
+      p.drawn = [...(p.drawn ?? []), ...rings(box, lit, grips)];
+      p.grips = gripsOf({ marks: [], scale: [], rings: [], grips }, box, id, b, kind?.params ?? [], 'screen');
+    }
+    if (panel.text) p.words.push(fitted(word(p, panel.text(b, m, id), w / 2, pane.y + pane.h / 2, 10, { color: lit }), pane.w - 10, 6));
   }
   for (const [param, x, y, r = R] of panel.knobs) {
     const spec = kind?.params.find((q) => q.id === param);
     if (!spec) continue;
-    knob(p, id, b, param, spec, x, y, r, Math.min(b.kind === 'envelope' || b.kind === 'mix' ? 36 : 44, w - 10));
+    knob(p, id, b, param, spec, x, y, r, Math.min(['envelope', 'mix', 'math'].includes(b.kind) ? 36 : 44, w - 10));
     part(p, param, p.style.labels?.[param] ?? spec.title, [x, y], [x - 20, y - 20, x + 20, y + 35]);
   }
   const on = panel.switch && kind?.params.find((q) => q.id === 'on');
@@ -166,7 +227,11 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     p.actions.set('on', { does: 'param', block: id, param: 'on', spec: on });
     p.words.push(word(p, 'ON', x, y + 19, 7.5));
   }
-  for (const [port, x, y] of panel.jacks) {
+  jacksOf(p, id, kind, panel.jacks);
+}
+/** Jacks in the face, each with its name above it. */
+export function jacksOf(p: Piece, id: string, kind: Kind | undefined, places: Place[]): void {
+  for (const [port, x, y] of places) {
     const spec = kind?.ports.find((q) => q.id === port);
     if (!spec) continue;
     const output = spec.direction === 'out';
