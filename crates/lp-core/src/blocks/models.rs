@@ -161,7 +161,7 @@ fn overtone(bank: usize, row: usize, column: usize, k: usize) -> f32 {
     match bank {
         // From a sine to a saw, and from all overtones to every second one.
         0 => {
-            let even = if k % 2 == 0 { 1.0 - r } else { 1.0 };
+            let even = if k.is_multiple_of(2) { 1.0 - r } else { 1.0 };
             even / n.powf(4.0 - 3.0 * c)
         }
         // A hill that moves up, sharper from row to row.
@@ -389,7 +389,7 @@ impl Voice {
         let from = (((bank * ROWS + row) * ROWS + column) * CUTS.len() + cut) * WAVE;
         let at = t * WAVE as f32;
         let k = at as usize;
-        lerp(self.waves[from + (k & (WAVE - 1))], self.waves[from + (k + 1 & (WAVE - 1))], at - k as f32)
+        lerp(self.waves[from + (k & (WAVE - 1))], self.waves[from + ((k + 1) & (WAVE - 1))], at - k as f32)
     }
 
     /// Between four waves that are next to each other in the table.
@@ -565,7 +565,7 @@ impl Voice {
             if self.since < period { self.dice.roll() * (0.3 + 0.7 * ask.accent) } else { 0.0 }
         } else {
             let often = 0.5 * 2000f32.powf(ask.timbre * 0.8) / self.rate;
-            if self.dice.roll() * 0.5 + 0.5 < often { self.dice.roll() * 6.0 } else { 0.0 }
+            if self.dice.roll() * 0.5 + 0.5 < often { self.dice.roll() * 16.0 } else { 0.0 }
         }
     }
 

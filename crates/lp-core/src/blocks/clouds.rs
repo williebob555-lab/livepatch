@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 pub struct Clouds;
 
-/// How much it remembers, in seconds.
+/// How much it remembers at least, in seconds.
 const MEMORY: f32 = 4.0;
 /// How long a grain is, in seconds.
 const SIZES: (f64, f64) = (0.016, 1.0);
@@ -83,7 +83,7 @@ impl KindOf for Clouds {
     }
     fn effect(&self, _: &[Strip], _: &[Mix]) -> Arc<dyn Effect> {
         effect(self.kind(), false, false, |rate, _| {
-            let long = ((MEMORY + 0.1) * rate) as usize;
+            let long = ((MEMORY * rate) as usize).next_power_of_two();
             let ring = |seconds: f32| Ring::new((seconds * rate) as usize + 8);
             Box::new(Cloud {
                 rate,
@@ -113,9 +113,10 @@ impl KindOf for Clouds {
 
 #[derive(Clone, Copy, Default)]
 struct Grain {
-    /// Samples it still lasts, and how many it had.
+    /// Samples it still lasts.
     left: f32,
-    long: f32,
+    /// One sample as a share of all that it had.
+    share: f32,
     /// Where it reads, in samples from the start of the tape.
     at: f64,
     speed: f64,
@@ -170,7 +171,7 @@ impl Cloud {
         let length = self.tape[0].len() as f64;
         *grain = Grain {
             left: long,
-            long,
+            share: 1.0 / long,
             at: (self.head as f64 - ago).rem_euclid(length),
             speed,
             sides: [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)],
@@ -246,10 +247,11 @@ impl Processor for Cloud {
             for grain in self.grains.iter_mut().filter(|g| g.left > 0.0) {
                 let whole = grain.at as usize;
                 let t = (grain.at - whole as f64) as f32;
-                let at = [length - 1, 0, 1, 2].map(|k| (whole + k) % length);
-                let loud = window(1.0 - grain.left / grain.long, grain.shape);
+                let at = [length - 1, 0, 1, 2].map(|k| (whole + k) & (length - 1));
+                let loud = window(1.0 - grain.left * grain.share, grain.shape);
                 for side in 0..2 {
-                    wet[side] += between(at.map(|k| self.tape[side][k]), t) * loud * grain.sides[side];
+                    let tape = &self.tape[side][..length];
+                    wet[side] += between(at.map(|k| tape[k]), t) * loud * grain.sides[side];
                 }
                 grain.at += grain.speed;
                 if grain.at >= length as f64 {

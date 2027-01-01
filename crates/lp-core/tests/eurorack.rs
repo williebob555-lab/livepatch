@@ -209,7 +209,8 @@ fn beat_hears(bpm: f64) {
         let (beats, real) = (ups(&out[0], 0.5), ups(&out[2], 0.2));
         near(beats.len() as f64, 10.0 * bpm / 60.0, 1.5);
         near(ups(&out[1], 0.5).len() as f64, 40.0 * bpm / 60.0, 3.0);
-        let off: Vec<f64> = beats.iter().map(|x| real.iter().map(|r| *x as f64 - *r as f64).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap() / 48.0).collect();
+        // The song ends before the last of its beats is there.
+        let off: Vec<f64> = beats.iter().filter(|x| **x < out[0].len() - 4800).map(|x| real.iter().map(|r| *x as f64 - *r as f64).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap() / 48.0).collect();
         println!("{bpm}: {off:.1?}");
         let most = off.iter().fold(0.0f64, |m, o| m.max(o.abs()));
         assert!(most < 25.0, "{bpm}: {off:.1?} ms");
@@ -234,6 +235,18 @@ fn beat_hears_128() {
 #[test]
 fn beat_hears_165() {
     beat_hears(165.0);
+}
+
+#[test]
+fn beat_hears_a_clock() {
+    // Nothing but the gates of another module, which make a click where they end too.
+    for (bpm, rate) in [(90.0, 14), (120.0, 14), (140.0, 14), (120.0, 17), (120.0, 20), (100.0, 20)] {
+        let mut b = with("beat", json!({}), json!({ "c": { "kind": "pamela", "name": "C", "params": { "bpm": bpm, "rate1": rate } } }), &["c.out1 > x.in", "x.beat > out"]);
+        b.play(5.0);
+        let beats = ups(&b.play(6.0)[0], 0.5).len() as f64;
+        println!("{bpm} {rate}: {beats}");
+        near(beats, 6.0 * bpm / 60.0, 1.5);
+    }
 }
 
 #[test]
@@ -304,7 +317,8 @@ fn plaits_plays_all_of_its_models() {
                 let p = json!({ "model": model, "harmonics": h, "timbre": t, "morph": m, "frequency": hertz });
                 let mut b = with("plaits", p, json!({}), &["x.out > out", "x.aux > out"]);
                 b.play(0.2);
-                let out = b.play(0.5);
+                // By itself the string is struck at random, and may be still for half a second.
+                let out = b.play(if model == 11 && h == 50.0 { 4.0 } else { 0.5 });
                 for (k, sound) in out.iter().enumerate() {
                     assert!(peak(sound) < 0.8, "{model} {k} at {h} {t} {m} {hertz}: {}", peak(sound));
                     let mean = sound.iter().sum::<f32>() / sound.len() as f32;

@@ -93,6 +93,14 @@ export interface Meter {
   /** The lamp that says that it was too loud. */
   clip?: { x: number; y: number; w: number; h: number };
 }
+/** Something printed on a face: a line through these places, a part of a circle, or a plate. With `wide` it is that wide a
+    line, and without it is filled. Without a colour it has that of the lettering. */
+export type Art = { color?: Rgb; wide?: number; dots?: boolean } & (
+  | { line: [x: number, y: number][] }
+  /** From one angle to another, in radians and clockwise from above. */
+  | { circle: [x: number, y: number, r: number]; from?: number; to?: number }
+  | { plate: [x: number, y: number, w: number, h: number]; r?: number }
+);
 export interface Gear {
   id: string;
   /** One of `FORMS`. */
@@ -110,6 +118,10 @@ export interface Gear {
   meters: Meter[];
   /** Thin printed lines: x0, y0, x1, y1. */
   rules: [number, number, number, number][];
+  /** What else is printed on it. */
+  art?: Art[];
+  /** Nothing is printed around its knobs and jacks, because `art` has all of it, as on a module after a real one. */
+  plain?: true;
   /** Colour of the part of the face that is not the body, as in `#rrggbb`. */
   panel?: string;
   /** Colour of knobs and fader caps. Without it they are black. */

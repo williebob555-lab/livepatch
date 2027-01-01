@@ -299,7 +299,7 @@ export class Stage {
       for (const c of g.controls) {
         const own = c.model ? this.model(g, c.model) : undefined;
         if (c.type === 'knob') {
-          (own ?? this.controls.black).add({ ...at(c.x, c.y), size: (c.r * MM) / 10, color: tint(line), coat, move: motion.makeRotationY(-(c.value * 2 - 1) * shapes.TURN) });
+          (own ?? this.controls.black).add({ ...at(c.x, c.y), size: (c.r * MM) / 10, color: tint(own && c.lit ? c.lit : line), coat, move: motion.makeRotationY(-(c.value * 2 - 1) * shapes.TURN) });
         } else if (c.type === 'fader') {
           if (own) own.add({ ...at(c.x, c.y), move: motion.makeRotationX(c.rock ?? 0).setPosition(0, 0, (0.5 - c.value) * c.length * MM), coat, ...(c.lit ? { color: tint(c.lit) } : {}) });
           else this.controls.fader.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.75 - c.value) * FADER * MM) });
@@ -357,7 +357,7 @@ export class Stage {
   }
 
   private body(g: Gear): Bodies {
-    const key = JSON.stringify([g.form, g.round, g.look, g.pack, g.outline, g.sockets.map((s) => ({ ...s, id: 0 })), g.w, g.h, g.rules, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
+    const key = JSON.stringify([g.form, g.round, g.look, g.pack, g.outline, g.sockets.map((s) => ({ ...s, id: 0 })), g.w, g.h, g.rules, g.art, g.plain, g.meters.map((m) => [m.x, m.y, m.w, m.h]), g.panes, g.panel, g.plates?.map((q) => [q.model, q.x, q.y]), g.controls.map((c) => [c.type, c.x, c.y, c.r, c.length, c.model, c.marks])]);
     let one = this.bodies.get(key);
     if (!one) {
       const own = formOf(g).body;
@@ -635,7 +635,20 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
         pen.lineTo(x1, y1);
         pen.stroke();
       };
-      for (const c of g.controls) {
+      for (const a of g.art ?? []) {
+        pen.strokeStyle = pen.fillStyle = a.color ? `rgb(${a.color.map((v) => Math.round(v * 255)).join(' ')})` : `rgb(${ink})`;
+        pen.lineWidth = a.wide ?? 0;
+        pen.setLineDash(a.dots ? [0, (a.wide ?? 1) * 2.4] : []);
+        pen.beginPath();
+        if ('line' in a) a.line.forEach(([x, y]) => pen.lineTo(x, y));
+        else if ('circle' in a) pen.arc(...a.circle, (a.from ?? 0) - Math.PI / 2, (a.to ?? 2 * Math.PI) - Math.PI / 2);
+        else pen.roundRect(...a.plate, a.r ?? 0);
+        if (a.wide) pen.stroke();
+        else pen.fill();
+      }
+      pen.setLineDash([]);
+      pen.strokeStyle = pen.fillStyle = `rgb(${ink})`;
+      if (!g.plain) for (const c of g.controls) {
         for (let i = 0; i <= 10; i++) {
           const long = i % 5 === 0;
           if (c.type === 'knob') {
@@ -652,7 +665,7 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
       for (const [x0, y0, x1, y1] of g.rules) line(x0, y0, x1, y1, 1);
       // As on Eurorack, outputs stand on a plate of the lettering's colour.
       for (const s of g.sockets) {
-        if (!s.front || !s.output) continue;
+        if (!s.front || !s.output || g.plain) continue;
         pen.beginPath();
         pen.roundRect(s.x - 16.5, s.y - 22, 33, 30.5, 4);
         pen.fill();

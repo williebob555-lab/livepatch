@@ -63,6 +63,8 @@ const FLOORS: Record<string, Floor> = {
   lfo: { w: 200, h: 260, screen: screen(200, 60), knobs: [['rate', 92, 134, 25]], jacks: [['reset', 140], ['sine', 100], ['triangle', 140], ['square', 180], ['random', 220]], most: 46, name: [14, 234, 120, 26] },
   noise: { w: 140, h: 200, screen: { x: 14, y: 36, w: 58, h: 108 }, knobs: [], jacks: [['white', 60], ['pink', 100], ['red', 140]], most: 32, name: [14, 176, 112, 24] },
   'sample-hold': { w: 180, h: 220, screen: screen(180, 54), knobs: [['glide', 91, 120, 22]], jacks: [['in', 100], ['trigger', 140], ['out', 100]], most: 34, name: [14, 198, 152, 22] },
+  follower: { w: 200, h: 260, screen: screen(200, 60), knobs: [['gain', 76, 103, 11], ['attack', 124, 103, 11], ['release', 76, 164, 11], ['threshold', 124, 164, 11]], wide: 46, jacks: [['in', 120], ['out', 100], ['inverted', 140], ['gate', 180]], most: 32, name: [14, 234, 172, 24] },
+  beat: { w: 200, h: 260, screen: screen(200, 74), knobs: [['sense', 100, 122, 14], ['clocks', 74, 178, 11], ['speed', 126, 178, 11]], wide: 50, jacks: [['in', 140], ['clock', 120], ['beat', 160]], most: 36, name: [14, 234, 172, 24] },
   logic: { w: 160, h: 200, screen: screen(160, 60), knobs: [['type', 80, 114, 15]], jacks: [['a', 100], ['b', 140], ['out', 120]], name: [14, 178, 132, 22] },
   display: { w: 200, h: 340, screen: { x: 62, y: 14, w: 124, h: 200 }, knobs: [], jacks: [['bit1', 40], ['bit2', 80], ['bit4', 120], ['bit8', 160], ['minus', 200], ['plus', 240], ['lit', 280]], most: 32, name: [62, 312, 124, 26] },
   math: { w: 220, h: 260, screen: screen(220, 80), knobs: [['amountA', 58, 120, 12], ['amountB', 58, 180, 12], ['offset', 118, 148, 15]], wide: 44, jacks: [['a', 120], ['b', 180], ['sum', 120], ['inverted', 160], ['product', 200]], most: 50, name: [14, 238, 192, 24] },
@@ -89,6 +91,10 @@ function buildPedal(p: Piece, id: string, b: Block, m: Mirror): void {
     const grips = panel.grips?.(read) ?? [];
     p.drawn = [...(panel.draw?.(read, box, lit) ?? []), ...rings(box, lit, grips)].map((q) => ({ ...q, part: 'screen' }));
     if (panel.stages) p.stages = panel.stages(read, box, lit).map((all) => all.map((q) => ({ ...q, part: 'screen' })));
+    if (panel.lamps) {
+      const lamps = panel.lamps(read, box, lit);
+      p.lamps = (now) => lamps(now).map((q) => ({ ...q, part: 'screen' }));
+    }
     if (grips.length) p.grips = gripsOf({ marks: [], scale: [], rings: [], grips }, box, id, b, params, 'screen');
     if (panel.text) p.words.push(fitted(word(p, panel.text(b, m, id), pane.x + pane.w / 2, pane.y + pane.h / 2, 12, { color: lit, part: 'screen' }), pane.w - 14, 7));
     part(p, 'screen', 'Screen', [pane.x, pane.y], [pane.x - 5, pane.y - 5, pane.x + pane.w + 5, pane.y + pane.h + 5]);
@@ -169,7 +175,7 @@ export const BODIES: Record<string, Body[]> = {
   delay: [screened, rack],
   reverb: [screened, rack],
   looper: [pedal(buildLooper), rack],
-  ...Object.fromEntries(['midi-in', 'oscillator', 'filter', 'envelope', 'vca', 'lfo', 'noise', 'sample-hold', 'math', 'logic', 'display'].map((kind) => [kind, [rack, stomp]])),
+  ...Object.fromEntries(['midi-in', 'oscillator', 'filter', 'envelope', 'vca', 'lfo', 'noise', 'sample-hold', 'math', 'logic', 'display', 'follower', 'beat'].map((kind) => [kind, [rack, stomp]])),
   keyboard: [module((...all) => buildKeyboard(...all)), pedal((...all) => buildKeyboard(...all, true))],
   keypad: [module((...all) => buildKeypad(...all)), pedal((...all) => buildKeypad(...all, true))],
   sequencer: [module((...all) => buildSequencer(...all)), pedal((...all) => buildSequencer(...all, true))],

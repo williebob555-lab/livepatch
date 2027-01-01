@@ -867,6 +867,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     if (dirty.gear || dirty.words) {
       paint.words(words(), ratio);
+      valueBeside();
       paint.marks('screens', screens());
     }
     if (dirty.gear || dirty.marks || dirty.cables) paint.marks('marks', marks());
@@ -887,6 +888,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (view.scale < LARGE) return true;
     const more = size * 16;
     return x > view.x - more && y > view.y - size && x < view.x + canvas.clientWidth / view.scale + more && y < view.y + canvas.clientHeight / view.scale + size;
+  }
+  /** What the control under the pointer, or in the hand, is set to, where its face doesn't say so. */
+  function valueBeside(): void {
+    const [id, name] = hand?.type === 'value' ? [hand.piece, hand.control] : !hand && hover?.on === 'control' ? [hover.piece.id, hover.id] : [];
+    const p = id && list.find((q) => q.id === id);
+    const c = p && p.controls.find((q) => q.id === name);
+    const text = c && p.tells?.get(c.id);
+    chrome.beside(text && !peeking ? { text, x: (p.x + c.x - view.x) * view.scale, y: (p.y + c.y - (c.type === 'knob' ? c.r : c.length / 2) - up(p, c.x, c.y) - view.y) * view.scale } : null);
   }
   function words(): Text[] {
     return list.flatMap((p) =>
@@ -1138,14 +1147,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     // The step that a sequencer is at.
     for (const p of list) {
-      if (!p.stages) continue;
+      if (!p.stages && !p.lamps) continue;
       const key = `${p.id} stage`;
       const now = mirror.levels.length ? mirror.reading(p.blocks[0]!) : -1;
       const at = Number.isNaN(now) ? -1 : now;
       if (shown.get(key)?.lamps !== at) changed = true;
       live.add(key);
       shown.set(key, { lamps: at, level: 0, peak: 0, since: 0, clipped: 0 });
-      for (const q of p.stages[at] ?? []) {
+      for (const q of p.lamps?.(now < 0 ? NaN : now) ?? p.stages?.[at] ?? []) {
         const raised = up(p, q.x + q.w / 2, q.y + q.h / 2);
         if (!covered(p, p.x + q.x + q.w / 2, p.y + q.y + q.h / 2)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
       }
@@ -2245,7 +2254,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       canvas.style.cursor = !u ? 'default' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? 'move' : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
       if (!same(u, hover)) {
         hover = u;
-        touch('marks');
+        touch('marks', 'words');
       }
       return;
     }

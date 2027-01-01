@@ -24,6 +24,8 @@ const ONCE: usize = 14;
 const SCALES: [u16; 9] = [0, 0xFFF, 0b1010_1011_0101, 0b0101_1010_1101, 0b0010_1001_0101, 0b0100_1010_1001, 0b0110_1010_1101, 0b0000_1000_0001, 0b0000_0000_0001];
 /// Where CV goes: nowhere, then from the first input and from the second to each of these.
 const GOALS: [usize; 6] = [LEVEL, OFFSET, WIDTH, PHASE, CHANCE, RATE];
+/// It finds its outputs every so many samples.
+const EVERY: usize = 4;
 /// At full level.
 const HIGHEST: f32 = 5.0 * VOLT;
 /// A clock this much later than the one before counts as stopped, and this soon is no second one.
@@ -124,6 +126,7 @@ struct Working {
     period: f32,
     salt: u32,
     steps: [Step; OUTPUTS],
+    aims: [f32; OUTPUTS],
     out: [f32; OUTPUTS],
 }
 
@@ -273,11 +276,17 @@ impl Processor for Working {
             self.running = run;
             // With the clock gone for long it is as if it were stopped.
             let sounds = run && begun && !(clocked && self.period > 0.0 && self.since > self.period * LATE);
+            // Every fourth sample is found, and the way to it is straight.
+            if i % EVERY == 0 {
+                for n in 0..OUTPUTS {
+                    let value = |param: usize| values[FIRST + n * EACH + param].at(i, frames);
+                    self.aims[n] = if sounds { self.output(n, value, [cv(2), cv(3)]) } else { 0.0 };
+                }
+            }
+            let left = (EVERY - i % EVERY) as f32;
             for n in 0..OUTPUTS {
-                let value = |param: usize| values[FIRST + n * EACH + param].at(i, frames);
-                let out = if sounds { self.output(n, value, [cv(2), cv(3)]) } else { 0.0 };
-                self.out[n] = out;
-                outputs.get(n, 0)[i] = out;
+                self.out[n] += (self.aims[n] - self.out[n]) / left;
+                outputs.get(n, 0)[i] = self.out[n];
             }
         }
     }

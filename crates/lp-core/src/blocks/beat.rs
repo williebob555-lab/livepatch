@@ -29,6 +29,8 @@ const PAST: usize = 1024;
 const REMEMBERS: f32 = 6.0;
 /// Most music is near this many beats a minute. In octaves, how far from it is still likely.
 const USUAL: (f32, f32) = (120.0, 0.9);
+/// How much more likely a beat is for something in the middle of it, and at its quarters.
+const PARTS: f32 = 0.3;
 /// Where the ranges meet, in hertz.
 const EDGES: [f32; 4] = [120.0, 400.0, 1500.0, 5000.0];
 /// How much later the line shows a beat than it was heard, in looks.
@@ -155,16 +157,19 @@ impl Hearing {
         self.line[at] = new;
 
         let keeps = (-1.0 / (REMEMBERS * LOOKS)).exp();
-        for lag in SHORTEST - 1..LAGS {
+        for lag in SHORTEST / 4..LAGS {
             // Neighbours count too, since nobody plays like a machine.
             let then = 0.25 * self.ago(&self.line, lag - 1) + 0.5 * self.ago(&self.line, lag) + 0.25 * self.ago(&self.line, lag + 1);
             self.fits[lag] = self.fits[lag] * keeps + new * then;
         }
         // The tempo changes only now and then.
-        if at % 16 == 0 {
+        if at.is_multiple_of(16) {
             let worth = |lag: usize| {
                 let octaves = (LOOKS * 60.0 / lag as f32 / USUAL.0).log2() / USUAL.1;
-                (1..=FOLDS).map(|k| self.fits[k * lag]).product::<f32>().max(0.0).powf(1.0 / FOLDS as f32) * (-0.5 * octaves * octaves).exp()
+                let fit = (1..=FOLDS).map(|k| self.fits[k * lag]).product::<f32>().max(0.0).powf(1.0 / FOLDS as f32);
+                // Most beats have halves and quarters. An even row of clicks would else be taken three at a time as well as four.
+                let parts: f32 = [2, 4].map(|n| self.fits[lag / n].max(self.fits[lag.div_ceil(n)]).clamp(0.0, fit)).iter().sum();
+                (fit + PARTS * parts) * (-0.5 * octaves * octaves).exp()
             };
             let now = self.period.round() as usize;
             let best = (SHORTEST..=LONGEST).max_by(|a, b| worth(*a).total_cmp(&worth(*b))).unwrap_or(now);
