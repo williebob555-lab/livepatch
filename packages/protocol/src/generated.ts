@@ -218,13 +218,13 @@ mix: MixKind | null, };
 /**
  * The order of the numbers in a frame of levels: a peak for every channel of
  * every cable and of every meter, then the readings, then for every parameter
- * where it stands now with its CV, as travel from 0 to 1.
+ * where it stands now with its CV, as travel from 0 to 1, and last the traces.
  */
 export type LevelsLayout = { id: number, cables: Array<CableChannels>, meters: Array<Meter>, readings: Array<Reading>, 
 /**
  * Only parameters that a CV cable moves.
  */
-params: Array<ParamPlace>, };
+params: Array<ParamPlace>, traces: Array<Trace>, };
 
 /**
  * The end of a cable that is not plugged in.
@@ -412,5 +412,13 @@ routes?: { [key in string]: Array<number> }, };
 export type StripKind = { ports: Array<Port>, params: Array<Param>, };
 
 export type Target = Jack | { block: string, param: string, } | Loose;
+
+/**
+ * What a block holds, as a picture. A looper has 3 numbers and then the loudest
+ * sample in each of `count - 3` equal parts of its loop. The 3 are what it does (0 empty,
+ * 1 stopped, 2 playing, 3 recording the loop, 4 adding to it), where it is in the loop, from 0 to
+ * 1, and how many seconds the loop has.
+ */
+export type Trace = { block: string, count: number, };
 
 export type Unit = "none" | "decibels" | "hertz" | "seconds" | "percent" | "ratio" | "switch";

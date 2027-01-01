@@ -1,6 +1,6 @@
 /* How the picked block looks: its shape, its colour, its lettering and where its controls are. */
 import { fitPoints, formOf, Paint, rgb, SHAPES, simplify, Stage, trace, type Mark, type ShapePoint } from '@livepatch/gear';
-import { el, fits, KINDS, lookOf, nameOf, pieces, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
+import { el, fits, jackPart, KINDS, lookOf, nameOf, pieces, type Bench, type Mirror, type Piece, type Style } from '@livepatch/bench';
 import type { Edit } from '@livepatch/protocol';
 import { keep, recall } from './store.ts';
 
@@ -29,7 +29,8 @@ export class Customize {
 }
 
 /** A case that is modelled as a whole, like the Mixer's, has only one shape. */
-const fixed = (p: Piece) => !!formOf(p).body;
+/** A rack module keeps its shape too: it stands side by side with others. */
+const fixed = (p: Piece) => !!formOf(p).body || p.form === 'module';
 
 function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void } {
   const canvas = el('canvas');
@@ -151,7 +152,7 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
       }
       for (const s of p.sockets) {
         const x = s.x - s.dx * ((s.neck ?? 0) + 40);
-        over.append(svg('rect', { x: X(Math.min(x, s.x)), y: Y(s.y - 14), width: Math.abs(x - s.x) * view.scale, height: 28 * view.scale, rx: 6, class: 'pn-part', 'data-part': `jack ${s.output ? 'out' : 'in'}` }));
+        over.append(svg('rect', { x: X(Math.min(x, s.x)), y: Y(s.y - 14), width: Math.abs(x - s.x) * view.scale, height: 28 * view.scale, rx: 6, class: 'pn-part', 'data-part': jackPart(s) }));
       }
     } else if (doing === 'shape') {
       hint.textContent = 'Drag a corner. Click the line to add one. Double-click a corner to round it, right-click to remove it.';
@@ -179,7 +180,7 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
     const here = at(e as PointerEvent);
     const [name, corner] = [about(e, 'part'), about(e, 'corner')];
     if (name) {
-      const jack = p.sockets.find((s) => name === `jack ${s.output ? 'out' : 'in'}`);
+      const jack = p.sockets.find((s) => name === jackPart(s));
       const home: [number, number] = jack ? [0, jack.y - p.face.y] : p.parts.get(name)!.at;
       hand = { part: name, from: [here[0] - home[0], here[1] - home[1]], at: home };
     } else if (corner) hand = { corner: +corner, points: points().map((q) => ({ ...q })) };
@@ -348,7 +349,10 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
     };
     const titles: [string, string][] = p.form !== 'pedal' ? [] : [
       ...(mirror.kind(p.kind)?.params ?? []).filter((q) => q.unit !== 'switch').map((q): [string, string] => [q.id, q.title]),
-      ...p.sockets.map((s): [string, string] => (s.output ? ['jack out', 'OUT'] : ['jack in', 'IN'])),
+      ...p.sockets.flatMap((s): [string, string][] => {
+        const label = p!.names.get(`label ${jackPart(s)}`)?.label;
+        return label ? [[label.id, label.usual]] : [];
+      }),
     ];
     const { now: called, usual: standard, edits: renamed } = nameOf(bench.mirror!, p, p.names.get('title') ?? { block: blocks[0]! });
     const names = [field('Name', called, standard ?? kind.title, (name) => (name || standard !== null) && void bench.mirror?.edit(renamed(name)))];

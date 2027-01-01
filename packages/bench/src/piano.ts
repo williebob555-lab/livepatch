@@ -2,7 +2,7 @@
 import { BLACK_KEY, KEY_BED, rgb, SINK, WHITE_KEY, type Rgb } from '@livepatch/gear';
 import type { Block } from '@livepatch/protocol';
 import type { Mirror } from './core.ts';
-import { fitted, knob, part, valueOf, word, type Piece } from './gear.ts';
+import { fitted, heading, KINDS, knob, part, sides, valueOf, word, type Piece } from './gear.ts';
 import { HIGH, jacksOf } from './synth.ts';
 
 export const KEYBOARD = 'keyboard';
@@ -103,10 +103,9 @@ const EBONY = rgb('#1c1d20');
 const INK = rgb('#4a5157');
 const PALE = rgb('#c3c7cb');
 const W = 350;
-const TOP = 111;
-const LEFT = (W - WHITE_KEY[0] * 15) / 2;
+const BED = WHITE_KEY[0] * 15;
 /** The row above the keys: cables from there to the modules behind it leave the keys free. */
-const [KNOBS, JACKS] = [58, 78];
+const JACKS = 78;
 const JACK_PLACES: [string, number, number][] = [['midi', 220, JACKS], ['pitch', 256, JACKS], ['gate', 292, JACKS], ['velocity', 328, JACKS]];
 
 /** The harder, the nearer to its front a key is pressed, as 1 to 127. */
@@ -115,13 +114,23 @@ export const force = (p: Piece, id: string, y: number): number => {
   return c ? 45 + 82 * Math.max(0, Math.min(1, (y - p.y - c.y) / c.length + 0.5)) : FIRM;
 };
 
-export function buildKeyboard(p: Piece, id: string, b: Block, m: Mirror): void {
+/** As a pedal its name stands beside its knobs, and its jacks are in the side. */
+export function buildKeyboard(p: Piece, id: string, b: Block, m: Mirror, pedal = false): void {
+  const [TOP, KNOBS, LEFT] = pedal ? [89, 38, 17] : [111, 58, (W - BED) / 2];
   const kind = m.kind(KEYBOARD);
   const hands = handsOf(m);
-  Object.assign(p, { form: 'module', w: W, h: HIGH });
-  p.names.set('name', { block: id });
-  p.words.push(fitted(word(p, b.name, W / 2, 21, 17, { font: 'heavy', names: 'name', part: 'name' }), W - 60, 8));
-  p.plates = [{ model: 'keyBed', x: W / 2, y: TOP + WHITE_KEY[1] / 2, color: EBONY }];
+  if (pedal) {
+    Object.assign(p, { w: 420, h: 240, round: 4.5 });
+    heading(p, id, b.name, KINDS[b.kind]!.title, 206, 46, 190, 24);
+    part(p, 'name', 'Name', [206, 46], [202, 22, 400, 62]);
+    part(p, 'keys', 'Keys', [LEFT, TOP], [LEFT - 4, TOP - 4, LEFT + BED + 4, TOP + WHITE_KEY[1] + 4]);
+    sides(p, id, kind, [['midi', 80], ['pitch', 120], ['gate', 160], ['velocity', 200]], 46);
+  } else {
+    Object.assign(p, { form: 'module', w: W, h: HIGH });
+    p.names.set('name', { block: id });
+    p.words.push(fitted(word(p, b.name, W / 2, 21, 17, { font: 'heavy', names: 'name', part: 'name' }), W - 60, 8));
+  }
+  p.plates = [{ model: 'keyBed', x: LEFT + BED / 2, y: TOP + WHITE_KEY[1] / 2, color: EBONY }];
 
   const typing = hands.typing === id;
   const sounds = m.reading(id);
@@ -161,5 +170,5 @@ export function buildKeyboard(p: Piece, id: string, b: Block, m: Mirror): void {
   button('type', 'Type', 172, typing);
   p.actions.set('type', { does: 'view', go: () => hands.listen(id) });
   if (typing) p.words.push(word(p, 'Z X: octave', 172, KNOBS + 33, 7.5, { color: p.look.soft }));
-  jacksOf(p, id, kind, JACK_PLACES);
+  if (!pedal) jacksOf(p, id, kind, JACK_PLACES);
 }

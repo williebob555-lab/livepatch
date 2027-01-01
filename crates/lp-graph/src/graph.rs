@@ -118,6 +118,7 @@ pub struct Graph {
     amounts: HashMap<String, Arc<SharedSway>>,
     meters: HashMap<String, Arc<[AtomicF32]>>,
     readings: HashMap<String, Arc<AtomicF32>>,
+    traces: HashMap<String, Arc<[AtomicF32]>>,
     seen: (u64, Instant),
     wiring: Wiring,
 }
@@ -217,6 +218,7 @@ impl Graph {
             amounts: HashMap::new(),
             meters: HashMap::new(),
             readings: HashMap::new(),
+            traces: HashMap::new(),
             seen: (0, Instant::now()),
             wiring: Wiring::default(),
         };
@@ -228,6 +230,11 @@ impl Graph {
         let resolved = resolve(&wiring, self.rate)?;
         for node in resolved.nodes.values() {
             self.readings.entry(node.name.clone()).or_insert_with(|| Arc::new(AtomicF32::new(f32::NAN)));
+            let numbers = if let What::Effect(effect) = &node.what { effect.trace() } else { 0 };
+            let trace = self.traces.entry(node.name.clone()).or_insert_with(|| Arc::new([]));
+            if trace.len() != numbers {
+                *trace = (0..numbers).map(|_| AtomicF32::default()).collect();
+            }
             let shared = self.params.entry(node.name.clone()).or_default();
             if shared.len() != node.params.len() {
                 *shared = node
@@ -311,6 +318,11 @@ impl Graph {
         self.readings.get(node).map_or(f32::NAN, |r| r.load())
     }
 
+    /// The picture that an effect has of what it holds. Empty for most.
+    pub fn trace(&self, node: &str) -> impl Iterator<Item = f32> + '_ {
+        self.traces.get(node).into_iter().flat_map(|t| t.iter().map(AtomicF32::load))
+    }
+
     /// Where a parameter stands, with CV.
     pub fn shown(&self, node: &str, param: usize) -> f32 {
         self.params.get(node).and_then(|p| p.get(param)).map_or(0.0, |p| p.shown.load())
@@ -386,6 +398,7 @@ impl Graph {
         let names: BTreeSet<_> = self.now.nodes.values().map(|n| n.name.clone()).collect();
         self.params.retain(|name, _| names.contains(name));
         self.readings.retain(|name, _| names.contains(name));
+        self.traces.retain(|name, _| names.contains(name));
         let mut names: BTreeSet<_> = self.now.edges.values().map(|e| e.name.clone()).collect();
         self.amounts.retain(|name, _| names.contains(name));
         names.extend(self.now.taps.keys().cloned());
@@ -532,7 +545,8 @@ impl Graph {
                 .collect();
             let midi = self.midi(next, id, arriving, stays.is_some(), &jacks_of);
             let reading = self.readings[&node.name].clone();
-            plan.nodes.push(PlanNode { work, inputs, outputs, input_edges, params, values, reading, midi });
+            let trace = self.traces[&node.name].clone();
+            plan.nodes.push(PlanNode { work, inputs, outputs, input_edges, params, values, reading, trace, midi });
         }
         for (name, (node, output)) in &next.taps {
             if let Some(meter) = self.meters.get(name) {
@@ -710,7 +724,7 @@ fn widths<'a>(wiring: &'a Wiring, order: &[&'a str], late: &BTreeSet<&str>) -> W
                 What::Playback { channels, .. } => (vec![*channels], vec![]),
                 What::MidiIn { .. } | What::MidiOut { .. } => (vec![], vec![]),
                 What::Effect(effect) => {
-                    let inputs: Vec<usize> = (0..effect.inputs()).map(widest).collect();
+                    let inputs: Vec<usize> = (0..effect.inputs()).map(|input| effect.takes(input, widest(input)).clamp(1, MAX_CHANNELS)).collect();
                     let width = |o| effect.width(o, &inputs).clamp(1, MAX_CHANNELS);
                     let outputs = (0..effect.outputs()).map(width).collect();
                     (inputs, outputs)

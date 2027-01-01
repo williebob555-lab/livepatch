@@ -2,7 +2,7 @@
 import { rgb, type Mark, type Rgb } from '@livepatch/gear';
 import { toTravel, type Block } from '@livepatch/protocol';
 import type { Mirror } from './core.ts';
-import { fitted, gripsOf, knob, part, say, valueOf, word, type Piece } from './gear.ts';
+import { fitted, foot, gripsOf, heading, KINDS, knob, part, say, sides, valueOf, word, type Piece } from './gear.ts';
 import { rings, type Box, type Grip } from './screens.ts';
 import { HIGH, jacksOf } from './synth.ts';
 
@@ -10,9 +10,6 @@ const STEPS = 8;
 /** As wide as the Keyboard. */
 const W = 350;
 const EACH = 30;
-const PANE: Box = { x: 10, y: 36, w: STEPS * EACH + 8, h: 80 };
-const PICTURE: Box = { x: PANE.x + 4, y: PANE.y + 7, w: STEPS * EACH, h: PANE.h - 14 };
-const [NOTES, KEYS, RIGHT] = [142, 184, 304];
 const GRID = rgb('#1d242b');
 const MIDDLE = rgb('#3a444e');
 const DIM = rgb('#56616c');
@@ -20,7 +17,13 @@ const WHITE: Rgb = [1, 1, 1];
 /** From lower left, for a note of -24 to 24 semitones. */
 const high = (note: number) => 0.5 + Math.round(note) / 48;
 
-export function buildSequencer(p: Piece, id: string, b: Block, m: Mirror): void {
+/** As a pedal its name is below, its jacks are in the sides, and a foot starts and stops it. */
+export function buildSequencer(p: Piece, id: string, b: Block, m: Mirror, pedal = false): void {
+  // The same face, moved by this much.
+  const [dx, dy] = pedal ? [50, -18] : [0, 0];
+  const PANE: Box = { x: 10 + dx, y: 36 + dy, w: STEPS * EACH + 8, h: 80 };
+  const PICTURE: Box = { x: PANE.x + 4, y: PANE.y + 7, w: STEPS * EACH, h: PANE.h - 14 };
+  const [NOTES, KEYS, RIGHT] = [142 + dy, 184 + dy, 304 + dx];
   const params = m.kind(b.kind)?.params ?? [];
   const of = (param: string) => params.find((q) => q.id === param);
   const read = (param: string) => {
@@ -28,9 +31,16 @@ export function buildSequencer(p: Piece, id: string, b: Block, m: Mirror): void 
     return spec ? valueOf(b, param, spec) : 0;
   };
   const lit = p.look.cable;
-  Object.assign(p, { form: 'module', w: W, h: HIGH });
-  p.names.set('name', { block: id });
-  p.words.push(fitted(word(p, b.name, W / 2, 22, 17, { font: 'heavy', names: 'name', part: 'name' }), W - 60, 8));
+  if (pedal) {
+    Object.assign(p, { w: 460, h: 240, round: 4.5 });
+    heading(p, id, b.name, KINDS[b.kind]!.title, 16, 214, 340, 24);
+    part(p, 'name', 'Name', [16, 214], [12, 190, 360, 230]);
+    sides(p, id, m.kind(b.kind), [['clock', 60], ['reset', 100], ['clockOut', 60], ['pitch', 100], ['gate', 140]], 33);
+  } else {
+    Object.assign(p, { form: 'module', w: W, h: HIGH });
+    p.names.set('name', { block: id });
+    p.words.push(fitted(word(p, b.name, W / 2, 22, 17, { font: 'heavy', names: 'name', part: 'name' }), W - 60, 8));
+  }
 
   p.panes = [{ part: 'screen', ...PANE }];
   const steps = Math.round(read('steps'));
@@ -75,18 +85,19 @@ export function buildSequencer(p: Piece, id: string, b: Block, m: Mirror): void 
     }
   }
 
-  for (const [param, x, y, r] of [['tempo', RIGHT, 58, 18], ['steps', RIGHT - 22, 124, 11], ['gate', RIGHT + 22, 124, 11], ['glide', RIGHT - 22, KEYS, 11]] as const) {
+  for (const [param, x, y, r] of [['tempo', RIGHT, 58 + dy, 18], ['steps', RIGHT - 22, 124 + dy, 11], ['gate', RIGHT + 22, 124 + dy, 11], ['glide', pedal ? RIGHT : RIGHT - 22, KEYS, 11]] as const) {
     const spec = of(param);
     if (!spec) continue;
     knob(p, id, b, param, spec, x, y, r, 43);
     part(p, param, p.style.labels?.[param] ?? spec.title, [x, y], [x - 21, y - r - 6, x + 21, y + r + 26]);
   }
   const run = of('run');
-  if (run) {
+  if (run && pedal) foot(p, id, b, run, 424, 206);
+  else if (run) {
     p.controls.push({ id: 'run', type: 'key', x: RIGHT + 22, y: KEYS, r: 11, length: 21, value: valueOf(b, 'run', run) >= 0.5 ? 1 : 0, lit });
     p.actions.set('run', { does: 'param', block: id, param: 'run', spec: run });
     p.names.set('label run', { block: id, label: { id: 'run', usual: run.title } });
     p.words.push(fitted(word(p, p.style.labels?.['run'] ?? run.title, RIGHT + 22, KEYS + 23, 8.5, { names: 'label run' }), 40, 6.5));
   }
-  jacksOf(p, id, m.kind(b.kind), [['clock', 29, 243], ['reset', 65, 243], ['clockOut', 254, 243], ['pitch', 290, 243], ['gate', 326, 243]]);
+  if (!pedal) jacksOf(p, id, m.kind(b.kind), [['clock', 29, 243], ['reset', 65, 243], ['clockOut', 254, 243], ['pitch', 290, 243], ['gate', 326, 243]]);
 }

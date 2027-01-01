@@ -104,6 +104,13 @@ impl Renderer {
             unsafe { chunk(plan, at, n, rate as f32, inputs, outputs, metering, &self.arrived, &mut self.leaving) };
             at += n;
         }
+        if metering {
+            for node in plan.nodes.iter().filter(|node| !node.trace.is_empty()) {
+                if let Work::Effect { processor: Some(processor), .. } = &node.work {
+                    processor.trace(&node.trace);
+                }
+            }
+        }
         self.arrived.clear();
         if plan.edges.iter().all(|e| e.gain == e.gain_to) {
             self.shared.settled.store(plan.serial, Release);

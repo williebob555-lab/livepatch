@@ -1,6 +1,6 @@
 /* The library: every block, to be dragged or clicked onto the bench. Laid out, searched and carried as LiveBench's parts
    (packages/workspace/src/panels/parts-panel.tsx and src/search.ts). */
-import { el, fresh, KINDS, knows, piece, type Bench, type Mirror } from '@livepatch/bench';
+import { BODIES, el, fresh, KINDS, knows, piece, type Bench, type Mirror } from '@livepatch/bench';
 import { Paint, Stage } from '@livepatch/gear';
 import { icon, tip } from './parts.ts';
 
@@ -72,7 +72,7 @@ export class Library {
   private found(): Found[] {
     const words = this.input.value.toLowerCase().split(/\s+/).filter(Boolean);
     return this.all()
-      .map((block) => ({ block, score: match(words, block.title, [...KINDS[block.id]!.also.split(' '), block.group], block.about) }))
+      .map((block) => ({ block, score: match(words, block.title, [...KINDS[block.id]!.also.split(' '), ...(BODIES[block.id] ?? []).flatMap(({ title }) => title.toLowerCase().split(' ')), block.group], block.about) }))
       .filter(({ score }) => score > 0)
       .sort((a, b) => b.score - a.score)
       .map(({ block }) => block);
