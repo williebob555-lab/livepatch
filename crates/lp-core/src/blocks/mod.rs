@@ -26,6 +26,13 @@ pub mod modular;
 pub mod noise;
 pub mod oscillator;
 pub mod parametric;
+pub mod arp;
+pub mod chord;
+pub mod clock;
+pub mod cv_midi;
+pub mod midi_cv;
+pub mod midi_out;
+pub mod notes;
 pub mod poly;
 pub mod quantizer;
 pub mod reverb;
@@ -64,6 +71,12 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(gain::Gain),
         Box::new(midi_in::MidiIn),
         Box::new(keyboard::Keyboard),
+        Box::new(midi_cv::MidiCv),
+        Box::new(midi_out::MidiOut),
+        Box::new(cv_midi::CvMidi),
+        Box::new(clock::Clock),
+        Box::new(arp::Arp),
+        Box::new(chord::Chord),
         Box::new(poly::Poly),
         Box::new(oscillator::Oscillator),
         Box::new(filter::Filter),

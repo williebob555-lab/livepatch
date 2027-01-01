@@ -19,5 +19,6 @@ pub mod saved;
 pub mod scenes;
 pub mod server;
 pub mod service;
+pub mod seq;
 pub mod shortcuts;
 pub mod tray;

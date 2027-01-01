@@ -8,7 +8,8 @@
 use crate::cards::{self, Found, Line};
 use crate::compile::Endpoint;
 use crate::controls::{Moved, Ringer, ring};
-use crate::midi::{self, KEYBOARD_PORTS, LET_GO};
+use crate::midi::{self, APPS_PORT, KEYBOARD_PORTS, LET_GO};
+use crate::seq::{self, Cycle, Door, Outside, door, now};
 use crate::put_back::Note;
 use lp_graph::{Midi, Renderer};
 use lp_protocol::{Card, Device, DeviceDirection, Keyboard, Program, Settings};
@@ -131,6 +132,7 @@ struct Engine {
     /// For the controllers that turn parameters.
     ports_control: Vec<*mut c_void>,
     ringer: Ringer,
+    door: Door,
     /// A bit for each MIDI port that a keyboard has gone from, maybe with keys down.
     let_go: Arc<AtomicU32>,
     inputs: Vec<*const f32>,
@@ -145,8 +147,9 @@ struct Engine {
 pub struct Sound(Rc<UnsafeCell<Engine>>);
 
 impl Sound {
-    pub fn new(renderer: Renderer) -> (Self, Arc<Meter>, Moved) {
+    pub fn new(renderer: Renderer) -> (Self, Arc<Meter>, Moved, Outside) {
         let (ringer, moved) = ring();
+        let (door, outside) = door();
         let meter = Arc::<Meter>::default();
         let engine = Engine {
             renderer,
@@ -155,13 +158,14 @@ impl Sound {
             ports_midi: Vec::new(),
             ports_control: Vec::new(),
             ringer,
+            door,
             let_go: Arc::default(),
             inputs: Vec::new(),
             outputs: Vec::new(),
             meter: meter.clone(),
             clock: (0, 0),
         };
-        (Self(Rc::new(UnsafeCell::new(engine))), meter, moved)
+        (Self(Rc::new(UnsafeCell::new(engine))), meter, moved, outside)
     }
 }
 
@@ -222,7 +226,12 @@ impl Simulation {
             if let Some(place) = place {
                 ringer.arrives(place, bytes);
             }
-            (0..KEYBOARD_PORTS).for_each(|port| _ = renderer.midi_arrives(port, Midi { at: 0, bytes }));
+            // The clock is that of an app, and the notes are those of its keyboard.
+            if bytes[0] >= 0xF0 {
+                renderer.midi_arrives(APPS_PORT, Midi { at: 0, bytes });
+            } else {
+                (0..KEYBOARD_PORTS).for_each(|port| renderer.midi_arrives(port, Midi { at: 0, bytes }));
+            }
         }
         ringer.ring();
     }
@@ -260,6 +269,10 @@ impl Simulation {
 
     pub fn keyboards() -> Vec<Keyboard> {
         vec![Keyboard { id: "simulated.keystep".into(), name: "KeyStep".into() }]
+    }
+
+    pub fn instruments() -> Vec<Keyboard> {
+        [("simulated.keystep", "KeyStep"), ("simulated.volca", "volca keys")].map(|(id, name)| Keyboard { id: id.into(), name: name.into() }).into()
     }
 
     pub fn devices() -> Vec<Device> {
@@ -770,6 +783,10 @@ impl Audio {
         // Such as "Arturia KeyStep 32:Arturia KeyStep 32 MIDI 1".
         let alias = if port.alias.is_empty() { &port.channel } else { &port.alias };
         let (device, socket) = alias.split_once(':').unwrap_or((alias, ""));
+        // That is us: what goes out must not come in again.
+        if device == seq::NAME {
+            return None;
+        }
         let more = socket.trim().strip_prefix(device).unwrap_or(socket).trim();
         let name = if more.is_empty() || more == "MIDI 1" { device.trim().into() } else { format!("{} {more}", device.trim()) };
         Some(Keyboard { id: port.channel.clone(), name })
@@ -1839,7 +1856,13 @@ unsafe extern "C" fn process(data: *mut c_void, position: *mut libspa_sys::spa_i
             *to = pw::sys::pw_filter_get_dsp_buffer(port, frames).cast();
         }
         listen(engine, frames);
+        // A driver that says no time, or one of another clock.
+        let (said, real) = (position.clock.nsec, now());
+        let start = if said.abs_diff(real) < 1_000_000_000 { said } else { real };
+        let cycle = Cycle { start, frames, rate };
+        engine.door.enter(&mut engine.renderer, cycle);
         engine.renderer.process(frames as usize, rate, &engine.inputs, &engine.outputs);
+        engine.door.leave(&engine.renderer, cycle);
     }
     let meter = &engine.meter;
     let load = started.elapsed().as_secs_f32() * rate as f32 / frames as f32;

@@ -87,3 +87,185 @@ fn full_resonance_and_every_voice_stay_finite() {
     let loudest = peak(&mono(&b.play(1.0)));
     assert!((0.3..6.0).contains(&loudest), "{loudest}");
 }
+
+/// Every block between a keyboard and an instrument.
+fn through(kind: &str, params: serde_json::Value) -> Bench {
+    Bench::new(json!({ "k": { "kind": "midi-in", "name": "Keys" }, "x": { "kind": kind, "name": "X", "params": params }, "o": { "kind": "midi-out", "name": "Out" } }), &["k.notes > x.midi", "x.notes > o.midi"])
+}
+fn ons(all: &[(usize, [u8; 3])]) -> Vec<u8> {
+    all.iter().filter(|(_, b)| b[0] & 0xF0 == 0x90).map(|(_, b)| b[1]).collect()
+}
+/// That each note which began has ended.
+fn ended(all: &[(usize, [u8; 3])]) {
+    let count = |kind: u8| (0..128u8).map(|key| all.iter().filter(|(_, b)| b[0] & 0xF0 == kind && b[1] == key).count()).collect::<Vec<_>>();
+    assert_eq!(count(0x90), count(0x80));
+}
+
+#[test]
+fn notes_go_out_on_their_channel() {
+    let mut b = Bench::new(json!({ "k": { "kind": "midi-in", "name": "Keys" }, "o": { "kind": "midi-out", "name": "Out", "params": { "channel": 5 } } }), &["k.notes > o.midi"]);
+    b.play(0.1);
+    b.sent();
+    for bytes in [[0x92, 60, 99], [0xE2, 1, 2], [0xF8, 0, 0], [0x82, 60, 0]] {
+        b.send(bytes);
+    }
+    b.play(0.01);
+    assert_eq!(b.sent().into_iter().map(|(_, b)| b).collect::<Vec<_>>(), [[0x94, 60, 99], [0xE4, 1, 2], [0xF8, 0, 0], [0x84, 60, 0]]);
+}
+
+#[test]
+fn a_sequencer_plays_an_instrument() {
+    let mut b = Bench::new(json!({ "s": { "kind": "sequencer", "name": "S" }, "c": { "kind": "cv-midi", "name": "C", "params": { "channel": 3 } }, "o": { "kind": "midi-out", "name": "Out" } }), &["s.pitch > c.pitch", "s.gate > c.gate", "c.midi > o.midi"]);
+    b.play(2.05);
+    let all = b.sent();
+    assert_eq!(ons(&all)[..8], [60, 63, 67, 70, 72, 70, 67, 63]);
+    assert!(all.iter().filter(|(_, b)| b[0] < 0xB0).all(|(_, b)| b[0] & 15 == 2));
+    let starts: Vec<_> = all.iter().filter(|(_, b)| b[0] == 0x92).map(|(at, _)| *at).collect();
+    assert!(starts.windows(2).all(|w| (w[1] - w[0]).abs_diff(6000) <= 2), "{starts:?}");
+}
+
+#[test]
+fn an_arpeggio_climbs() {
+    for (order, wanted) in [(0, [60, 64, 67, 72, 76, 79, 60]), (1, [79, 76, 72, 67, 64, 60, 79]), (2, [60, 64, 67, 72, 76, 79, 76]), (3, [64, 60, 67, 76, 72, 79, 64])] {
+        let mut b = through("arp", json!({ "order": order }));
+        b.play(0.1);
+        b.sent();
+        for key in [64, 60, 67] {
+            b.send([0x90, key, 90]);
+        }
+        b.play(0.86);
+        let all = b.sent();
+        assert_eq!(ons(&all), wanted, "order {order}");
+        for key in [64, 60, 67] {
+            b.send([0x80, key, 0]);
+        }
+        b.play(0.3);
+        let rest = b.sent();
+        assert!(ons(&rest).is_empty());
+        ended(&[all, rest].concat());
+    }
+}
+
+#[test]
+fn an_arpeggio_holds_until_the_next_chord() {
+    let mut b = through("arp", json!({ "hold": 1, "octaves": 1 }));
+    b.play(0.1);
+    b.send([0x90, 60, 90]);
+    b.send([0x80, 60, 0]);
+    b.play(0.5);
+    assert!(ons(&b.sent()).len() >= 3);
+    b.send([0x90, 50, 90]);
+    b.play(0.1);
+    b.sent();
+    b.play(0.5);
+    assert!(ons(&b.sent()).iter().all(|&key| key == 50));
+}
+
+#[test]
+fn one_key_is_a_chord_of_the_key() {
+    let chord = |params, key| {
+        let mut b = through("chord", params);
+        b.play(0.1);
+        b.sent();
+        b.send([0x90, key, 90]);
+        b.play(0.2);
+        let first = b.sent();
+        b.send([0x80, key, 0]);
+        b.play(0.1);
+        ended(&[first.clone(), b.sent()].concat());
+        first
+    };
+    assert_eq!(ons(&chord(json!({}), 60)), [60, 64, 67]);
+    assert_eq!(ons(&chord(json!({ "inversion": 1 }), 60)), [64, 67, 72]);
+    for (key, wanted) in [(60, [60, 64, 67]), (62, [62, 65, 69]), (64, [64, 67, 71]), (67, [67, 71, 74]), (69, [69, 72, 76]), (71, [71, 74, 77])] {
+        assert_eq!(ons(&chord(json!({ "key": 1 }), key)), wanted);
+    }
+    let strummed = chord(json!({ "strum": 0.02 }), 60);
+    let at: Vec<_> = strummed.iter().map(|(at, _)| at - strummed[0].0).collect();
+    assert_eq!(at, [0, 960, 1920]);
+}
+
+fn clock(cables: &[&str], params: serde_json::Value) -> Bench {
+    Bench::new(json!({ "c": { "kind": "clock", "name": "C", "params": params }, "s": { "kind": "sequencer", "name": "S" }, "o": { "kind": "midi-out", "name": "Out" } }), cables)
+}
+const CLOCK: [&str; 2] = ["c.notes > o.midi", "c.clockOut > out"];
+
+#[test]
+fn the_clock_leads() {
+    let mut b = clock(&CLOCK, json!({ "tempo": 90 }));
+    let out = b.play(4.0);
+    let all = b.sent();
+    assert_eq!(all[0].1, [0xFA, 0, 0]);
+    let ticks: Vec<_> = all.iter().filter(|(_, b)| b[0] == 0xF8).map(|(at, _)| *at).collect();
+    near((ticks[0] - all[0].0) as f64, 48.0, 2.0);
+    near((ticks[120] - ticks[0]) as f64, 48_000.0 * 60.0 / 90.0 * 5.0, 2.0);
+    let ups = (1..out[0].len()).filter(|&i| out[0][i - 1] < 0.5 && out[0][i] > 0.5).count();
+    assert_eq!(ups, 24, "four in each beat");
+}
+
+#[test]
+fn the_clock_follows_an_app() {
+    let mut b = clock(&["c.notes > o.midi", "c.clockOut > out", "c.reset > out", "c.gate > out"], json!({}));
+    b.play(0.2);
+    b.app_sends([0xFC, 0, 0]);
+    b.app_sends([0xFA, 0, 0]);
+    b.sent();
+    // 140 BPM, with ticks that come a little early or late.
+    let (mut at, mut given) = (0.0, 0);
+    let mut out: Vec<Vec<f32>> = vec![vec![0.0]; 3];
+    for i in 0..24 * 8 {
+        b.app_sends([0xF8, 0, 0]);
+        at += 48_000.0 * 60.0 / 140.0 / 24.0 + if i % 2 == 0 { 30.0 } else { -30.0 };
+        let steps = (at / FRAMES as f64) as usize - given;
+        given += steps;
+        b.play(steps as f64 * FRAMES as f64 / 48_000.0 + 1e-9).into_iter().zip(&mut out).for_each(|(new, all)| all.extend(new));
+    }
+    let all = b.sent();
+    assert_eq!(all.iter().filter(|(_, b)| b[0] == 0xF8).count(), 24 * 8, "each tick once");
+    assert_eq!(all.iter().filter(|(_, b)| b[0] == 0xFA).count(), 1);
+    let ups = |sound: &[f32]| (1..sound.len()).filter(|&i| sound[i - 1] < 0.5 && sound[i] > 0.5).count();
+    assert_eq!(ups(&out[0]), 4 * 8);
+    assert!(peak(&out[2][20_000..]) == 1.0);
+    b.app_sends([0xFC, 0, 0]);
+    b.play(0.1);
+    assert_eq!(b.sent().last().unwrap().1[0], 0xFC);
+    // It waits for the app, and does not go on by itself.
+    assert_eq!(peak(&b.play(3.0)[2]), 0.0);
+    b.app_sends([0xFB, 0, 0]);
+    b.app_sends([0xF8, 0, 0]);
+    assert_eq!(peak(&b.play(0.1)[2]), 1.0);
+}
+
+#[test]
+fn the_clock_follows_pulses() {
+    // The Sequencer's clock is four pulses a beat.
+    let mut b = clock(&["s.clockOut > c.clock", "c.notes > o.midi", "c.gate > out"], json!({}));
+    b.play(1.0);
+    b.sent();
+    b.play(2.0);
+    let ticks: Vec<_> = b.sent().iter().filter(|(_, b)| b[0] == 0xF8).map(|(at, _)| *at).collect();
+    near(ticks.len() as f64, 96.0, 1.0);
+    assert!(ticks.windows(2).all(|w| (w[1] - w[0]).abs_diff(1000) < 20), "{ticks:?}");
+}
+
+#[test]
+fn midi_comes_apart() {
+    let mut b = Bench::new(
+        json!({ "k": { "kind": "midi-in", "name": "Keys" }, "x": { "kind": "midi-cv", "name": "X", "params": { "number1": 21, "channel": 2 } } }),
+        &["k.notes > x.midi", "x.pitch > out", "x.gate > out", "x.velocity > out", "x.mod > out", "x.bend > out", "x.pressure > out", "x.control1 > out"],
+    );
+    let last = |b: &mut Bench| b.play(0.1).iter().map(|c| f64::from(*c.last().unwrap())).collect::<Vec<_>>();
+    b.play(0.1);
+    b.send([0x90, 50, 99]);
+    assert!(last(&mut b).iter().all(|v| *v == 0.0), "another channel");
+    for bytes in [[0x91, 72, 127], [0xB1, 1, 127], [0xD1, 127, 0], [0xB1, 21, 64], [0xB1, 74, 1]] {
+        b.send(bytes);
+    }
+    for (is, wanted) in last(&mut b).into_iter().zip([0.1, 1.0, 1.0, 1.0, 0.0, 1.0, 64.0 / 127.0]) {
+        near(is, wanted, 0.001);
+    }
+    b.send([0xE1, 0x7F, 0x7F]);
+    let bent = last(&mut b);
+    near(bent[4], 0.5, 0.001);
+    near(bent[0], 0.1 + 0.1 / 6.0, 0.001);
+}

@@ -61,6 +61,18 @@ impl<Order> Inbox<Order> {
         self.orders.try_iter()
     }
 
+    /// For a wait together with others.
+    pub fn fd(&self) -> RawFd {
+        self.woken.as_raw_fd()
+    }
+    /// False when this is to end. Waits for nothing.
+    pub fn goes_on(&mut self) -> bool {
+        let mut poll = libc::pollfd { fd: self.fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one of them.
+        let silent = unsafe { libc::poll(&raw mut poll, 1, 0) } <= 0;
+        silent || self.woken.read(&mut [0; 64]).is_ok_and(|read| read > 0)
+    }
+
     /// Waits for an order, or for something on the bus. False when this is to end.
     pub fn wait(&mut self, bus: Option<&Bus>) -> io::Result<bool> {
         // A negative one is left out.

@@ -17,6 +17,9 @@ pub struct Bench {
     pub graph: Graph,
     renderer: Renderer,
     outs: usize,
+    /// What went out through a MIDI Out, with the sample since the beginning.
+    pub left: Vec<(usize, [u8; 3])>,
+    at: usize,
 }
 
 impl Bench {
@@ -60,11 +63,20 @@ impl Bench {
             }
         }
         graph.set(wiring).unwrap();
-        Self { graph, renderer, outs }
+        Self { graph, renderer, outs, left: Vec::new(), at: 0 }
     }
 
     pub fn send(&mut self, bytes: [u8; 3]) {
         self.renderer.midi_arrives(0, Midi { at: 0, bytes });
+    }
+
+    /// The same from an app, for a Clock.
+    pub fn app_sends(&mut self, bytes: [u8; 3]) {
+        self.renderer.midi_arrives(lp_core::midi::APPS_PORT, Midi { at: 0, bytes });
+    }
+    /// What has gone out since the last time.
+    pub fn sent(&mut self) -> Vec<(usize, [u8; 3])> {
+        std::mem::take(&mut self.left)
     }
 
     pub fn play(&mut self, seconds: f64) -> Vec<Vec<f32>> {
@@ -75,6 +87,8 @@ impl Bench {
             let to: Vec<_> = out.iter_mut().map(|c| c.as_mut_ptr()).collect();
             // SAFETY: all of them are `FRAMES` long, and apart from each other.
             unsafe { self.renderer.process(FRAMES, RATE, &[], &to) };
+            self.left.extend(self.renderer.midi_leaves().iter().map(|(_, m)| (self.at + m.at as usize, m.bytes)));
+            self.at += FRAMES;
             played.iter_mut().zip(&out).for_each(|(all, new)| all.extend(new));
         }
         assert!(played.iter().flatten().all(|s| s.is_finite()));

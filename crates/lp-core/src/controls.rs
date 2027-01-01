@@ -27,7 +27,7 @@ type Message = (usize, [u8; 3]);
 pub struct Bell(Arc<OwnedFd>);
 
 impl Bell {
-    fn new() -> Self {
+    pub fn new() -> Self {
         // SAFETY: it takes no pointers, and what it returns belongs to nobody else.
         let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
         assert!(fd >= 0, "no eventfd: {}", std::io::Error::last_os_error());
@@ -35,7 +35,7 @@ impl Bell {
         Self(Arc::new(unsafe { OwnedFd::from_raw_fd(fd) }))
     }
     /// Waits for nothing, so the audio thread may do it.
-    fn ring(&self) {
+    pub fn ring(&self) {
         // SAFETY: eight bytes that are there.
         unsafe { libc::write(self.as_raw_fd(), (&raw const ONE).cast(), 8) };
     }
@@ -76,7 +76,10 @@ pub fn ring() -> (Ringer, Moved) {
 
 impl Ringer {
     pub fn arrives(&mut self, place: usize, message: [u8; 3]) {
-        self.news |= self.to.push((place, message)).is_ok();
+        // The ticks of a clock turn nothing, and there are many.
+        if message[0] < 0xF0 {
+            self.news |= self.to.push((place, message)).is_ok();
+        }
     }
     /// Once for all that has arrived.
     pub fn ring(&mut self) {
