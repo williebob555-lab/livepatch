@@ -156,6 +156,11 @@ pub struct Cable {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub highest: Option<f64>,
+    /// As `amount`: this cable moves the parameter only to one side of where it
+    /// is set, and that place moves with the knob. A switch has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub only: Option<OneWay>,
     /// It is no cable but a wireless module, and this is its channel, from 1 to
     /// [`Cable::WIRELESS`]. It is plugged in with one end at most, and that says
     /// what it does: in an output it sends, in an input or at a parameter it receives. Everything
@@ -167,6 +172,15 @@ pub struct Cable {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     #[ts(type = "unknown", optional)]
     pub look: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum OneWay {
+    /// Never below where the parameter is set.
+    Up,
+    /// Never above it.
+    Down,
 }
 
 impl Cable {
@@ -338,6 +352,9 @@ pub enum Edit {
         id: CableId,
         lowest: Option<f64>,
         highest: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        only: Option<OneWay>,
     },
     /// Puts a wireless module on another channel.
     SetWireless {

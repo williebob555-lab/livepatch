@@ -133,8 +133,8 @@ export function follow(patch: Patch, event: { edits: Edit[]; patch?: Patch }): P
   for (const edit of event.edits) {
     if (edit.edit === 'setAmount' || edit.edit === 'setLimits') {
       const cable = { ...next.cables[edit.id]! };
-      const values = edit.edit === 'setAmount' ? { amount: edit.amount } : { lowest: edit.lowest, highest: edit.highest };
-      for (const [key, value] of Object.entries(values) as ['amount', number | null][]) {
+      const values = edit.edit === 'setAmount' ? { amount: edit.amount } : { lowest: edit.lowest, highest: edit.highest, only: edit.only ?? null };
+      for (const [key, value] of Object.entries(values) as ['amount', never][]) {
         if (value === null) delete cable[key];
         else cable[key] = value;
       }

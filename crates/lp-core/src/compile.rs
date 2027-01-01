@@ -339,8 +339,9 @@ pub fn sway(patch: &Patch, kinds: &Kinds, cable: &Cable) -> Sway {
     if spec.is_some_and(|spec| spec.unit == Unit::Switch) && amount != 0.0 {
         amount = SWITCHED.copysign(amount);
     }
+    let only = cable.only.filter(|_| spec.is_none_or(|spec| spec.unit != Unit::Switch));
     let free = Sway::by(amount);
-    Sway { amount, lowest: limit(cable.lowest, free.lowest), highest: limit(cable.highest, free.highest) }
+    Sway { amount, lowest: limit(cable.lowest, free.lowest), highest: limit(cable.highest, free.highest), only }
 }
 
 /// What a cable is called in the wiring.

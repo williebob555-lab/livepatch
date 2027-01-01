@@ -183,12 +183,18 @@ export type Action =
   | { does: 'settings'; block?: string }
   /** Something else that a key does. `room` makes room for a piece that gets bigger. */
   | { does: 'view'; go(room: Room): void }
+  /** A knob for something that is no parameter of a block. */
+  | { does: 'hold'; hold: Hold }
   /** On a unit: go inside, choose what one control is for or look at all of them, and other knobs under the screen. */
   | { does: 'enter' }
   | { does: 'ties' }
   | { does: 'tie'; key: string }
   | { does: 'page'; by: number };
 export interface Piece extends Gear {
+  /** It is the tray of this gear, see `tray.ts`, and goes along with it. */
+  of?: Piece;
+  /** Which parameter the CV moves that each control of a tray is for. */
+  trays?: Map<string, { block: string; param: string }>;
   kind: string;
   blocks: string[];
   actions: Map<string, Action>;
