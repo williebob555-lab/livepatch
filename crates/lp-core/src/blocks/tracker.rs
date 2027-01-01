@@ -59,8 +59,12 @@ const PARTS: f32 = 0.5;
 /// With less than this left there is no need to look for a better one, which leaves only this share of it.
 const CLEAN: f32 = 0.03;
 const BETTER: f32 = 0.25;
+/// The lowest rate finds a period only to so many samples, and a few more.
+const AROUND: usize = 6;
 /// A period with less than this much of the energy of the one before is the end of a note.
 const STOPPED: f32 = 0.75;
+/// Within this of the last pitch the note is held, and not bent.
+const HELD: f32 = 0.006;
 /// So many looks in a row have to agree, as close as this. More of them for a jump to an overtone or to half the note
 /// without a new stroke, which is nearly always a mistake.
 const AGREE: usize = 3;
@@ -250,7 +254,7 @@ impl Search {
         self.count += 1.0;
         let [a, b] = self.before;
         let (_, least) = bottom(a, b, left);
-        let found = a >= b && left >= b && least < FITS && self.share * least < SHARE * b;
+        let found = a >= b && left >= b && least < FITS && self.share * least <= SHARE * b;
         self.share = each * self.count / (self.sum + 1e-12);
         self.before = [b, left];
         found.then_some(least)
@@ -323,17 +327,32 @@ impl Tracking {
         // Exactly, from the whole rate and between its samples.
         let fine = &self.heard[0][..at];
         sum_up(energy, fine, since);
-        let long = near.max(COMPARED).min(self.since.saturating_sub(near + 3)).max(SHORTEST);
-        let mut near_it = [0.0f32; 7];
+        // A little more than a period, as soon as there is so much. With just one the jump of a saw can hide at the ends.
+        let long = (near + near / 4).max(COMPARED).min(self.since.saturating_sub(near + AROUND)).max(SHORTEST);
+        let mut near_it = [0.0f32; 2 * AROUND + 1];
         for (i, to) in near_it.iter_mut().enumerate() {
-            *to = left(fine, energy, near + i - 3, long);
+            *to = left(fine, energy, near + i - AROUND, long);
         }
-        let best = (1..6).min_by(|&a, &b| near_it[a].total_cmp(&near_it[b])).unwrap_or(3);
+        let best = (1..2 * AROUND).min_by(|&a, &b| near_it[a].total_cmp(&near_it[b])).unwrap_or(AROUND);
         let (off, least) = bottom(near_it[best - 1], near_it[best], near_it[best + 1]);
-        let period = (near + best - 3) as f32 + off;
+        let mut period = (near + best - AROUND) as f32 + off;
         // A string that is being stopped has no pitch of its own any more.
         if energy[near] < STOPPED * (energy[2 * near] - energy[near]) {
             return None;
+        }
+        // A note that is held: a few periods later the same dip says it that many times more exactly.
+        let known = self.slow / self.hertz;
+        if self.open && (period / known - 1.0).abs() < HELD {
+            let times = ((since.min(LONGEST) as f32 - 4.0) / period - 1.0).min(4.0).floor();
+            let far = (period * times).round() as usize;
+            if times >= 2.0 && far + 3 + long <= since {
+                let there = [far - 3, far - 2, far - 1, far, far + 1, far + 2, far + 3].map(|p| left(fine, energy, p, long));
+                let best = (1..6).min_by(|&a, &b| there[a].total_cmp(&there[b])).unwrap_or(3);
+                let (off, far_least) = bottom(there[best - 1], there[best], there[best + 1]);
+                if far_least < FITS {
+                    period = ((far + best - 3) as f32 + off) / times;
+                }
+            }
         }
         // While a string is being plucked, two or three periods can fit before one does.
         let doubtful = (2..=5).any(|n| {
@@ -376,7 +395,7 @@ impl Tracking {
         self.lost = 0;
         if self.open && cents(hertz, self.hertz).abs() < BENDS {
             // What fits badly, as when the string is stopped, moves it little.
-            self.hertz += (hertz - self.hertz) * 0.3 * (1.0 - least / FITS).clamp(0.02, 1.0).powi(2);
+            self.hertz += (hertz - self.hertz) * 0.3 * (1.0 - least / FITS).clamp(0.25, 1.0).powi(2);
             return;
         }
         let times = if hertz > self.hertz { hertz / self.hertz } else { self.hertz / hertz };

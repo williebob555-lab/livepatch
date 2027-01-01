@@ -155,6 +155,18 @@ fn an_oscillator_follows_in_tune() {
     assert!(cents(hertz, 220.0).abs() < 2.0, "{hertz}");
 }
 
+/// A saw is the hardest: its jumps lie between samples.
+#[test]
+fn a_held_note_is_exact() {
+    for hertz in [61.0, 97.3, 150.0, 211.7, 333.0, 640.0] {
+        let heard = Bench::new(48_000, json!({})).play(1.0, |t| (1..30).map(|n| n as f64 * hertz).filter(|f| *f < 20_000.0).map(|f| 0.1 * hertz / f * (t * f * TAU).sin()).sum());
+        for t in [0.5, 0.7, 0.9] {
+            let off = cents(heard.hertz(t), hertz);
+            assert!(off.abs() < 1.5, "{hertz}: {off:.2} cents");
+        }
+    }
+}
+
 #[test]
 fn every_stroke_opens_the_gate_anew() {
     // The same note twice, and then another, while the one before still rings.
