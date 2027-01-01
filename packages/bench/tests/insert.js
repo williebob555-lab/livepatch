@@ -49,6 +49,10 @@ await start(...chain,B('g2','app-in','Bass',0,900,{config:{channels:2}}),B('o2',
 await start(...row,{edit:'removeCable',id:'k'},B('e','eq','EQ',500,0),B('c','compressor','Comp',900,0),B('h','app-in','Keys',0,500,{config:{channels:2}}),C('a','g.out','e.in'),C('d','h.out','e.in'),C('b','e.out','c.in'),C('f','c.out','o.in'));
 {const [x,y]=[await grip('e'),await grip('c')];await p.mouse.click(...x.at);await p.keyboard.down('Shift');await p.mouse.click(...y.at);await p.keyboard.up('Shift')}await pull('e','Alt',[0,250]);ok('two blocks come out together, still connected, and all that came in goes on',await ways()==='e.out>c.in g.out>o.in h.out>o.in',await ways());
 
+// What adds up takes a cable at its first jack, and leaves with all of them joined.
+await start(B('l','lfo','LFO',0,0),B('n','lfo','LFO 2',0,500),B('f','filter','Filter',900,0),B('x','math','Math',400,700),C('k','l.sine','f.cv'));await take('x',await half('k'));ok('Math goes into CV',await ways()==='l.sine>x.a x.sum>f.cv',await ways());
+await S(()=>t.mirror.edit([{edit:'addCable',id:'y',cable:{from:{block:'n',port:'sine'},to:{block:'x',port:'b'}}}]));await wait(500);await pull('x','Alt',[0,320]);ok('and both of its inputs go on without it',await ways()==='l.sine>f.cv n.sine>f.cv',await ways());
+
 // Out of the Library.
 await start(...row);n=await undos();mid=await half('k');const page=await S(([x,y])=>{const r=document.querySelector('canvas').getBoundingClientRect();return {x:x+r.left,y:y+r.top}},mid);
 await S(at=>t.carry('compressor',at),page);await wait(500);ok('one from the Library lights it up as well',await lit()==='k',await lit());
