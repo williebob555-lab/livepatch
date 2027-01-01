@@ -118,7 +118,8 @@ loose = App('Loose')
 music, voice = App('Player', MUSIC), App('Talker')
 time.sleep(1)
 of = lambda app: next(str(one['index']) for one in json.loads(pactl('-f', 'json', 'list', 'sink-inputs')) if one['properties'].get('application.name') == app)
-pactl('move-sink-input', of('Talker'), VOICE)
+# pactl's wish gets lost about once in 30 times, also beside a core from before all this.
+until(lambda: pactl('move-sink-input', of('Talker'), VOICE) or goes_to('Talker') == [VOICE], 3)
 check('at first', until(lambda: places() == STAY, 2), places())
 
 targets = lambda: subprocess.run(['pw-metadata'], capture_output=True, text=True).stdout
@@ -188,5 +189,5 @@ for name, where in (('Loose', DESK), ('Talker', VOICE), ('Late', DESK)):
     check(f'{name} is remembered as it was', until(lambda: goes_to(name) == [where], 3) and not until(lambda: goes_to(name) != [where], 0.5), goes_to(name))
     app.end()
 core.end()
-print('failed', failures)
+print('failed', failures, flush=True)
 sys.exit(failures > 0)

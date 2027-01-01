@@ -362,6 +362,10 @@ What was expensive to find:
     WirePlumber remembers a number for the app for ever, and a name not at all.
     An app is only sent once it is connected, because WirePlumber says before
     that where the app was last.
+  - PipeWire 1.6.2 does not always tell a client what is in the metadata for a stream
+    that has just begun (about 1 in 100). Such an app looked as if nobody had sent
+    it anywhere, was sent away, and lost its device for good. So `ask` binds the
+    metadata anew for each new stream, which says all again, before anything is done.
   - An app that asks for a device by itself needs that too. Once its device is the
     default, WirePlumber takes this for a wish to follow the default from then on
     (`linking.follow-default-target`), and the app wandered off with the next change.
