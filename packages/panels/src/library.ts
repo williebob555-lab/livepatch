@@ -1,6 +1,6 @@
 /* The library: every block, to be dragged or clicked onto the bench. Laid out, searched and carried as LiveBench's parts
    (packages/workspace/src/panels/parts-panel.tsx and src/search.ts). */
-import { BODIES, el, fresh, KINDS, knows, piece, type Bench, type Mirror } from '@livepatch/bench';
+import { BODIES, el, fresh, isPortal, KINDS, knows, piece, type Bench, type Mirror } from '@livepatch/bench';
 import { Paint, Stage } from '@livepatch/gear';
 import { icon, tip } from './parts.ts';
 
@@ -261,6 +261,8 @@ function photograph(mirror: Mirror, kinds: string[], into: Map<string, string>):
   const [W, H, RATIO, EDGE] = [152, 144, 2, 6];
   for (const kind of kinds) {
     const p = piece(mirror, kind, [[kind, { ...fresh(mirror, kind, kind), name: KINDS[kind]!.title }]]);
+    // The jack of a portal stands outside of its ring, so it is left out of the picture.
+    if (isPortal(kind)) for (const s of p.sockets) s.x += s.dx * 1000;
     const scale = Math.min((W - 2 * EDGE) / p.w, (H - 2 * EDGE) / p.h);
     const view = { x: p.w / 2 - W / 2 / scale, y: p.h / 2 - H / 2 / scale, scale };
     stage.gear([p]);
@@ -276,6 +278,7 @@ function photograph(mirror: Mirror, kinds: string[], into: Map<string, string>):
     const pen = cut.getContext('2d')!;
     pen.beginPath();
     if (p.outline) for (const [x, y] of p.outline) pen.lineTo(x * k, y * k);
+    else if (isPortal(kind)) pen.arc((p.w / 2) * k, (p.h / 2) * k, (p.w / 2) * k - 1, 0, 2 * Math.PI);
     else pen.roundRect(0, 0, p.w * k, p.h * k, (p.pack ? 14 : 6) * k);
     pen.clip();
     pen.drawImage(canvas, view.x * k, view.y * k);

@@ -33,6 +33,7 @@ export { BODIES } from './bodies.ts';
 export { fresh } from './blocks.ts';
 export { el } from './chrome.ts';
 export { onRack, setRack } from './rack.ts';
+export { isPortal } from './unit.ts';
 export { condition, Mirror } from './core.ts';
 export { load } from './fonts.ts';
 export { fits, isHardware, jackPart, KINDS, knows, lookOf, nameOf, piece, pieces, say, titleOf, valueOf, type Look, type Piece, type Style } from './gear.ts';
@@ -107,6 +108,8 @@ interface Floor {
   view: View;
   /** Where one looked at it from before going inside of something. */
   home: View | null;
+  /** How many times more than usual the glass shows of it: what one saw from far out, on the way out. */
+  slack: number;
   list: Piece[];
   sockets: Map<string, Seated>;
   wires: Map<string, Wire>;
@@ -125,6 +128,8 @@ interface Floor {
 }
 /** A unit in a unit in a unit is still drawn on its small screen. One more is not. */
 const DEEP = 3;
+/** How far to turn the wheel against the end to leave a unit: three notches. */
+const PUSH = 0.4;
 const FIRST = 'livepatch.first-patch';
 /** `returning`: what is held over the `bay` changed. */
 export type News = 'patch' | 'values' | 'status' | 'settings' | 'picked' | 'levels' | 'returning';
@@ -262,7 +267,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
 
   // ----------------------------------------------------------------- levels
   /* Everything above that is not const belongs to the level that is worked on. `store` and `take` change it for another. */
-  const blank = (id: string | null, on: { stage: Stage; paint: Paint }): Floor => ({ id, ...on, calm: new Calm(), layer: new Lay(), view: { x: 0, y: 0, scale: 1 }, home: null, list: [], sockets: new Map(), wires: new Map(), resting: new Map(), laid: '', shown: new Map(), motors: new Motors(), driving: false, lamps: [], dirty: all(), page: null, drawn: '', time: 0 });
+  const blank = (id: string | null, on: { stage: Stage; paint: Paint }): Floor => ({ id, ...on, calm: new Calm(), layer: new Lay(), view: { x: 0, y: 0, scale: 1 }, home: null, slack: 1, list: [], sockets: new Map(), wires: new Map(), resting: new Map(), laid: '', shown: new Map(), motors: new Motors(), driving: false, lamps: [], dirty: all(), page: null, drawn: '', time: 0 });
   let floor = blank(null, { stage, paint });
   const floors = new Map<string | null, Floor>([[null, floor]]);
   const spare: Floor[] = [];
@@ -331,6 +336,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** A new block that has not been put down yet. */
   let carried: Piece | null = null;
   let carriedOver: Split | null = null;
+  /** Where the pointer carries it, in the window. */
+  let carriedAt: Point | null = null;
   let returning: Piece | null = null;
   let told: string | null = null;
   /** The panels follow what is picked here. */
@@ -415,7 +422,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           survey();
           route();
         }
-        const next = inward(outside, area, shownBy(area, bounds(), w, h, top));
+        const next = inward(outside, area, showing(area, bounds(), floor.slack));
         if (Math.abs(next.scale / view.scale - 1) > 1e-6) dirty.words = true;
         view = next;
         const before = lamps;
@@ -1211,17 +1218,24 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** Up from a unit that is gone, to the next level that is still there. */
   function climb(): void {
-    trip = null;
+    arrive();
     change(null);
     fit();
   }
   const [across, down] = [() => canvas.clientWidth, () => canvas.clientHeight];
+  /** The part of a level that the glass in front of it shows. */
+  function showing(glass: Rect, inside: Rect, slack: number): Rect {
+    const { x, y, w, h } = shownBy(glass, inside, across(), down(), top);
+    return { x: x - (w * (slack - 1)) / 2, y: y - (h * (slack - 1)) / 2, w: w * slack, h: h * slack };
+  }
+  /** Whether one can go through the glass of this piece. Not while it is still being carried, or is gone already. */
+  const isOpen = (p: Piece) => !!p.screen && !!mirror.patch.blocks[p.id];
   function enter(p: Piece): void {
     const area = glassOf(p);
     const inner = through(floorOf(p.id), () => {
       survey();
       route();
-      return shownBy(area, bounds(), across(), down(), top);
+      return showing(area, bounds(), floor.slack);
     });
     const next = inward(view, area, inner);
     change(p.id);
@@ -1232,12 +1246,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const unit = floor.id;
     const inner = bounds();
     const from = view;
+    const { slack } = floor;
     change(mirror.patch.blocks[unit]?.within ?? null);
     survey();
     const p = list.find((q) => q.id === unit);
     if (!p) return fit();
     const area = glassOf(p);
-    view = outward(from, area, shownBy(area, inner, across(), down(), top));
+    view = outward(from, area, showing(area, inner, slack));
   }
   /** The piece of this level that its unit's glass shows. Its middle is where one goes out. */
   function outlet(): Rect | null {
@@ -1247,11 +1262,11 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     route();
     const inner = bounds();
     const area = skinOf(mirror.patch.blocks[unit]).screen;
-    return shownBy(area, inner, across(), down(), top);
+    return showing(area, inner, floor.slack);
   }
   const screenAt = (p: Point): Piece | undefined =>
     list.find((q) => {
-      if (!q.screen) return false;
+      if (!isOpen(q)) return false;
       const a = glassOf(q);
       return p.x > a.x && p.x < a.x + a.w && p.y > a.y && p.y < a.y + a.h;
     });
@@ -1261,38 +1276,58 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const under = screenAt(bench(at));
     if (under) aim = { id: under.id, at };
     else if (aim && Math.hypot(at.x - aim.at.x, at.y - aim.at.y) > 4) aim = null;
-    return under ?? list.find((q) => q.screen && q.id === aim?.id);
+    return under ?? list.find((q) => isOpen(q) && q.id === aim?.id);
   }
-  /** Zooms at the pointer. Over a screen it goes on through the glass, and out of a unit the same way. */
-  function zoom(by: number, at: Point): void {
+  /** Zooms at the pointer. Over a screen it goes on through the glass. Out of a unit it stops, far enough to see all of it
+      with room around, and only another push from there leaves the unit. `anew`: the wheel rested before this. */
+  function zoom(by: number, at: Point, anew = false): void {
     const [w, h] = [across(), down()];
+    const plain = (next: number) => (view = { scale: next, x: view.x + at.x * (1 / view.scale - 1 / next), y: view.y + at.y * (1 / view.scale - 1 / next) });
+    const area = by < 1 ? outlet() : null;
+    if (by < 1) aim = null;
+    if (area) {
+      const full = filling(area, w, h);
+      const end = Math.min(full, Math.max(0.2, Math.min(full / 2, 0.35)));
+      if (view.scale > end * 1.001) {
+        pushed = null;
+        plain(Math.max(end, view.scale * by));
+      } else if (anew) pushed = 0;
+      if (view.scale <= end * 1.001) {
+        if (pushed !== null) pushed -= Math.log(by);
+        if (pushed !== null && pushed > PUSH) {
+          pushed = null;
+          go(null);
+        } else chrome.say(`Scroll out again to leave ${mirror.patch.blocks[floor.id!]?.name || 'this block'}.`);
+      }
+      hold();
+      return touch('words');
+    }
     for (let left = by, i = 0; Math.abs(Math.log(left)) > 1e-6 && i < 4; i++) {
       const want = view.scale * left;
-      if (left < 1) aim = null;
-      const out = left < 1 ? outlet() : null;
       const p = left > 1 ? (aimed(at) ?? (view.scale > 4 ? screenAt(bench({ x: w / 2, y: h / 2 })) : undefined)) : undefined;
-      const area = out ?? (p ? glassOf(p) : null);
-      if (!area) {
-        const next = Math.max(0.2, Math.min(Math.max(4, view.scale), want));
-        view = { scale: next, x: view.x + at.x * (1 / view.scale - 1 / next), y: view.y + at.y * (1 / view.scale - 1 / next) };
+      if (!p) {
+        plain(Math.max(Math.min(0.2, view.scale), Math.min(Math.max(4, view.scale), want)));
         break;
       }
+      const area = glassOf(p);
       const full = filling(area, w, h);
-      if (p && view.scale < full / 4) floor.home = { ...view };
-      const pass = p ? want >= full : want <= full;
+      if (view.scale < full / 4) floor.home = { ...view };
+      const pass = want >= full;
       // Nothing in the hand goes along.
       if (pass && hand) {
-        view = towards(view, p ? full * 0.98 : full * 1.02, at, area, w, h);
+        view = towards(view, full * 0.98, at, area, w, h);
         break;
       }
       view = towards(view, pass ? full : want, at, area, w, h);
       if (!pass) break;
       left = want / full;
-      if (p) enter(p);
-      else leave();
+      enter(p);
     }
+    hold();
     touch('words');
   }
+  /** How far the wheel was turned against the end, in one go that began there. Null while it did not begin there. */
+  let pushed: number | null = null;
   // The way in and out by a key or a click: the same zoom, by itself.
   interface Trip {
     unit: string;
@@ -1302,19 +1337,33 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     middle: View;
     /** The rest of the way, on the other side of the glass. */
     then: { from: View; to: View } | null;
+    /** The level that is left, and its slack at the start. */
+    left: string | null;
+    slack: number;
   }
   let trip: Trip | null = null;
+  /** Ends a trip, wherever it is. */
+  function arrive(): void {
+    const f = trip && floors.get(trip.left);
+    if (f) f.slack = 1;
+    trip = null;
+  }
   function go(unit: string | null): void {
     if (hand || trip) return;
     const out = unit === null;
     const [w, h] = [across(), down()];
     survey();
     const p = list.find((q) => q.id === unit);
-    const area = out ? outlet() : p?.screen ? glassOf(p) : null;
+    let area = out ? outlet() : p && isOpen(p) ? glassOf(p) : null;
     if (!area) return;
+    if (out) {
+      // From farther out than the glass shows, it shows just as much at first, so that nothing zooms in on the way out.
+      floor.slack = Math.max(1, filling(area, w, h) / view.scale);
+      area = outlet()!;
+    }
     if (!out) floor.home = { ...view };
     chrome.hide();
-    trip = { unit: unit ?? '', out, began: 0, from: { ...view }, middle: threshold(area, w, h), then: null };
+    trip = { unit: unit ?? '', out, began: 0, from: { ...view }, middle: threshold(area, w, h), then: null, left: floor.id, slack: floor.slack };
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) trip.began = -1e9;
     touch('words');
   }
@@ -1331,13 +1380,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (eased >= share && !trip.then) {
       view = trip.middle;
       const { unit } = trip;
-      const left = floor.id;
       const p = list.find((q) => q.id === unit);
       if (trip.out) leave();
       else if (p) enter(p);
       let to = whole(bounds(), w, h, top);
       if (trip.out) {
-        const q = list.find((one) => one.id === left);
+        const q = list.find((one) => one.id === trip!.left);
         const home = floor.home;
         const known = home && q && q.x > home.x - q.w / 2 && q.y > home.y - q.h / 2 && q.x + q.w / 2 < home.x + w / home.scale && q.y + q.h / 2 < home.y + h / home.scale;
         if (known) to = home;
@@ -1348,7 +1396,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const leg = trip.then ?? { from: trip.from, to: trip.middle };
     const part = trip.then ? (eased - share) / (1 - share) : eased / share;
     view = between(leg.from, leg.to, leg.from.scale * (leg.to.scale / leg.from.scale) ** Math.min(1, part));
-    if (t >= 1) trip = null;
+    const f = trip.out && trip.then ? floors.get(trip.left) : null;
+    if (f) f.slack = trip.slack ** (1 - Math.min(1, part));
+    if (t >= 1) arrive();
+    hold();
     touch('words');
   }
   /** Says in the bar on which level one is. */
@@ -1546,6 +1597,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     touch('marks', 'cables');
   }
   async function add(kind: string, at?: Point): Promise<void> {
+    carriedAt = null;
     if (!mirror.up) return chrome.say("LivePatch's sound is off, so nothing can be added.");
     if (kind === WIRELESS) return addPack(at && bench(at));
     const host = at && hostAt(kind, bench(at));
@@ -1591,6 +1643,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   function carry(kind: string, at: Point | null): void {
     const before = carried;
     carriedOver = null;
+    carriedAt = at;
     if (!at || !mirror.up || !KINDS[kind]) carried = null;
     else {
       const id = 'carried';
@@ -1601,6 +1654,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       carriedOver = b && splitAt(carried, [], b);
     }
     if (before || carried) touch('gear');
+  }
+  /** Keeps what is carried under the pointer when the view moves. */
+  function hold(): void {
+    if (carried && carriedAt) carry(carried.kind, carriedAt);
   }
   /** A new wireless module: in the jack that it is held to, or lying there. */
   async function addPack(at?: Point): Promise<void> {
@@ -2597,13 +2654,21 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (key) rename(u.piece.id, key);
     } else if (!u) fit();
   });
+  let wheeled = 0;
+  let spent = false;
   on(
     'wheel',
     (e) => {
       e.preventDefault();
-      if (trip) return;
+      const now = performance.now();
+      const anew = now - wheeled > 300;
+      wheeled = now;
+      // What is left of the push that began a trip does not go on at its end.
+      if (trip) spent = true;
+      else if (anew) spent = false;
+      if (spent) return;
       chrome.hide();
-      zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0015)), here(e));
+      zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0015)), here(e), anew);
     },
     { passive: false },
   );
@@ -2710,7 +2775,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       return floor.id;
     },
     enter: (group) => {
-      trip = null;
+      arrive();
       change(group);
       fit();
     },
