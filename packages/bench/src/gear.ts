@@ -660,7 +660,9 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
     key(p, id, b, spec, x, ROWS[1]!);
     part(p, spec.id, p.style.labels?.[spec.id] ?? spec.title, [x, ROWS[1]!], [x - PITCH / 2, ROWS[1]! - 20, x + PITCH / 2, ROWS[1]! + 35]);
   });
-  if (on) foot(p, id, b, on, 166, 232);
+  // Below a CV jack it is smaller, so that its lamp does not look like the lamp of that jack.
+  const [y, r] = p.sockets.filter((q) => q.output).length > 1 ? [237, 13] : [232, 18];
+  if (on) foot(p, id, b, on, 166, y, r);
   heading(p, id, b.name, title, 14, 236, 122, 22);
   // What kind it is, clear of the values above.
   for (const w of p.words) if (w.part === 'name' && w.y < 220) w.y = 219;

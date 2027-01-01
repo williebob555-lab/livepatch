@@ -255,6 +255,12 @@ unsafe fn chunk(
                     if let (Some(&from), Some(&to)) = (node.inputs.first(), node.outputs.first()) {
                         copy(memory, from, to, n);
                     }
+                    // The others would stay at their last sample, and a gate open for ever.
+                    for to in node.outputs.iter().skip(1) {
+                        for channel in 0..to.width {
+                            memory[to.at + channel * CHUNK..][..n].fill(0.0);
+                        }
+                    }
                     let (inputs, outputs) = midi.split_at_mut(node.midi.outputs.start);
                     if let (Some(from), Some(to)) = (inputs[node.midi.inputs.clone()].first(), outputs.first_mut())
                         && !node.midi.outputs.is_empty() {

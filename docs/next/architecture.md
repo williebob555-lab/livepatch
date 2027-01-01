@@ -293,7 +293,8 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
 2. **No change may click.** Cables fade, values glide, and an effect is faded in
    and out when it starts or stops being needed.
 3. **An effect at neutral settings does nothing**, not even a multiplication, and
-   says so itself (`Processor::is_neutral`). With a parameter under CV it is never
+   says so itself (`Processor::is_neutral`). Its first output then is its
+   first input, and every other one is at 0. With a parameter under CV it is never
    neutral, but it can still be switched off (`Processor::is_off`).
 4. **An effect adds no delay.** Strips would otherwise drift apart. One that can
    not do without needs delay compensation in the graph first.
@@ -441,6 +442,12 @@ A constant stream of moving bars was too much to look at in an earlier design.
 - A new effect gets a screen with one entry in `SCREENS`.
 - An effect that rests has no reading (`NaN`). The dot is then on the thin line.
 - `packages/bench/tests/screens.js` tests them.
+
+**The gate out of the Noise Gate** (`gate`, CV) is at 10 V from the first sample over the threshold until the hold is
+over, and at 0 else. The release is not in it: that is the sound fading. It says nothing without a threshold, while the
+block is switched off, and until the first sound, although the gate lets everything through then: an envelope
+behind it would play a note whenever a patch is opened. At a depth of 0 the sound stays as it is and the gate out goes
+on, so the block no longer rests there. Inside a mixer the module has no jack for it. `tests/gate-out.js` plugs it in.
 
 ## Delay, Reverb and Looper
 
