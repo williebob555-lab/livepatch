@@ -450,6 +450,10 @@ Each is a pedal or a Eurorack module. They are no modules of a mixer, because th
 - **Mix** is whole for both in the middle: up to there the dry sound stays as it is, and above it the effect does.
   At 100 % only the effect is left, which is what an offshoot back to the mixer needs.
 - **The time of a delay moves like tape** (at most 0.7 frames in a frame), so that it bends and never clicks.
+- **With a cable in its Clock jack a delay counts in notes** (`note`, from `NOTES`) and not in seconds. Both settings
+  stay, and the window shows the one that counts. A beat is measured over all of its pulses (`pulses`, 4 as from the
+  Sequencer), so that swing does not move the echoes, and a beat that differs by less than a frame for each pulse is the
+  same one, or every echo would waver. After a pause the tempo stays. Echoes of more than 4 seconds are halved.
 - **A frozen reverb keeps everything**, because its delays then have whole numbers of frames and nothing wears them off.
 - **A looper must never be built anew**, or its loop is gone. It takes two channels whatever is plugged in
   (`Effect::takes`), since a node with another width is another node. Another sample rate, and a restart of the core,

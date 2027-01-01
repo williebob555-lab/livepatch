@@ -7,7 +7,7 @@ import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
 import { digitStages, drawDigit, drawGate, gateStages } from './logic.ts';
 import { asTape } from './bodies.ts';
-import { fitted, glass, gripsOf, key, knob, part, valueOf, word, type Piece } from './gear.ts';
+import { clocked, fitted, glass, gripsOf, key, knob, part, valueOf, word, type Piece } from './gear.ts';
 import { rings, type Box, type Grip, type Read } from './screens.ts';
 
 type Place = [id: string, x: number, y: number, r?: number];
@@ -232,7 +232,7 @@ export const PANELS: Record<string, Panel> = {
     high: 64,
     glass: true,
     knobs: row('time', 'repeats', 'tone', 'wobble', 'mix'),
-    jacks: [['in', 26, LOWER], ['out', 174, LOWER]],
+    jacks: [['in', 26, LOWER], ['clock', 66, LOWER], ['out', 174, LOWER]],
     keys: [['on', 100, 196]],
   },
   reverb: {
@@ -306,7 +306,9 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     }
     if (panel.text) p.words.push(fitted(word(p, panel.text(b, m, id), w / 2, pane.y + pane.h / 2, 10, { color: lit }), pane.w - 10, 6));
   }
-  for (const [param, x, y, r = R] of panel.knobs) {
+  const beat = b.kind === 'delay' && clocked(m, id);
+  for (const [place, x, y, r = R] of panel.knobs) {
+    const param = beat && place === 'time' ? 'note' : place;
     const spec = kind?.params.find((q) => q.id === param);
     if (!spec) continue;
     knob(p, id, b, param, spec, x, y, r, Math.min(['envelope', 'mix', 'math', 'delay', 'reverb', 'looper'].includes(b.kind) ? 36 : 44, w - 10));

@@ -1,5 +1,6 @@
 /* Values that somebody types, such as "-6", "1.2k", "off" or "30 L". */
 import type { Param } from '@livepatch/protocol';
+import { ECHOES } from './gear.ts';
 
 /** What `text` means for this parameter, or null when it means nothing. `shown` is how its value reads now: a number
     without a unit is in the unit that stands there. */
@@ -11,6 +12,11 @@ export function typed(p: Param, text: string, shown: string): number | null {
   if (/^note\d+$/.test(p.id)) {
     const [, name, sharp, octave] = plain.match(/^([a-g])([#♯b♭]?)(-?\d)?$/) ?? [];
     if (name) return Math.max(p.min, Math.min(p.max, { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[name]! + (!sharp ? 0 : '#♯'.includes(sharp) ? 1 : -1) + 12 * (Number(octave ?? 4) - 4)));
+  }
+  // A note of a clock, such as "1/8", "1/8d" or "1/4 t".
+  if (p.id === 'note') {
+    const at = ECHOES.findIndex(([name]) => name.toLowerCase().replace(' ', '') === plain.replace(/\s/g, '').replace(/\.$|dot\w*$/, 'd').replace(/tri\w*$/, 't'));
+    return at < 0 ? null : at;
   }
   const [, number, rest] = plain.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(.*)$/) ?? [];
   if (number === undefined) return null;
