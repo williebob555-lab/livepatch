@@ -7,6 +7,7 @@ import { rgb } from '@livepatch/gear';
 import { fitted, foot, glass, gripsOf, heading, key, KINDS, knob, lookOf, part, pedal as effect, sides, valueOf, word, type Piece } from './gear.ts';
 import { buildKeypad } from './logic.ts';
 import { buildKeyboard } from './piano.ts';
+import { buildParametric } from './parametric.ts';
 import { rings, type Box } from './screens.ts';
 import { buildSequencer } from './sequencer.ts';
 import { buildModule, PANELS } from './synth.ts';
@@ -172,6 +173,7 @@ export const BODIES: Record<string, Body[]> = {
   gain: [stomp, rack],
   mix: [stomp, rack],
   eq: [screened, rack],
+  'parametric-eq': [pedal((...all) => buildParametric(...all, true)), module((...all) => buildParametric(...all))],
   compressor: [screened, rack],
   'noise-gate': [screened, rack],
   delay: [screened, rack],

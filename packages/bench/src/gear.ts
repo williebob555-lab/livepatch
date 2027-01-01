@@ -10,6 +10,7 @@ import { buildMixer, mixerSettings } from './mixer.ts';
 import { POD_GO } from './pod-go.ts';
 import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.ts';
 import { bodyOf } from './bodies.ts';
+import { SLOPES, TYPES, type Screen as Curve } from './parametric.ts';
 import { buildClouds, buildMaths, buildPamela, buildPlaits, buildRipples, buildSto, GOALS, MODELS, plaitsSettings, RATES, SCALES, WAVES } from './eurorack.ts';
 import { GATES } from './logic.ts';
 import { SKINS, skinOf } from './skins.ts';
@@ -40,6 +41,7 @@ export const KINDS: Record<string, Kind> = {
   mixer: { title: 'Mixer', about: 'Levels, pan, mute and solo', look: 'crimson', group: 'Mixing', also: 'console fader channel sum', build: (...all) => buildMixer(...all), settings: (...all) => mixerSettings(...all) },
   wireless: { title: 'Wireless', about: 'Goes into any jack, and joins others on its channel', look: 'black', group: 'Mixing', also: 'module wifi radio transmitter receiver send return bus aux channel sync jack', build: (p, _, b) => buildPack(p, (b.config?.['channel'] as number | undefined) ?? 1, b.config?.['way'] as 'sends' | 'gets' | undefined, b.config?.['dx'] as number | undefined, b.config?.['dy'] as number | undefined, b.config?.['wide'] as number | undefined) },
   eq: { title: 'EQ', about: 'Low cut, low, mid and high', look: 'orange', group: 'Effects', also: 'equalizer tone filter bass treble' },
+  'parametric-eq': { title: 'Parametric EQ', about: 'Eight bands to drag, over the sound itself', look: 'navy', group: 'Effects', also: 'equalizer tone filter bell shelf notch low high cut pass band q spectrum analyzer analyser pro pedal eurorack module' },
   compressor: { title: 'Compressor', about: 'Evens out loud and quiet', look: 'blue', group: 'Effects', also: 'dynamics loudness squash' },
   'noise-gate': { title: 'Noise Gate', about: 'Silence between the words', look: 'red', group: 'Effects', also: 'dynamics noise silence expander' },
   gain: { title: 'Gain', about: 'Louder or quieter, and adds up what goes in', look: 'teal', group: 'Mixing', also: 'volume level boost amplifier amp louder quieter attenuator trim combine sum merge pedal eurorack module' },
@@ -190,9 +192,13 @@ export interface Piece extends Gear {
   wave?: Box & { part: string; block: string; from: number; to: number; color: Rgb };
   /** A picture that goes on by itself, from what the core tells of this block (`Trace`), with lettering. What it draws counts
       from the corner of its box. `past` is from the call before, `time` is in seconds, and `sample` is for a picture of the block. */
-  moving?: Box & { part: string; block: string; sample: number[]; draw(told: Iterable<number> | undefined, time: number, past: unknown): Picture };
+  moving?: Box & { part: string; block: string; sample: number[]; draw(told: Iterable<number> | undefined, time: number, past: unknown): Picture | Curve };
   /** The places on its screens that a hand can take. */
   grips?: Hold[];
+  /** A place where a double click puts something new, from 0 to 1 from the lower left. It is null when there is no room, and `none` says so. */
+  adds?: Box & { none: string; at(x: number, y: number): Edit[] | null };
+  /** For a parameter that has no control now: the one that stands for it. */
+  stands?(param: string): string;
   /** Where the face lies in the body. */
   face: { x: number; y: number };
 }
@@ -204,6 +210,14 @@ export interface Hold extends Box {
   /** What it sets, and what those parameters are now. */
   edits(x: number, y: number): Edit[];
   now(): Edit[];
+  /** A hand took it. */
+  pick?(): void;
+  /** What a double click does, instead of going back to the usual values. */
+  twice?(): Edit[];
+  /** What the wheel does over it, in notches. Without this it zooms, as everywhere. */
+  wheel?(by: number): Edit[];
+  /** What its menu has before that of the piece. */
+  menu?(): { text: string; edits: Edit[] }[];
 }
 /** What a hand can take on a picture in this `box`. `path` comes before the names of its parameters, as in `strip.a/mod.b/`. */
 export function gripsOf(screen: Screen, box: Box, block: string, b: Block, params: Param[], part: string, path = ''): Hold[] {
@@ -296,6 +310,9 @@ export function say(p: Param, value: number): string {
       if (/^(rate|wave|scale|cv)\d$/.test(p.id)) return ({ rate: RATES, wave: WAVES, scale: SCALES, cv: GOALS })[p.id.slice(0, -1)]?.[Math.round(value)] ?? '';
       if (/^(steps|loop)\d$/.test(p.id)) return Math.round(value) ? String(Math.round(value)) : 'Off';
       if (/^(hits|rotate)\d$/.test(p.id)) return String(Math.round(value));
+      if (/^type\d$/.test(p.id)) return TYPES[Math.round(value)] ?? '';
+      if (/^slope\d$/.test(p.id)) return SLOPES[Math.round(value)] ?? '';
+      if (/^q\d$/.test(p.id)) return value.toFixed(value < 10 ? 2 : 1);
       if (p.id === 'type') return GATES[Math.round(value)] ?? '';
       if (p.id === 'view') return VIEWS[Math.round(value)] ?? '';
       if (p.id === 'tolerance') return `±${value.toFixed(1)} ct`;
