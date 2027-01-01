@@ -71,6 +71,28 @@ fn current(id: &str, block: &Block, kinds: &Kinds, scenes: &[(usize, &Map<String
     by_last.or_else(|| scenes.iter().find(stands)).map(|(key, _)| *key)
 }
 
+/// The same for one mixer, or else the one that was recalled last, because a mixer
+/// still counts as in that one when a fader has been moved since.
+pub fn place(id: &str, block: &Block, kinds: &Kinds, last: Option<usize>) -> Option<usize> {
+    current(id, block, kinds, &stored(block), last).or(last)
+}
+
+/// How everything stands now that the scene on key `at` holds.
+pub fn before(block: &Block, kinds: &Kinds, at: usize) -> Map<String, Value> {
+    let scene = stored(block).into_iter().find(|(key, _)| *key == at);
+    let params = scene.and_then(|(_, scene)| scene.get("params")?.as_object()).into_iter().flatten();
+    let now = |(param, _): (&String, &Value)| {
+        let spec = find_param(kinds, block, param)?;
+        Some((param.clone(), block.params.get(param).copied().unwrap_or(spec.default).into()))
+    };
+    params.filter_map(now).collect()
+}
+
+/// What brings that back.
+pub fn back(id: &str, block: &Block, kinds: &Kinds, before: Map<String, Value>) -> Vec<Edit> {
+    changes(id, block, kinds, &Map::from_iter([("params".to_string(), before.into())]))
+}
+
 /// What a scene changes. It leaves alone what it does not mention, solo, and the
 /// strips in the config's `safe`.
 fn changes(id: &str, block: &Block, kinds: &Kinds, scene: &Map<String, Value>) -> Vec<Edit> {

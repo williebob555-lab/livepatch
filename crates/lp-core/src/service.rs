@@ -2,6 +2,7 @@
 //! and the graph should be. Runs on the main thread.
 
 use crate::audio::{self, Audio, Simulation, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
+use crate::calls::{self, Away, Calls};
 use crate::cards::{Cards, Found};
 use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap};
 use crate::document::{self, find_param, problem};
@@ -84,6 +85,8 @@ pub struct Service {
     running: bool,
     devices: Vec<Device>,
     apps: Vec<Device>,
+    programs: Vec<Program>,
+    calls: Calls,
     status: Status,
     windows: HashMap<u64, Window>,
     folder: Option<PathBuf>,
@@ -150,6 +153,8 @@ impl Service {
             running: false,
             devices: Vec::new(),
             apps: Vec::new(),
+            programs: Vec::new(),
+            calls: Calls::default(),
             keyboards: Vec::new(),
             controls: Controls::new(moved),
             learner: None,
@@ -213,13 +218,14 @@ impl Service {
             self.write_files();
             self.look();
         }
+        self.follow_calls();
         if self.show_scenes.take()
             && let Some(tray) = &mut self.tray
         {
             tray.show(scenes::mixers(&self.patch, &self.kinds, &self.recalled));
         }
         let all = [&self.connect, &self.poll, &self.settle, &self.stop_metering, &self.save, &self.show_scenes];
-        all.into_iter().filter_map(|due| due.0).min()
+        all.into_iter().filter_map(|due| due.0).chain(self.calls.next()).min()
     }
 
     pub fn handle(&mut self, message: Message) {
@@ -338,6 +344,7 @@ impl Service {
             devices: self.devices.clone(),
             cards: self.found.cards.clone(),
             apps: self.apps.clone(),
+            programs: self.programs.clone(),
             keyboards: self.keyboards.clone(),
             shortcuts: self.shortcuts(),
             status: self.status.clone(),
@@ -397,6 +404,79 @@ impl Service {
         self.keys.iter().map(shortcut).collect()
     }
 
+    // ---- calls ---------------------------------------------------------------
+
+    fn heard(&mut self, programs: Vec<Program>) {
+        let talking = programs.iter().filter(|p| p.calls).map(|p| p.id.clone()).collect();
+        self.calls.hear(&talking, Instant::now());
+        if programs != self.programs {
+            self.programs.clone_from(&programs);
+            self.broadcast(Event::Programs { programs });
+        }
+    }
+
+    fn follow_calls(&mut self) {
+        let (ended, started) = self.calls.turned(Instant::now());
+        let before = self.calls.away.clone();
+        for app in &ended {
+            let (back, still) = std::mem::take(&mut self.calls.away).into_iter().partition(|(_, away)| away.app == *app);
+            self.calls.away = still;
+            BTreeMap::into_iter(back).for_each(|(id, away)| self.call_ended(&id, away));
+        }
+        for app in &started {
+            let ids: Vec<_> = self.patch.blocks.keys().filter(|id| !self.calls.away.contains_key(*id)).cloned().collect();
+            ids.iter().for_each(|id| self.call_started(id, app));
+        }
+        if self.calls.away != before {
+            self.save_calls();
+        }
+    }
+
+    fn save_calls(&self) {
+        if let Some(folder) = &self.folder
+            && let Err(error) = files::save(&folder.join("calls.json"), &self.calls.away)
+        {
+            eprintln!("The calls could not be saved: {error}");
+        }
+    }
+
+    fn call_started(&mut self, id: &str, app: &str) {
+        let block = &self.patch.blocks[id];
+        let Some(rule) = calls::rules(block).into_iter().find(|rule| rule.app == app) else { return };
+        let last = self.recalled.get(id).copied();
+        let Ok((key, _)) = scenes::recall(id, block, &self.kinds, &rule.scene, last) else { return };
+        let before = scenes::before(block, &self.kinds, key);
+        let last = scenes::place(id, block, &self.kinds, last);
+        self.recall_here(id, &rule.scene);
+        self.calls.away.insert(id.into(), Away { app: app.into(), scene: rule.scene, before, last });
+    }
+
+    fn call_ended(&mut self, id: &str, away: Away) {
+        let Some(block) = self.patch.blocks.get(id) else { return };
+        let Some(rule) = calls::rules(block).into_iter().find(|rule| rule.app == away.app) else { return };
+        let last = self.recalled.get(id).copied();
+        let key = scenes::recall(id, block, &self.kinds, &away.scene, last).ok().map(|(key, _)| key);
+        // Somebody has picked another scene meanwhile, and that is to stay. After a
+        // restart nobody knows what was recalled, and faders may have been moved.
+        if scenes::place(id, block, &self.kinds, last).is_some_and(|at| Some(at) != key) {
+            return;
+        }
+        if let Some(then) = rule.then {
+            return self.recall_here(id, &then);
+        }
+        let edits = scenes::back(id, block, &self.kinds, away.before);
+        if !edits.is_empty()
+            && let Err(why) = self.edit(edits, Some(SECONDS))
+        {
+            return eprintln!("{}", why.message);
+        }
+        match away.last {
+            Some(last) => self.recalled.insert(id.into(), last),
+            None => self.recalled.remove(id),
+        };
+        self.show_scenes.within(SHOW);
+    }
+
     // ---- MIDI controllers ----------------------------------------------------
 
     fn learn(&mut self, window: u64, on: bool) {
@@ -447,6 +527,7 @@ impl Service {
             }
             edits.iter().for_each(|edit| self.turn(edit, seconds.unwrap_or(0.0)));
         }
+        self.note_scenes(&edits, seconds);
         self.revision += 1;
         self.save.within(Duration::from_secs(1));
         self.show_scenes.within(SHOW);
@@ -460,6 +541,16 @@ impl Service {
         }
         self.look();
         Ok(Answer::Edited { revision, undo })
+    }
+
+    /// A window recalls a scene with edits of its own, which count as well.
+    fn note_scenes(&mut self, edits: &[Edit], seconds: Option<f32>) {
+        let first = edits.first().filter(|_| seconds.is_some_and(|seconds| seconds > 0.0));
+        let Some(Edit::SetParam { id, .. }) = first else { return };
+        let (block, last) = (&self.patch.blocks[id], self.recalled.get(id).copied());
+        if let Some(at) = scenes::place(id, block, &self.kinds, last) {
+            self.recalled.insert(id.clone(), at);
+        }
     }
 
     fn recall_scene(&mut self, id: &str, scene: &str, seconds: Option<f32>) -> Result<Answer, Problem> {
@@ -490,6 +581,10 @@ impl Service {
         // Blocks of another patch are other blocks, also with the same ids.
         self.adopt(patch, self.names.clone())?;
         self.recalled.clear();
+        if !self.calls.away.is_empty() {
+            self.calls.away.clear();
+            self.save_calls();
+        }
         self.revision += 1;
         self.save.within(Duration::from_secs(1));
         self.show_scenes.within(SHOW);
@@ -642,6 +737,7 @@ impl Service {
             eprintln!("No connection to PipeWire: {why}. Trying again.");
         }
         self.running = false;
+        self.calls.deaf();
         self.connect.within(Duration::from_secs(1));
         self.look();
     }
@@ -734,6 +830,10 @@ impl Service {
                 problems.push(full);
             }
         }
+        let programs = self.audio.as_ref().map(Audio::list_programs);
+        if let Some(programs) = programs.or_else(|| self.simulation.as_ref().map(|_| Simulation::programs())) {
+            self.heard(programs);
+        }
         match &self.audio {
             None if self.simulation.is_some() => {
                 self.devices = Simulation::devices();
@@ -798,6 +898,7 @@ impl Service {
         }
         self.real = files::load(&folder.join("defaults.json")).unwrap_or_default();
         let names = files::load(&folder.join("names.json")).unwrap_or_default();
+        self.calls = Calls::with(files::load(&folder.join("calls.json")).unwrap_or_default());
         let path = folder.join("patch.json");
         let Some(patch) = files::load::<Patch>(&path) else { return };
         // Version 1 was only made by the test packages before the workspace. Its

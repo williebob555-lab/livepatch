@@ -84,6 +84,8 @@ pub enum Answer {
         #[serde(default)]
         apps: Vec<Device>,
         #[serde(default)]
+        programs: Vec<Program>,
+        #[serde(default)]
         shortcuts: Vec<Shortcut>,
         #[serde(default)]
         keyboards: Vec<Keyboard>,
@@ -155,6 +157,11 @@ pub enum Event {
     /// driver. An `input` is what the app plays. The id goes into `app` in the
     /// config of an app block, and which sockets into `appChannels`.
     Apps { apps: Vec<Device> },
+    /// Apps that play or record now, and whether they are on a call. A mixer can
+    /// follow them with the list `follow` in its config: `app` is a [`Program::id`],
+    /// `scene` the id of the scene for the call and `then` that of the one for
+    /// afterwards. Without `then` everything goes back to how it was.
+    Programs { programs: Vec<Program> },
     /// Which keys recall a scene in every app.
     Shortcuts { shortcuts: Vec<Shortcut> },
     /// Everything that sends MIDI, sorted by name.
@@ -189,6 +196,16 @@ pub struct Card {
     pub taken: bool,
     /// Samples per second that it can do. Empty for one that LivePatch never had.
     pub rates: Vec<u32>,
+}
+
+/// An app that plays or records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Program {
+    /// Its program file in small letters. `discord` also for the other forms of Discord.
+    pub id: String,
+    pub name: String,
+    /// It uses a microphone, or plays the voices of a call.
+    pub calls: bool,
 }
 
 /// A key that works in every app. There are none without KDE, and without a scene.
