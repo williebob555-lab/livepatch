@@ -7,9 +7,9 @@ interface Point {
   x: number;
   y: number;
 }
-/** 1 HP, and the height of a row. */
+/** 1 HP, and from one row to the next: a module and the rail below it, where CV for its controls goes in. */
 export const HP = 10;
-export const ROW = 260;
+export const ROW = 290;
 /** How near a module has to come to fall in with others. */
 const NEAR = 80;
 

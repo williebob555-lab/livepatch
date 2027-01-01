@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Gear, Plug } from './gear.ts';
-import { formOf, FORMS, JACK, ROUND, seatOf } from './gear.ts';
+import { formOf, FORMS, JACK, ROUND, seatOf, TAB } from './gear.ts';
 import { coated } from './console.ts';
 import { inkOn, MM, rgb, STACK, TEE, type Look, type Rgb } from './looks.ts';
 import * as shapes from './shapes.ts';
@@ -141,7 +141,7 @@ export class Stage {
   private readonly lamp: THREE.DirectionalLight;
   private readonly bodies = new Map<string, { key: string; group: THREE.Group }>();
   private readonly skins = new Map<string, THREE.Material>();
-  private readonly controls: Record<'black' | 'white' | 'fader' | 'key' | 'foot' | 'lamp' | 'socket' | 'mini' | 'upright', Lot>;
+  private readonly controls: Record<'black' | 'white' | 'fader' | 'key' | 'foot' | 'lamp' | 'socket' | 'mini' | 'tab' | 'upright', Lot>;
   /** The parts that forms bring along, by form and name. */
   private readonly own = new Map<string, Lot>();
   /** By the bands on them, and then by the way they turn. */
@@ -181,6 +181,7 @@ export class Stage {
       foot: new Lot(shapes.footSwitch(), 60),
       lamp: new Lot(shapes.lamp('#ff9a2e'), 60),
       mini: new Lot(shapes.socket(false), 600),
+      tab: new Lot(solid(shapes.slab(11, 13, TAB, 2.6, 0.7), shapes.materials().shell), 300),
       upright: new Lot(shapes.straightPlug('#ffffff', 1), 400, true),
       socket: new Lot(turned(shapes.socket(true), 'z', -Math.PI / 2), 240),
     };
@@ -241,6 +242,7 @@ export class Stage {
           if (c.value) this.controls.lamp.add(at(c.x, c.y - 42));
         }
       }
+      for (const s of g.sockets) if (s.tab) this.controls.tab.add({ x: (g.x + s.x) * MM, y: up, z: (g.y + s.y - 3) * MM });
       for (const s of g.sockets) if (s.front) this.controls.mini.add({ ...at(s.x, s.y), size: MINI });
       else (s.net ? this.net.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
     }
