@@ -4,7 +4,7 @@
 use crate::audio::{self, Audio, Simulation, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
 use crate::calls::{self, Away, Calls};
 use crate::cards::{Cards, Found};
-use crate::blocks::keypad::KEYPAD;
+use crate::blocks::{keypad::KEYPAD, sampler::{BY_HAND, CUTS, SAMPLE, SAMPLER}};
 use crate::midi::{KEYBOARD, port_of};
 use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap, traces};
 use crate::document::{self, find_param, problem};
@@ -15,7 +15,7 @@ use crate::remote::SECONDS;
 use crate::shortcuts::{self, Action, Shortcuts, Told};
 use crate::files;
 use crate::controls::{self, Controls};
-use crate::{saved, scenes};
+use crate::{samples, saved, scenes};
 use crate::tray::{self, Tray};
 use crate::volume::{self, Home, Sounds, Volume};
 use lp_graph::{Graph, GraphError};
@@ -23,7 +23,7 @@ use lp_protocol::*;
 use pipewire::main_loop::MainLoopRc;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 pub enum Message {
@@ -31,6 +31,7 @@ pub enum Message {
     Client(FromClient),
     Shortcut(shortcuts::Told),
     Tray(tray::Chosen),
+    Sample(samples::Told),
     /// Something was moved on a MIDI controller.
     Controls,
     /// The system wants the core to end.
@@ -100,6 +101,7 @@ pub struct Service {
     folder: Option<PathBuf>,
     main: MainLoopRc,
     tell: Tell,
+    samples: samples::Tell,
     ended: bool,
     /// The key of the scene that each mixer recalled last.
     recalled: HashMap<BlockId, usize>,
@@ -144,7 +146,8 @@ const SHOW: Duration = Duration::from_millis(100);
 const FADE_POLL: Duration = Duration::from_millis(3);
 
 impl Service {
-    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell, cards: Option<Cards>, shortcuts: Option<Shortcuts>, tray: Option<Tray>) -> Self {
+    #[allow(clippy::too_many_arguments, reason = "called once, at the start")]
+    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell, samples: samples::Tell, cards: Option<Cards>, shortcuts: Option<Shortcuts>, tray: Option<Tray>) -> Self {
         let simulation = std::env::var_os("LIVEPATCH_SIMULATE").map(|_| Simulation::default());
         let (graph, renderer) = Graph::new(48_000);
         let (sound, meter, moved) = Sound::new(renderer);
@@ -181,6 +184,7 @@ impl Service {
             folder,
             main,
             tell,
+            samples,
             ended: false,
             recalled: HashMap::new(),
             connect: Due::default(),
@@ -203,6 +207,10 @@ impl Service {
             listen: Due::default(),
         };
         service.read_files();
+        if let Some(folder) = service.folder.clone() {
+            // What is not there can't be tidied.
+            std::thread::spawn(move || samples::tidy(&folder, &folder.join("samples")));
+        }
         if service.simulation.is_some() {
             service.found = Simulation::cards(&service.settings.leave);
         }
@@ -263,6 +271,8 @@ impl Service {
                 self.learn(id, false);
             }
             Message::Client(FromClient::Said(id, request)) => self.request(id, request),
+            Message::Client(FromClient::Sampled(id, sent)) => self.sampled(id, sent),
+            Message::Sample(told) => self.sample_told(told),
             Message::Shortcut(Told::Keys(keys)) => {
                 self.keys = keys;
                 self.broadcast(Event::Shortcuts { shortcuts: self.shortcuts() });
@@ -289,7 +299,7 @@ impl Service {
     // ---- keyboards on the bench ----------------------------------------------
 
     fn play(&mut self, from: u64, block: BlockId, key: u8, velocity: u8) -> Result<Answer, Problem> {
-        if self.patch.blocks.get(&block).is_none_or(|b| b.kind != KEYBOARD && b.kind != KEYPAD) || key > 127 || velocity > 127 {
+        if self.patch.blocks.get(&block).is_none_or(|b| ![KEYBOARD, KEYPAD, SAMPLER].contains(&b.kind.as_str())) || key > 127 || velocity > 127 {
             return Err(problem(ProblemCode::Invalid, "There is no such key."));
         }
         let port = port_of(&block);
@@ -316,6 +326,111 @@ impl Service {
             }
             there
         });
+    }
+
+    // ---- recordings ------------------------------------------------------------
+
+    fn samples_folder(&self) -> Option<PathBuf> {
+        self.folder.as_ref().map(|folder| folder.join("samples"))
+    }
+
+    fn sampled(&mut self, from: u64, sent: samples::Sent) {
+        if !self.windows.get(&from).is_some_and(|w| w.greeted) {
+            return;
+        }
+        match self.samples_folder() {
+            Some(folder) => samples::keep_sent(from, sent, folder, self.samples.clone()),
+            None => self.reply(from, Reply::Error { id: sent.request, error: problem(ProblemCode::Invalid, "There is no folder to keep recordings in.") }),
+        }
+    }
+
+    fn sample_told(&mut self, told: samples::Told) {
+        match told {
+            samples::Told::Stored { window, request: id, sample } => self.reply(window, match sample {
+                Ok(sample) => Reply::Ok { id, ok: Answer::Sampled { sample } },
+                Err(why) => Reply::Error { id, error: problem(ProblemCode::Invalid, why) },
+            }),
+            samples::Told::Loaded { block: id, sample, tape } => {
+                let Some(held) = self.patch.blocks.get(&id).and_then(|block| self.effects.held(&id, block)) else { return };
+                let mut main = held.main();
+                // Somebody can have picked another one meanwhile.
+                if main.sample == sample {
+                    main.give(tape);
+                }
+            }
+            samples::Told::Slipped { block: id } => {
+                if let Some(held) = self.patch.blocks.get(&id).and_then(|block| self.effects.held(&id, block)) {
+                    // What was there before comes back from its file.
+                    let mut main = held.main();
+                    let room = main.room();
+                    main.sample.clear();
+                    main.give(Arc::new(samples::Tape::without(room, samples::EMPTY)));
+                }
+                self.follow_samples();
+            }
+            samples::Told::Taken { block: id, tape, takes, sample } => {
+                let Some(block) = self.patch.blocks.get(&id) else { return };
+                let Some(held) = self.effects.held(&id, block) else { return };
+                let mut main = held.main();
+                if !Arc::ptr_eq(&main.tape, &tape) || tape.takes.load(Relaxed) != takes || tape.recording.load(Relaxed) {
+                    return;
+                }
+                // It is on the tape, so nothing has to be read.
+                main.sample = sample.clone().unwrap_or_default();
+                drop(main);
+                let config = |key: &str, value: serde_json::Value| Edit::SetConfig { id: id.clone(), key: key.into(), value };
+                let usual = |param: &str| Edit::SetParam { id: id.clone(), param: param.into(), value: None };
+                let mut edits = vec![config(SAMPLE, sample.map_or(serde_json::Value::Null, Into::into)), config(CUTS, serde_json::Value::Null)];
+                // Where it was cut before means nothing any more, and a full tape has ended by itself.
+                edits.extend(["record", "start", "end"].into_iter().filter(|param| block.params.contains_key(*param)).map(usual));
+                edits.extend(block.params.get("cut").filter(|cut| **cut as usize == BY_HAND).map(|_| usual("cut")));
+                if let Err(why) = self.edit(edits, None) {
+                    eprintln!("{}", why.message);
+                }
+            }
+        }
+    }
+
+    /// Recordings that were finished since the last look.
+    fn look_for_takes(&mut self) {
+        for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == SAMPLER) {
+            let Some(held) = self.effects.held(id, block) else { continue };
+            let mut main = held.main();
+            let takes = main.tape.takes.load(Relaxed);
+            if takes != main.seen {
+                main.seen = takes;
+                samples::keep_take(id.clone(), main.tape.clone(), takes, self.samples_folder(), self.samples.clone());
+            }
+        }
+    }
+
+    /// Puts into each Sampler what its config names.
+    fn follow_samples(&self) {
+        for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == SAMPLER) {
+            let Some(held) = self.effects.held(id, block) else { continue };
+            let mut main = held.main();
+            let cuts: Vec<f32> = block.config.get(CUTS).and_then(|cuts| cuts.as_array()).into_iter().flatten().filter_map(|at| Some(at.as_f64()? as f32)).collect();
+            if !main.own.get().map(|(at, _)| at).eq(cuts.iter().copied()) {
+                let mut cuts: Vec<_> = cuts.into_iter().filter(|at| (0.0..1.0).contains(at)).collect();
+                cuts.sort_by(f32::total_cmp);
+                main.own.set(cuts.into_iter().map(|at| (at, 1.0)));
+            }
+            let sample = block.config.get(SAMPLE).and_then(|sample| sample.as_str()).unwrap_or_default();
+            if main.sample == sample {
+                continue;
+            }
+            main.sample = sample.into();
+            let room = main.room();
+            match self.samples_folder() {
+                _ if sample.is_empty() => main.give(Arc::new(samples::Tape::without(room, samples::EMPTY))),
+                Some(folder) => {
+                    // What was there plays until the new one is read.
+                    main.tape.state.store(samples::LOADING, Relaxed);
+                    samples::read_for(id.clone(), sample.into(), folder, room, self.samples.clone());
+                }
+                None => main.give(Arc::new(samples::Tape::without(room, samples::MISSING))),
+            }
+        }
     }
 
     fn end(&mut self) {
@@ -424,6 +539,7 @@ impl Service {
 
     /// Taking the levels sets them back, so everybody else's are kept for them.
     fn levels(&mut self, from: u64) {
+        self.look_for_takes();
         self.graph.set_metering(true);
         self.stop_metering = Due::default();
         self.stop_metering.within(Duration::from_secs(1));
@@ -722,6 +838,7 @@ impl Service {
                 let sway = compile::sway(&self.patch, &self.kinds, &self.patch.cables[id]);
                 self.graph.set_sway(&cable_edge(id), sway);
             }
+            Edit::SetConfig { .. } => self.follow_samples(),
             _ => {}
         }
     }
@@ -758,6 +875,7 @@ impl Service {
         self.effects = effects;
         self.compiled = compiled;
         self.new_layout(&channels);
+        self.follow_samples();
         self.want_audio();
         self.poll.within(FADE_POLL);
         Ok(())
@@ -926,6 +1044,7 @@ impl Service {
             self.leaving.clear();
             self.want_audio();
         }
+        self.look_for_takes();
         self.look();
         // The rate can change at any time, and the core sleeps when nothing runs.
         if self.running {
@@ -1085,7 +1204,7 @@ fn possible(settings: &Settings) -> bool {
 
 /// Whether the graph or the devices may be others afterwards.
 fn changes_structure(edit: &Edit) -> bool {
-    !matches!(
+    !matches!(edit, Edit::SetConfig { key, .. } if key == CUTS) && !matches!(
         edit,
         Edit::SetParam { .. }
             | Edit::SetAmount { .. }

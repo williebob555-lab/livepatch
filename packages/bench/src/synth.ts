@@ -61,8 +61,9 @@ const MID = 114;
 const [FIRST, SECOND] = [121, 180];
 const R = 10;
 
-/** Five knobs side by side below a large screen. */
+/** Knobs side by side below a large screen. */
 const row = (...ids: string[]): Place[] => ids.map((id, i) => [id, 26 + 37 * i, 128]);
+const four = (...ids: string[]): Place[] => ids.map((id, i) => [id, 24 + 44 * i, 128]);
 
 export const PANELS: Record<string, Panel> = {
   'midi-in': {
@@ -251,6 +252,10 @@ export const PANELS: Record<string, Panel> = {
     jacks: [['in', 26, LOWER], ['out', 174, LOWER]],
     keys: [['record', 62, 196], ['play', 100, 196], ['clear', 138, 196]],
   },
+  wavefolder: { w: 180, high: 64, glass: true, knobs: four('fold', 'symmetry', 'edges', 'mix'), jacks: [['in', 26, LOWER], ['out', 154, LOWER]], keys: [['on', 90, 196]] },
+  vowel: { w: 180, high: 64, glass: true, knobs: four('vowel', 'throat', 'focus', 'mix'), jacks: [['in', 26, LOWER], ['out', 154, LOWER]], keys: [['on', 90, 196]] },
+  shifter: { w: 180, high: 64, glass: true, knobs: four('shift', 'fine', 'feedback', 'mix'), jacks: [['in', 26, LOWER], ['mirror', 118, LOWER], ['out', 154, LOWER]], keys: [['on', 72, 196]] },
+  comb: { w: 180, high: 64, glass: true, knobs: four('tune', 'ring', 'tone', 'mix'), jacks: [['in', 26, LOWER], ['pitch', 66, LOWER], ['out', 154, LOWER]], keys: [['on', 90, 196]] },
   lfo: {
     w: 110,
     knobs: [['rate', 55, MID, 17]],

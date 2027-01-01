@@ -45,7 +45,8 @@ what to draw and answers what is under the pointer.
   can not be the source of truth. The interface shows a copy, sends edits and
   applies the `edited` events that come back. Two windows then agree by themselves.
 - **Closing the window ends the interface completely.** Sound, routing and devices stay.
-- **No sample passes through JavaScript.** The interface gets levels, never audio.
+- **No live sound passes through JavaScript.** The interface gets levels, never audio. The one exception is a file for the
+  Sampler: the window decodes it and sends it over once, and the core keeps it.
 
 ## Talking to the core
 
@@ -515,6 +516,44 @@ Each is a pedal or a Eurorack module. They are no modules of a mixer, because th
   bars. `Piece.wave` draws it.
 - `packages/bench/tests/pedals.js` drags on their screens and records a loop, with `BODY=module` as Eurorack modules.
 
+## Sampler
+
+`sampler.rs` in `crates/lp-core/src/blocks` plays, `crates/lp-core/src/samples.rs` has the tapes, the files and the search for
+hits. Measured by `tests/sampler.rs`, by `tests/samples.py` through the socket, and its face by `packages/bench/tests/sampler.js`.
+
+- **The config names the recording** (`sample`, a file in `<state>/samples`), and the service follows it after every edit
+  (`follow_samples`). So undo, a saved workspace and a restart need nothing of their own. A file is named after its content,
+  and `tidy` removes what no file in the state folder has named for a month, never sooner: undo may want it back.
+- **The audio thread never waits for a file.** A new tape goes over in a queue (`Hand`), the voices fade out first, and the old
+  tape comes back to be freed by the main thread. Until a file is read the one before goes on playing.
+- **The tape outlives the processor.** It belongs to the effect (`Held`, reached with `Effect::holds`), because a change of rate
+  builds the processor anew.
+- **A recording is written on the tape that is there**, by the audio thread, with room for a minute that was taken before.
+  `takes` counts up when one ends. The service looks for that whenever a window asks for levels, and twice a second
+  without one, and a thread finds the hits and writes the file. That edit is no step to undo.
+- **Slices and hits are shares of the recording**, so they are right at any rate. Hits are found where many bands get louder at
+  once, and then placed to the millisecond where the sound is steepest. Looking past the end finds a false one.
+- Loops and slices that follow each other take the part of a sample that they overshot along, or they drift off the beat.
+- A file arrives as a frame of its own kind (`wire::SAMPLE`), which is why `MAX_FRAME` is above five minutes of sound.
+
+## Wavefolder, Vowel, Frequency Shifter and Comb
+
+`wavefolder.rs`, `vowel.rs`, `shifter.rs` and `comb.rs` in `crates/lp-core/src/blocks`, measured by
+`crates/lp-core/tests/manglers.rs`. Each is a pedal or a Eurorack module, and no module of a mixer. Their screens are in
+`screens.ts` and repeat the sums of the core, tested by `packages/bench/tests/manglers.js` (`BODY=module` for the modules).
+
+- **The Wavefolder** turns the sound back at 5 volts, so a folded oscillator is as loud as a plain one. It takes the average of the
+  fold between two samples, or its corners would make tones that nobody played. Direct current is taken out only when
+  Symmetry is off its middle, so that an LFO can be folded too.
+- **In the Vowel every second resonance is turned over.** Otherwise two neighbours cancel each other between them.
+- **The Frequency Shifter** makes its filters for the rate that the core runs at: coefficients from a table for 44.1 kHz
+  would lose the bass at 96 kHz. What goes the wrong way is 80 dB down from 40 Hz up. Its Mirror jack goes the other way.
+  It is never neutral, since Mirror would be silent then.
+- **The Comb is in tune** within a cent, because its length allows for the time that its tone filter takes. Its 1V/Oct jack counts from
+  the Tune knob. With Ring below 0 it sounds an octave lower and hollow.
+- Modules whose jacks are less than about 50 apart across a seam get a cable with a wide loop below them. Jacks 26 from
+  both sides avoid it.
+
 ## Tuner
 
 `tuner.rs` in `crates/lp-core/src/blocks`, measured in cents by `crates/lp-core/tests/tuner.rs`, and its
@@ -622,6 +661,25 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   with `TUNE=<file>` (raw 32-bit float, mono, 48 kHz). `packages/bench/tests/synth.js`
   checks patching with the mouse, `piano.js` the Keyboard, and `sequence.js` the
   Sequencer and the modules beside it.
+
+## Modules that move others
+
+XY Pad, Curves, Chance, Dice and Quantizer: `xy.rs`, `curves.rs`, `chance.rs`, `dice.rs` and `quantizer.rs`, measured by
+`crates/lp-core/tests/modulation.rs`. Both bodies of all five are in `packages/bench/src/modulation.ts`, tested by
+`packages/bench/tests/modulation.js` (`BODY=pedal` for the pedals). Each file in Rust says at `trace` what its screen gets.
+
+- **A screen that is drawn on** has a `Hold` with `draws`: it is taken anywhere in its box, on the press already, and gets the
+  whole way of the hand each time. It must always set the same parameters, or one stroke would become several undos.
+- **Curves** has 64 points, `point1` to `point64`. They have no controls, so Customize and the pins leave them out (`isPoint`).
+  A default outside a parameter's limits is not caught anywhere, and then the first stroke changes points it never touched.
+- **With a cable in its Clock** Curves counts pulses for a round (`length`) and shows that knob in the place of Time.
+- **Dice** rolls whenever `roll` changes, either way, so the switch is no state. Its loop shows each throw in a fixed
+  place, and the light goes through them.
+- **The Quantizer's** `tone1` to `tone12` count from the root, and its keys are printed with real notes. So another root
+  moves the scale and its name along.
+- **The XY Pad** mixes with equal power, or sounds would dip in the middle. For CV, Sound has to be off: then the shares add up to one.
+- **A double click on a screen** waits for `Mirror.release` before it edits. Otherwise the value in the hand stays on the screen
+  although the core has the other one.
 
 ## Modules after real ones
 

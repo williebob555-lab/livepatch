@@ -8,14 +8,16 @@ import { nameOfScene } from './scenes.ts';
 import { buildInputs, isApp, moreKey } from './inputs.ts';
 import { buildMixer, mixerSettings } from './mixer.ts';
 import { POD_GO } from './pod-go.ts';
-import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.ts';
+import { SCREENS, screenOf, VOWELS, type Box, type Grip, type Screen } from './screens.ts';
 import { bodyOf } from './bodies.ts';
-import { SLOPES, TYPES, type Screen as Curve } from './parametric.ts';
+import { SLOPES, TYPES } from './parametric.ts';
 import { buildClouds, buildMaths, buildPamela, buildPlaits, buildRipples, buildSto, GOALS, MODELS, plaitsSettings, RATES, SCALES, WAVES } from './eurorack.ts';
+import { CUTS, MODES, samplerSettings } from './sampler.ts';
 import { GATES } from './logic.ts';
+import { ANY, ROOTS, type Scene } from './modulation.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { keyboardSettings } from './synth.ts';
-import { VIEWS, type Picture } from './tuner.ts';
+import { VIEWS } from './tuner.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
 import { buildPack, channelsOnAir, WIRELESS } from './wireless.ts';
 
@@ -48,7 +50,12 @@ export const KINDS: Record<string, Kind> = {
   delay: { title: 'Delay', about: 'Echoes that bend like tape', look: 'sky', group: 'Effects', also: 'echo repeat tape time slapback wobble feedback clock sync tempo rhythm dotted pedal eurorack module', settings: (m, id) => clockSettings(m, id) },
   reverb: { title: 'Reverb', about: 'A room of any size, or a frozen one', look: 'violet', group: 'Effects', also: 'room hall space ambience tail freeze hold drone pedal eurorack module' },
   looper: { title: 'Looper', about: 'Records a loop, and more on top of it', look: 'light', group: 'Effects', also: 'loop record overdub sample tape reverse half speed waveform pedal eurorack module' },
+  wavefolder: { title: 'Wavefolder', about: 'Folds a wave until it growls', look: 'bronze', group: 'Effects', also: 'fold wave folder distortion west coast harmonics shaper saturation fuzz mangle pedal eurorack module' },
+  vowel: { title: 'Vowel', about: 'Makes any sound say A, E, I, O, U', look: 'rose', group: 'Effects', also: 'formant filter talk box voice speech mouth wah vocal mangle pedal eurorack module' },
+  shifter: { title: 'Frequency Shifter', about: 'Moves every tone by the same hertz, up or down', look: 'mint', group: 'Effects', also: 'bode shift hertz ring modulator bell metallic detune barber pole phaser mangle pedal eurorack module' },
+  comb: { title: 'Comb', about: 'Rings at one note, like a string or a pipe', look: 'olive', group: 'Effects', also: 'comb filter resonator string pluck karplus strong flanger tune metallic mangle pedal eurorack module' },
   tuner: { title: 'Tuner', about: 'Which note it is, and how far off', look: 'navy', group: 'Effects', also: 'tune tuning pitch note cents hertz strobe needle chromatic guitar bass string a4 440 frequency cv mute pedal eurorack module' },
+  sampler: { title: 'Sampler', about: 'Plays a recording: whole, in slices, or as a cloud', look: 'violet', group: 'Synth', also: 'sample slice chop breakbeat drum loop granular grains cloud texture record wav file stretch one shot pedal eurorack module', settings: (m, id) => samplerSettings(m, id) },
   'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', settings: (m, id) => keyboardSettings(m, id) },
   keyboard: { title: 'Keyboard', about: 'Notes from the mouse or the computer’s keys', look: 'black', group: 'Synth', also: 'piano keys midi play type note button pitch gate cv virtual' },
   oscillator: { title: 'Oscillator', about: 'A tone in four shapes', look: 'yellow', group: 'Synth', also: 'vco osc sine saw pulse square triangle tone sound source' },
@@ -60,6 +67,11 @@ export const KINDS: Record<string, Kind> = {
   noise: { title: 'Noise', about: 'White, pink and red', look: 'light', group: 'Synth', also: 'hiss wind random sound source brown' },
   'sample-hold': { title: 'Sample & Hold', about: 'Keeps a value until the next trigger', look: 'green', group: 'Synth', also: 's&h random steps trigger glide slew cv' },
   math: { title: 'Math', about: 'Adds, inverts, offsets and multiplies', look: 'blue', group: 'Synth', also: 'sum invert offset multiply ring modulator attenuverter voltage cv' },
+  curves: { title: 'Curves', about: 'An LFO or envelope that you draw', look: 'blush', group: 'Synth', also: 'draw hand lfo envelope shape function wavetable automation loop clock sync modulation eg cv pedal eurorack module' },
+  chance: { title: 'Chance', about: 'Lets some gates through, and not others', look: 'plum', group: 'Synth', also: 'random probability coin toss bernoulli gate trigger skip generative cv pedal eurorack module' },
+  dice: { title: 'Dice', about: 'Another value at each trigger, or nearly the same again', look: 'red', group: 'Synth', also: 'random value roll generative turing machine loop sequence sample hold cv pedal eurorack module' },
+  quantizer: { title: 'Quantizer', about: 'Brings any CV to the notes of a scale', look: 'sage', group: 'Synth', also: 'pitch quantize scale key root chord major minor pentatonic note tune generative 1v/oct cv pedal eurorack module' },
+  xy: { title: 'XY Pad', about: 'One dot that blends up to eight sources', look: 'petrol', group: 'Synth', also: 'vector joystick morph crossfade fade blend pad mixer touch kaoss two cv modulation pedal eurorack module' },
   follower: { title: 'Follower', about: 'How loud a sound is, as CV', look: 'green', group: 'Synth', also: 'envelope follower detector level loudness sidechain duck gate trigger cv app music' },
   tracker: { title: 'Pitch Tracker', about: 'Plays a synth from a guitar, a bass or a voice', look: 'purple', group: 'Synth', also: 'pitch to cv 1v/oct volt per octave tracker follow guitar bass voice sing string note gate level live audio to midi snap quantize glide pedal eurorack module' },
   beat: { title: 'Beat', about: 'Hears the beat of a song, and gives a clock', look: 'crimson', group: 'Synth', also: 'bpm tempo beat detector tracker clock sync music song cv trigger' },
@@ -192,11 +204,13 @@ export interface Piece extends Gear {
   wave?: Box & { part: string; block: string; from: number; to: number; color: Rgb };
   /** A picture that goes on by itself, from what the core tells of this block (`Trace`), with lettering. What it draws counts
       from the corner of its box. `past` is from the call before, `time` is in seconds, and `sample` is for a picture of the block. */
-  moving?: Box & { part: string; block: string; sample: number[]; draw(told: Iterable<number> | undefined, time: number, past: unknown): Picture | Curve };
+  moving?: Box & { part: string; block: string; sample: number[]; draw(told: Iterable<number> | undefined, time: number, past: unknown): Scene };
   /** The places on its screens that a hand can take. */
   grips?: Hold[];
   /** A place where a double click puts something new, from 0 to 1 from the lower left. It is null when there is no room, and `none` says so. */
   adds?: Box & { none: string; at(x: number, y: number): Edit[] | null };
+  /** A place that does something as soon as it is pressed: a key that sounds while it is held, or something else when it is let go. */
+  touches?: Box & { at(x: number): { key: number } | { go(): void } | null };
   /** For a parameter that has no control now: the one that stands for it. */
   stands?(param: string): string;
   /** Where the face lies in the body. */
@@ -212,6 +226,9 @@ export interface Hold extends Box {
   now(): Edit[];
   /** A hand took it. */
   pick?(): void;
+  /** It can be taken anywhere on its picture, and goes to the hand at once. `path` is all that the hand did since then, from 0
+      to 1 from the lower left, and `straight` asks for a line from its first place to the last. Always the same parameters. */
+  draws?(path: [number, number][], straight: boolean): Edit[];
   /** What a double click does, instead of going back to the usual values. */
   twice?(): Edit[];
   /** What the wheel does over it, in notches. Without this it zooms, as everywhere. */
@@ -279,6 +296,8 @@ export const ECHOES: [name: string, beats: number][] = [
 ];
 /** With a clock in it, a Delay takes its time from there. */
 export const clocked = (m: Mirror, id: string) => Object.values(m.patch.cables).some((c) => 'port' in c.to && c.to.block === id && c.to.port === 'clock' && (c.wireless || 'port' in c.from));
+/** A vowel, or the two that it lies between. */
+const between = (value: number) => (Math.abs(value - Math.round(value)) < 0.05 ? VOWELS[Math.round(value)]! : `${VOWELS[Math.floor(value)]}–${VOWELS[Math.ceil(value)]}`);
 export function say(p: Param, value: number): string {
   if (p.lowest !== null && value <= p.min) return p.lowest;
   const digits = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1));
@@ -288,6 +307,8 @@ export function say(p: Param, value: number): string {
       return `${sign(value)}${digits(value).replace('-0.0', '0.0')} dB`;
     case 'hertz':
       if (p.id === 'a4') return `${value.toFixed(1)} Hz`;
+      if (p.id === 'fine') return `${sign(value)}${value.toFixed(1).replace('-0.0', '0.0')} Hz`;
+      if (p.min < 0) return `${sign(value)}${value.toFixed(0).replace(/^-0$/, '0')} Hz`;
       return value >= 1000 ? `${(value / 1000).toFixed(1)} kHz` : `${value.toFixed(0)} Hz`;
     case 'seconds':
       return value >= 1 ? `${value.toFixed(1)} s` : `${(value * 1000).toFixed(value < 0.01 ? 1 : 0)} ms`;
@@ -304,6 +325,8 @@ export function say(p: Param, value: number): string {
       if (p.id === 'threshold') return `${digits(value)} V`;
       if (p.id === 'clocks') return `${[1, 2, 4, 8, 24][Math.round(value)]} a beat`;
       if (p.id === 'speed') return ['Half', 'As heard', 'Double'][Math.round(value)] ?? '';
+      if (p.id === 'vowel') return between(value);
+      if (p.id === 'throat') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} st`;
       if (p.id === 'note') return ECHOES[Math.round(value)]?.[0] ?? '';
       if (p.id === 'pulses') return `${Math.round(value)} a beat`;
       if (p.id === 'pitch') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} st`;
@@ -317,9 +340,16 @@ export function say(p: Param, value: number): string {
       if (p.id === 'view') return VIEWS[Math.round(value)] ?? '';
       if (p.id === 'tolerance') return `±${value.toFixed(1)} ct`;
       if (p.id === 'transpose') return `${Math.round(value) > 0 ? '+' : ''}${Math.round(value) || 0} st`;
-      if (p.id === 'steps') return String(Math.round(value));
+      if (p.id === 'steps' || p.id === 'loop') return String(Math.round(value));
+      if (p.id === 'length') return Math.round(value) === 1 ? '1 tick' : `${Math.round(value)} ticks`;
+      if (p.id === 'sides') return Math.round(value) >= ANY ? 'Any' : String(Math.round(value));
+      if (p.id === 'root') return ROOTS[Math.round(value) % 12]!;
+      if (/^(x|y|low|high|point\d+)$/.test(p.id)) return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
       if (p.id === 'offset') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
       if (/^note\d+$/.test(p.id)) return noteName(value);
+      if (p.id === 'mode') return MODES[Math.round(value)] ?? '';
+      if (p.id === 'cut') return CUTS[Math.round(value)] ?? '';
+      if (p.id === 'slice') return String(Math.round(value));
       if (p.id === 'octave') return `${Math.round(value) > 0 ? '+' : ''}${Math.round(value) || 0}`;
       return digits(value);
   }
@@ -494,7 +524,7 @@ function finish(p: Piece): void {
   const line = trace(shape, body.w, body.h);
   Object.assign(p, { w: body.w, h: body.h, face: { x: body.x, y: body.y } });
   if (style.shape) p.outline = line;
-  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.stages ?? []).flat(), ...(p.dot ? [p.dot] : []), ...(p.wave ? [p.wave] : []), ...(p.moving ? [p.moving] : []), ...(p.grips ?? [])];
+  const all = (): { part?: string; x: number; y: number }[] => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.stages ?? []).flat(), ...(p.dot ? [p.dot] : []), ...(p.wave ? [p.wave] : []), ...(p.moving ? [p.moving] : []), ...(p.adds ? [p.adds] : []), ...(p.touches ? [p.touches] : []), ...(p.grips ?? [])];
   for (const q of all()) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
   p.rules = p.rules.map(([a, b, c, d]) => [a + body.x, b + body.y, c + body.x, d + body.y]);
   // Jacks first, because the lettering of the others must stay clear of them.

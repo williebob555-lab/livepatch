@@ -15,6 +15,7 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long a new version has to run until it counts as working.
@@ -97,7 +98,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         let put = put.clone();
         Rc::new(move |event| put(Message::Audio(event)))
     };
-    let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell, cards, shortcuts, tray);
+    let (sender, receiver) = pw::channel::channel();
+    let _samples_receiver = receiver.attach(main.loop_(), {
+        let put = put.clone();
+        move |told| put(Message::Sample(told))
+    });
+    let samples = Arc::new(move |told| drop(sender.send(told)));
+    let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell, samples, cards, shortcuts, tray);
 
     let bell = service.bell();
     let _controls = {
