@@ -123,7 +123,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
       // The outer two make room for the value below the knob.
       const a = ((2 * i) / (around.length - 1) - 1) * 2.36;
       const low = Math.abs(a) > 2;
-      p.words.push(word(p, inVolts() ? String(Math.round(100 * 10 ** (v / 20))) : v > 0 ? `+${v}` : String(v).replace('-', '−'), x + Math.sin(a) * (r + (low ? 23 : 16.5)), y - Math.cos(a) * (r + (low ? 9 : 13)), 8, { color: v ? SOFT : STRONG }));
+      p.words.push(word(p, inVolts() ? String(Math.round(+(100 * 10 ** (v / 20)).toPrecision(2))) : v > 0 ? `+${v}` : String(v).replace('-', '−'), x + Math.sin(a) * (r + (low ? 23 : 16.5)), y - Math.cos(a) * (r + (low ? 9 : 13)), 8, { color: v ? SOFT : STRONG }));
     });
     p.actions.set(path, { does: 'param', block: id, param: path, spec: s });
     // The label makes way for the value once somebody has turned the knob.
