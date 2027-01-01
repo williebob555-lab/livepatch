@@ -17,7 +17,7 @@ import { bind, bindingsOf, learnPanel, type Hear } from './learn.ts';
 import { disarm, mixerMenu } from './mixer.ts';
 import { force, handsOf } from './piano.ts';
 import { put, takes } from './modules.ts';
-import { freePlace, onRack, rackPlace } from './rack.ts';
+import { freePlace, onRack, openRow, rackPlace, type Lump } from './rack.ts';
 import { carries, extract, insert, reachOf, throughOf, type Through } from './insert.ts';
 import { besides, fan, place as onPath, tapsOf, without, type Tap, type Taps } from './share.ts';
 import { scenesOf } from './scenes.ts';
@@ -278,6 +278,11 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   let wires = new Map<string, Wire>();
   /** What was let go and is on its way to the core. It is shown as it will be. */
   const moving = new Map<string, Point>();
+  /** How far modules stand aside for what is held over their row: as it is seen now, and as it will be. */
+  const aside = new Map<string, { now: number; to: number }>();
+  let stepped = 0;
+  /** Where those belong as long as nothing is put down there. */
+  const homes = new Map<string, Point>();
   const rewired = new Map<string, Wire>();
   /** Cables that were let go away from any jack, until the core has removed them. */
   const dropped = new Set<string>();
@@ -553,15 +558,41 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const { piece, rest } = hand;
     return [piece, ...rest.map((q) => ({ ...q.piece, x: piece.x + q.by.x, y: piece.y + q.by.y }))];
   }
+  /** Lets modules slide to where they stand aside, or back. */
+  function stepAside(): void {
+    const now = performance.now();
+    const part = still.matches ? 1 : 1 - Math.exp((-18 * Math.min(50, now - stepped)) / 1000);
+    stepped = now;
+    for (const [id, a] of aside) {
+      // It is still there for the picture in which it arrives, so that its cables are laid to its place.
+      if (!a.now && !a.to) aside.delete(id);
+      a.now += (a.to - a.now) * part;
+      if (Math.abs(a.to - a.now) < 0.3) a.now = a.to;
+    }
+  }
+  /** Opens the row that modules are held over, or closes it again. */
+  function part(p: Piece | null, along: Piece[] = []): void {
+    const open = p && gapFor(p, p.x, p.y, along);
+    for (const [id, a] of aside) if (!open?.aside.has(id)) a.to = 0;
+    for (const [id, to] of open?.aside ?? []) aside.set(id, { now: aside.get(id)?.now ?? 0, to });
+    if (aside.size) touch('gear', 'cables');
+  }
   /** Takes the patch apart into gear and cables, as they are to be seen now. */
   function survey(): void {
     list = pieces(mirror, floor.id);
     driving = motors.run(list, hand?.type === 'value' ? { piece: hand.piece, control: hand.control } : null, performance.now());
     if (carried && !peeking && !isPack(carried)) list.push(carried);
     sockets.clear();
+    if (!peeking) stepAside();
+    homes.clear();
     for (const p of list) {
       const at = inHand().find((q) => q.id === p.id) ?? moving.get(p.id);
       if (at) Object.assign(p, { x: at.x, y: at.y });
+      const by = aside.get(p.id)?.now;
+      if (by && p !== carried && !inHand().some((q) => q.id === p.id)) {
+        homes.set(p.id, { x: p.x, y: p.y });
+        p.x += by;
+      }
       for (const socket of p.sockets) sockets.set(socket.id, { piece: p, socket });
     }
     seatCv();
@@ -706,7 +737,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const l = Math.hypot(dx, dy);
     return { ...at, dx: dx / l, dy: dy / l };
   }
-  /** Lays the cables anew when gear or plugs are elsewhere than before. With something in the hand only its own move. */
+  /** Lays the cables anew when gear or plugs are elsewhere than before. With something in the hand only its own move, and those of what stands aside for it. */
   function route(deep = 0): void {
     const strands: Strand[] = [...wires].map(([id, { from, to }]) => {
       const [a, b] = [end(id, 'from'), end(id, 'to')];
@@ -718,7 +749,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const key = JSON.stringify([held, boxes, strands]);
     if (key === laid) return;
     laid = key;
-    const own = new Set(strands.filter((s) => !held || loosened(s.id) || !resting.has(s.id) || s.from.tee || s.to.tee).map((s) => s.id));
+    const stepping = new Set(aside.keys());
+    const own = new Set(strands.filter((s) => !held || loosened(s.id) || ends(s.id, stepping) || !resting.has(s.id) || s.from.tee || s.to.tee).map((s) => s.id));
     const jacks = new Map([...sockets.keys()].map((id): [string, End] => [id, plugAt(id)]));
     const next = layer.lay(boxes, jacks, strands, own, held);
     resting = new Map([...next].map(([id, { path }]) => [id, path]));
@@ -938,6 +970,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     levels(ratio);
     dirty.gear = dirty.cables = dirty.words = dirty.marks = false;
     if (driving) touch('gear');
+    if ([...aside.values()].some((a) => a.now !== a.to)) touch('gear', 'cables');
   }
   /** Gear in the hand covers what lies below it. */
   function covered(p: Piece, x: number, y: number): boolean {
@@ -1014,11 +1047,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (p) framed(p);
     }
     if (hand?.type !== 'gear') for (const p of list) if (many.has(p.id)) framed(p);
-    if (hand?.type === 'gear' && !returning && hand.piece.form === 'module') {
+    const p = hand?.type === 'gear' ? (returning ? null : hand.piece) : carriedAt && carried;
+    if (p?.form === 'module') {
       // Where it will stand.
-      const { piece: p, rest } = hand;
-      const at = free(p, p.x, p.y, ROOM, rest.map(({ piece, by }) => ({ ...piece, x: p.x + by.x, y: p.y + by.y })));
-      for (const q of [{ piece: p, by: { x: 0, y: 0 } }, ...rest]) all.push({ kind: 'ring', x: at.x + q.by.x, y: at.y + q.by.y, w: q.piece.w, h: q.piece.h, r: 2, color: WHITE, line: 1.6 });
+      const along = inHand().slice(1);
+      const at = gapFor(p, p.x, p.y, along)?.at ?? free(p, p.x, p.y, ROOM, along);
+      for (const q of [p, ...along]) all.push({ kind: 'ring', x: at.x + q.x - p.x, y: at.y + q.y - p.y, w: q.w, h: q.h, r: 2, color: WHITE, line: 1.6 });
     }
     if (picked?.on === 'cable' && !hand && wires.has(picked.id)) {
       const wire = wires.get(picked.id)!;
@@ -1816,18 +1850,54 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   // -------------------------------------------------------------- changes
   /** Whether modules of a synth fall in with the rack now. Shift turns it around while one is in the hand. */
   let rack = onRack();
+  /** This gear, measured from the place of `p`, and all that stands around it, with the room that their plugs need. */
+  function lumps(p: Piece, ahead: number, along: Piece[], leaving: ReadonlySet<string> = new Set()): { here: Lump[]; there: Lump[]; near: Piece[] } {
+    const body = (q: Piece): Box => ({ x: q.x, y: q.y, w: q.w, h: q.h });
+    const room = (q: Piece): Box[] => q.sockets.filter((s) => !s.front).map(({ x: sx, y: sy, dx, dy }) => ({ x: q.x + sx + (dx < 0 ? -ahead : dx ? 0 : -50), y: q.y + sy + (dy < 0 ? -ahead : dy ? 0 : -50), w: dx ? ahead : 100, h: dy ? ahead : 100 }));
+    const lump = (q: Piece): Lump => ({ module: q.form === 'module', boxes: [body(q), ...room(q)] });
+    const own = new Set([p, ...along].map((q) => q.id));
+    const near = list.filter((q) => !own.has(q.id) && !leaving.has(q.id) && q !== carried && !isPack(q));
+    return {
+      here: [p, ...along].map((q) => lump({ ...q, x: q === p ? 0 : q.x - p.x, y: q === p ? 0 : q.y - p.y })),
+      // What only stands aside for now is measured where it belongs.
+      there: near.map((q) => lump({ ...q, ...homes.get(q.id) })),
+      near,
+    };
+  }
+  /** The place between two modules of a row, and how far others step aside for it. Null off the rack, and where no row is below. */
+  function gapFor(p: Piece, x: number, y: number, along: Piece[] = []): { at: Point; aside: Map<string, number> } | null {
+    if (!rack || [p, ...along].some((q) => q.form !== 'module')) return null;
+    const { here, there, near } = lumps(p, ROOM, along);
+    const left = [p, ...along].flatMap((q): Box[] => {
+      const b = mirror.patch.blocks[q.blocks[0]!];
+      return b && (b.within ?? null) === floor.id ? [{ x: Math.round(b.at.x), y: Math.round(b.at.y), w: q.w, h: q.h }] : [];
+    });
+    const open = openRow(here, there, { x: Math.round(x), y: Math.round(y) }, GRID * 2, left);
+    return open && { at: open.at, aside: new Map([...open.aside].map(([i, by]) => [near[i]!.id, by])) };
+  }
+  /** Moves those that stand aside there for good. They go on sliding from where they are seen. `done` is for when the core has it. */
+  function stay(open: ReturnType<typeof gapFor>): { edits: Edit[]; done(): void } {
+    const to = [...(open?.aside ?? [])].flatMap(([id, by]): [Piece, Point][] => {
+      const q = list.find((o) => o.id === id);
+      const at = q && (homes.get(id) ?? q);
+      return q && at ? [[q, { x: at.x + by, y: at.y }]] : [];
+    });
+    for (const a of aside.values()) a.to = 0;
+    for (const [q, at] of to) {
+      moving.set(q.id, at);
+      aside.set(q.id, { now: (aside.get(q.id)?.now ?? 0) - open!.aside.get(q.id)!, to: 0 });
+    }
+    return {
+      edits: to.flatMap(([q, at]) => q.blocks.map((id): Edit => ({ edit: 'moveBlock', id, at }))),
+      done: () => to.forEach(([q, at]) => void (moving.get(q.id) === at && moving.delete(q.id))),
+    };
+  }
   /** The nearest free place on the grid for this gear. Plugs need room too, so nothing stands right before a jack. What
       is `along` keeps its place beside it, and the place is free for all of them. */
   function free(p: Piece, x: number, y: number, ahead = ROOM, along: Piece[] = [], leaving: ReadonlySet<string> = new Set()): Point {
-    const body = (q: Piece): Box => ({ x: q.x, y: q.y, w: q.w, h: q.h });
-    const room = (q: Piece): Box[] => q.sockets.filter((s) => !s.front).map(({ x: sx, y: sy, dx, dy }) => ({ x: q.x + sx + (dx < 0 ? -ahead : dx ? 0 : -50), y: q.y + sy + (dy < 0 ? -ahead : dy ? 0 : -50), w: dx ? ahead : 100, h: dy ? ahead : 100 }));
-    const mine = [p, ...along].map((q) => ({ ...q, x: q === p ? 0 : q.x - p.x, y: q === p ? 0 : q.y - p.y })).map((q) => [body(q), ...room(q)]);
-    const own = new Set([p, ...along].map((q) => q.id));
-    const near = list.filter((q) => !own.has(q.id) && !leaving.has(q.id) && q !== carried && !isPack(q));
-    const others = near.map((q) => [body(q), ...room(q)]);
-    if ([p, ...along].some((q) => q.form === 'module')) {
-      const lump = (boxes: Box[], q: Piece) => ({ module: q.form === 'module', boxes });
-      const [here, there] = [mine.map((b, i) => lump(b, [p, ...along][i]!)), others.map((b, i) => lump(b, near[i]!))];
+    const { here, there } = lumps(p, ahead, along, leaving);
+    const [mine, others] = [here.map((q) => q.boxes), there.map((q) => q.boxes)];
+    if (here.some((q) => q.module)) {
       const want = { x: Math.round(x), y: Math.round(y) };
       const at = (rack ? rackPlace : freePlace)(here, there, want, GRID * 2);
       if (at) return at;
@@ -1991,7 +2061,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const middle = bench(at ?? { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 });
     survey();
     const p = piece(mirror, id, [[id, block]]);
-    block.at = free(p, middle.x - p.w / 2, middle.y - p.h / 2, WIDE);
+    const open = at ? gapFor(p, middle.x - p.w / 2, middle.y - p.h / 2) : null;
+    block.at = open?.at ?? free(p, middle.x - p.w / 2, middle.y - p.h / 2, WIDE);
     const split = at ? splitAt({ ...p, x: middle.x - p.w / 2, y: middle.y - p.h / 2 }, [], block) : null;
     carriedOver = null;
     const inHand = carried;
@@ -2000,7 +2071,11 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       touch('gear');
     }
     const told = split && splitText(split);
-    const added = (await mirror.edit([{ edit: 'addBlock', id, block }, ...(split ? insert(mirror, split.id, split.way) : [])])) || (!!split && (await mirror.edit([{ edit: 'addBlock', id, block }])));
+    const others = stay(open);
+    touch('gear', 'cables');
+    const puts: Edit[] = [{ edit: 'addBlock', id, block }, ...others.edits];
+    const added = (await mirror.edit([...puts, ...(split ? insert(mirror, split.id, split.way) : [])])) || (!!split && (await mirror.edit(puts)));
+    others.done();
     if (inHand && carried === inHand) carried = null;
     touch('gear');
     if (!added) return;
@@ -2022,6 +2097,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const b = isPack(carried) || hostAt(kind, p) ? null : fresh(mirror, kind, id);
       carriedOver = b && splitAt(carried, [], b);
     }
+    part(carried && !isPack(carried) ? carried : null);
     if (before || carried) touch('gear');
   }
   /** Keeps what is carried under the pointer when the view moves. */
@@ -2553,6 +2629,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if ((e.altKey || e.ctrlKey) && !hand.closed && !isPack(hand.piece)) takeOff(hand, e.altKey);
       rack = onRack() !== e.shiftKey;
       hand.split = hand.tab !== undefined || hand.rest.length || returning || e.shiftKey ? null : splitAt(hand.piece, hand.closed);
+      part(hand.tab !== undefined || returning ? null : hand.piece, inHand().slice(1));
       touch('gear', 'cables');
     } else if (hand.type === 'value') {
       const { action, last } = hand;
@@ -2660,6 +2737,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const h = hand;
     hands.release('mouse');
     pressed = hand = null;
+    if (!(moved && h?.type === 'gear' && !returning && h.tab === undefined)) part(null);
     if (!moved) {
       if ((h?.type === 'pan' || h?.type === 'tilt') && h.button === 2) menu(u);
       else if (h?.type === 'press') h.go();
@@ -2703,6 +2781,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     hands.release('mouse');
     pressed = hand = null;
     give(null);
+    part(null);
     shelf.aim(undefined);
     if (h?.type === 'value' || h?.type === 'grip' || h?.type === 'sway') {
       mirror.hold(h.was);
@@ -2747,17 +2826,20 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   });
   async function drop(p: Piece, rest: Extract<Hand, { type: 'gear' }>['rest'] = [], split: Split | null = null, pulled?: Pulled): Promise<void> {
     const along = rest.map(({ piece, by }) => ({ ...piece, x: p.x + by.x, y: p.y + by.y }));
-    const at = free(p, p.x, p.y, ROOM, along);
+    const open = gapFor(p, p.x, p.y, along);
+    const at = open?.at ?? free(p, p.x, p.y, ROOM, along);
+    const others = stay(open);
     const to: [Piece, Point][] = [[p, at], ...rest.map(({ piece, by }): [Piece, Point] => [piece, { x: at.x + by.x, y: at.y + by.y }])];
     for (const [q, there] of to) isPack(q) ? landing.set(q.id, there) : moving.set(q.id, there);
     touch('gear', 'cables');
-    const moves = to.flatMap(([q, there]) => (isPack(q) ? plugPack(mirror, q.id, settle(there, []) as Loose, false) : q.blocks.map((id): Edit => ({ edit: 'moveBlock', id, at: there }))));
+    const moves = to.flatMap(([q, there]) => (isPack(q) ? plugPack(mirror, q.id, settle(there, []) as Loose, false) : q.blocks.map((id): Edit => ({ edit: 'moveBlock', id, at: there })))).concat(others.edits);
     const into = split ? insert(mirror, split.id, split.way) : [];
     const told = into.length ? splitText(split!) : '';
     // If the core refuses the cables, the block still goes there.
     if (!(await mirror.finish(pulled?.lifted, [...moves, ...into]))) into.length && (await mirror.edit(moves));
     else if (told) chrome.say(told);
     for (const [q, there] of to) for (const m of [moving, landing]) if (m.get(q.id) === there) m.delete(q.id);
+    others.done();
     touch('gear', 'cables');
   }
   /** Pulls what is in the hand out of its cables. The sound changes at once. */

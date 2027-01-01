@@ -293,7 +293,8 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
 2. **No change may click.** Cables fade, values glide, and an effect is faded in
    and out when it starts or stops being needed.
 3. **An effect at neutral settings does nothing**, not even a multiplication, and
-   says so itself (`Processor::is_neutral`). With a parameter under CV it is never
+   says so itself (`Processor::is_neutral`). Its first output then is its
+   first input, and every other one is at 0. With a parameter under CV it is never
    neutral, but it can still be switched off (`Processor::is_off`).
 4. **An effect adds no delay.** Strips would otherwise drift apart. One that can
    not do without needs delay compensation in the graph first.
@@ -442,6 +443,12 @@ A constant stream of moving bars was too much to look at in an earlier design.
 - An effect that rests has no reading (`NaN`). The dot is then on the thin line.
 - `packages/bench/tests/screens.js` tests them.
 
+**The gate out of the Noise Gate** (`gate`, CV) is at 10 V from the first sample over the threshold until the hold is
+over, and at 0 else. The release is not in it: that is the sound fading. It says nothing without a threshold, while the
+block is switched off, and until the first sound, although the gate lets everything through then: an envelope
+behind it would play a note whenever a patch is opened. At a depth of 0 the sound stays as it is and the gate out goes
+on, so the block no longer rests there. Inside a mixer the module has no jack for it. `tests/gate-out.js` plugs it in.
+
 ## Parametric EQ
 
 `parametric.rs` in `crates/lp-core/src/blocks`, measured by `crates/lp-core/tests/parametric.rs`, and its looks in
@@ -467,6 +474,10 @@ Each is a pedal or a Eurorack module. They are no modules of a mixer, because th
 - **Mix** is whole for both in the middle: up to there the dry sound stays as it is, and above it the effect does.
   At 100 % only the effect is left, which is what an offshoot back to the mixer needs.
 - **The time of a delay moves like tape** (at most 0.7 frames in a frame), so that it bends and never clicks.
+- **With a cable in its Clock jack a delay counts in notes** (`note`, from `NOTES`) and not in seconds. Both settings
+  stay, and the window shows the one that counts. A beat is measured over all of its pulses (`pulses`, 4 as from the
+  Sequencer), so that swing does not move the echoes, and a beat that differs by less than a frame for each pulse is the
+  same one, or every echo would waver. After a pause the tempo stays. Echoes of more than 4 seconds are halved.
 - **A frozen reverb keeps everything**, because its delays then have whole numbers of frames and nothing wears them off.
 - **A looper must never be built anew**, or its loop is gone. It takes two channels whatever is plugged in
   (`Effect::takes`), since a node with another width is another node. Another sample rate, and a restart of the core,
@@ -512,6 +523,11 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   of 1 HP, no gap of one step. An outline shows where it will stand. Shift while moving,
   or the switch in Settings (kept in `localStorage`), leaves it anywhere instead. The
   sums are in `packages/bench/src/rack.ts`.
+- **Between two modules:** modules held over a row open it at the seam nearest to their
+  middle (`openRow` in `rack.ts`, `gapFor` in `index.ts`), and the others slide aside. Until
+  they are let go that is only seen (`aside`), and all sums go by where the others belong
+  (`homes`), or the row would flee from the pointer. A hole that they left in the row closes
+  before the row grows. With Shift, or off the rack, nobody moves. `tests/between.js` checks it.
 - **Jacks in the face:** a socket with `front: true` has no direction (`dx` and `dy` 0).
   Its cable hangs over the gear and its plug stands upright. The plug is taken in the
   middle of the jack, a new cable begins on the ring around it.

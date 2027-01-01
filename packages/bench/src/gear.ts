@@ -2,7 +2,7 @@
 import { isPlace } from './workspaces.ts';
 import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Mark, type Rgb, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
 import { toTravel, type Block, type Device, type Kind as CoreKind, type Edit, type Param, type Source, type Target } from '@livepatch/protocol';
-import { inputSettings, type Room } from './block-settings.ts';
+import { clockSettings, inputSettings, type Room } from './block-settings.ts';
 import type { Mirror } from './core.ts';
 import { nameOfScene } from './scenes.ts';
 import { buildInputs, isApp, moreKey } from './inputs.ts';
@@ -45,7 +45,7 @@ export const KINDS: Record<string, Kind> = {
   compressor: { title: 'Compressor', about: 'Evens out loud and quiet', look: 'blue', group: 'Effects', also: 'dynamics loudness squash' },
   'noise-gate': { title: 'Noise Gate', about: 'Silence between the words', look: 'red', group: 'Effects', also: 'dynamics noise silence expander' },
   gain: { title: 'Gain', about: 'Louder or quieter, and adds up what goes in', look: 'teal', group: 'Mixing', also: 'volume level boost amplifier amp louder quieter attenuator trim combine sum merge pedal eurorack module' },
-  delay: { title: 'Delay', about: 'Echoes that bend like tape', look: 'sky', group: 'Effects', also: 'echo repeat tape time slapback wobble feedback pedal eurorack module' },
+  delay: { title: 'Delay', about: 'Echoes that bend like tape', look: 'sky', group: 'Effects', also: 'echo repeat tape time slapback wobble feedback clock sync tempo rhythm dotted pedal eurorack module', settings: (m, id) => clockSettings(m, id) },
   reverb: { title: 'Reverb', about: 'A room of any size, or a frozen one', look: 'violet', group: 'Effects', also: 'room hall space ambience tail freeze hold drone pedal eurorack module' },
   looper: { title: 'Looper', about: 'Records a loop, and more on top of it', look: 'light', group: 'Effects', also: 'loop record overdub sample tape reverse half speed waveform pedal eurorack module' },
   tuner: { title: 'Tuner', about: 'Which note it is, and how far off', look: 'navy', group: 'Effects', also: 'tune tuning pitch note cents hertz strobe needle chromatic guitar bass string a4 440 frequency cv mute pedal eurorack module' },
@@ -272,6 +272,12 @@ export function fitted(w: Word, most: number, least: number): Word {
 const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 /** Counted in semitones from middle C, which is C4. */
 const noteName = (value: number) => `${NOTES[((Math.round(value) % 12) + 12) % 12]}${4 + Math.floor(Math.round(value) / 12)}`;
+/** The notes that the echoes of a clocked Delay come in, and how many beats each is. As in `delay.rs`. */
+export const ECHOES: [name: string, beats: number][] = [
+  ['1/32', 1 / 8], ['1/16 T', 1 / 6], ['1/16', 1 / 4], ['1/8 T', 1 / 3], ['1/16 D', 3 / 8], ['1/8', 1 / 2], ['1/4 T', 2 / 3], ['1/8 D', 3 / 4], ['1/4', 1], ['1/2 T', 4 / 3], ['1/4 D', 3 / 2], ['1/2', 2], ['1/2 D', 3], ['1/1', 4],
+];
+/** With a clock in it, a Delay takes its time from there. */
+export const clocked = (m: Mirror, id: string) => Object.values(m.patch.cables).some((c) => 'port' in c.to && c.to.block === id && c.to.port === 'clock' && (c.wireless || 'port' in c.from));
 export function say(p: Param, value: number): string {
   if (p.lowest !== null && value <= p.min) return p.lowest;
   const digits = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1));
@@ -297,6 +303,7 @@ export function say(p: Param, value: number): string {
       if (p.id === 'threshold') return `${digits(value)} V`;
       if (p.id === 'clocks') return `${[1, 2, 4, 8, 24][Math.round(value)]} a beat`;
       if (p.id === 'speed') return ['Half', 'As heard', 'Double'][Math.round(value)] ?? '';
+      if (p.id === 'note') return ECHOES[Math.round(value)]?.[0] ?? '';
       if (p.id === 'pulses') return `${Math.round(value)} a beat`;
       if (p.id === 'pitch') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} st`;
       if (/^(rate|wave|scale|cv)\d$/.test(p.id)) return ({ rate: RATES, wave: WAVES, scale: SCALES, cv: GOALS })[p.id.slice(0, -1)]?.[Math.round(value)] ?? '';
@@ -567,7 +574,11 @@ export function pedal(p: Piece, id: string, b: Block, m: Mirror, title: string):
   const app = isApp(b.kind);
   if (app) p.h = 160;
   const middle = app ? 60 : 140;
+  // Jacks beside the two for the sound are lower, with their own names.
+  const more = (kind?.ports ?? []).filter((q) => q.id !== 'in' && q.id !== 'out');
+  sides(p, id, kind, more.map((q) => [q.id, middle + 40]), 34);
   for (const port of kind?.ports ?? []) {
+    if (more.includes(port)) continue;
     const out = port.direction === 'out';
     p.sockets.push(socket(`${id}:${port.id}`, out ? p.w : 0, middle, out ? 1 : -1, 0, out));
     const [jack, usual] = out ? ['jack out', 'OUT'] : ['jack in', 'IN'];
@@ -608,7 +619,9 @@ export function glass(p: Piece, id: string, b: Block, m: Mirror, pane: Box): voi
   // What follows the sound stands beside the picture.
   const side = b.kind === 'compressor' ? 'reduction' : b.kind === 'noise-gate' ? 'gate' : null;
   const box: Box = { x: pane.x + 7, y: pane.y + 6, w: pane.w - 14 - (side ? 44 : 0), h: pane.h - 21 };
+  const beat = b.kind === 'delay' && clocked(m, id);
   const read = (param: string) => {
+    if (param === 'clocked') return beat ? 1 : 0;
     const spec = params.find((q) => q.id === param);
     return spec ? valueOf(b, param, spec) : 1;
   };
@@ -644,11 +657,16 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
   // The face is flat from above the screen to below the name.
   p.round = 4.5;
   glass(p, id, b, m, PANE);
-  const knobs = params.filter((q) => q.unit !== 'switch');
+  // A Delay has one knob for its time: a note with a clock, and seconds without. What the clock is, is in its settings.
+  const beat = clocked(m, id);
+  const note = params.find((q) => q.id === 'note');
+  const knobs = params.filter((q) => q.unit !== 'switch' && q.id !== 'note' && q.id !== 'pulses').map((q) => (beat && q.id === 'time' ? note ?? q : q));
   const top = Math.ceil(knobs.length / 2);
+  // The lower row leaves room for the name of a second jack at its left.
+  const aside = m.kind(b.kind)?.ports.some((q) => q.direction === 'in' && q.id !== 'in') ? 16 : 0;
   const first = 100 - ((top - 1) / 2) * PITCH;
   knobs.forEach((spec, i) => {
-    const x = first + (i < top ? i : i - top) * PITCH;
+    const x = first + (i < top ? i : i - top) * PITCH + (i < top ? 0 : aside);
     const y = ROWS[i < top ? 0 : 1]!;
     knob(p, id, b, spec.id, spec, x, y, SMALL, PITCH - 2);
     part(p, spec.id, p.style.labels?.[spec.id] ?? spec.title, [x, y], [x - PITCH / 2, y - 20, x + PITCH / 2, y + 35]);
@@ -659,7 +677,9 @@ function effect(p: Piece, id: string, b: Block, m: Mirror, title: string): void 
     key(p, id, b, spec, x, ROWS[1]!);
     part(p, spec.id, p.style.labels?.[spec.id] ?? spec.title, [x, ROWS[1]!], [x - PITCH / 2, ROWS[1]! - 20, x + PITCH / 2, ROWS[1]! + 35]);
   });
-  if (on) foot(p, id, b, on, 166, 232);
+  // Below a CV jack it is smaller, so that its lamp does not look like the lamp of that jack.
+  const [y, r] = p.sockets.filter((q) => q.output).length > 1 ? [237, 13] : [232, 18];
+  if (on) foot(p, id, b, on, 166, y, r);
   heading(p, id, b.name, title, 14, 236, 122, 22);
   // What kind it is, clear of the values above.
   for (const w of p.words) if (w.part === 'name' && w.y < 220) w.y = 219;

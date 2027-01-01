@@ -26,7 +26,7 @@ const is=(a,x,y)=>a[0]===x&&a[1]===y;let w;
 await S(()=>{t.view.scale=1;t.view.x=-200;t.view.y=-120;t.touch('gear','words','cables')});await p.waitForTimeout(500);
 w=await carry('l',113,313);ok('a module falls into the row below',is(w,110,290),w);
 w=await carry('v',223,278);ok('and the next one beside it, on steps of 1 HP',is(w,220,290),w);
-w=await carry('l',120,60);ok('where all is taken it goes to the nearest free place',w[1]===290&&w[0]%10===0,w);
+w=await carry('l',120,210);ok('between two rows it goes to the nearer one',w[1]===290&&w[0]%10===0,w);
 w=await carry('l',437,333,'Shift');ok('with Shift it stays where it is let go',Math.abs(w[0]-437)<2&&Math.abs(w[1]-333)<2,w);
 w=await carry('l',250,300,'Shift');ok('but covers nothing',is(w,300,300)||w[0]===300,w);
 const screen=()=>S(()=>{t.survey();const q=t.list().find(q=>q.id==='m');return q.words.find(w=>w.y>36&&w.y<72).text});

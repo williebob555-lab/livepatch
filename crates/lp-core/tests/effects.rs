@@ -1,5 +1,7 @@
 //! EQ, Compressor and Noise Gate, measured.
 
+mod bench;
+
 use lp_core::names::Names;
 use lp_core::compile::{Effects, Endpoint, compile, param_place, readings, travel};
 use lp_core::document::{apply, fit, find_param};
@@ -229,6 +231,46 @@ fn a_gate_opens_fast_holds_and_closes_gently() {
     // Closed, it does not open for something in between.
     let between = gate.play(0.1, |_| 0.008);
     assert!(between.iter().all(|s| *s < 0.001));
+}
+
+/// A noise gate that hears a beat of 0.1 s in each second, and what its gate out says.
+fn beaten(params: serde_json::Value) -> bench::Bench {
+    let clock = json!({ "kind": "pamela", "name": "Clock", "params": { "bpm": 60, "rate1": 14, "width1": 10 } });
+    bench::Bench::new(json!({ "c": clock, "x": { "kind": "noise-gate", "name": "X", "params": params } }), &["c.out1 > x.in", "x.out > out", "x.gate > out", "c.out1 > out"])
+}
+
+#[test]
+fn a_gate_says_when_it_is_open() {
+    let high = |gate: &[f32]| gate.iter().filter(|s| **s == 1.0).count();
+    // As long as the sound and the hold, from the first sample on. At a depth of 0 the sound is left alone.
+    for depth in [0.0, 60.0] {
+        let out = beaten(json!({ "threshold": -40, "hold": 0.05, "depth": depth })).play(3.0);
+        let begins = |s: &[f32]| (1000..s.len()).filter(|&i| s[i - 1] < 0.01 && s[i] >= 0.01).collect::<Vec<_>>();
+        let (gate, clock) = (begins(&out[1]), begins(&out[2]));
+        assert!(gate.len() >= 2 && gate == clock, "{gate:?} and {clock:?}");
+        assert!(out[1].iter().skip(1000).all(|s| *s == 0.0 || *s == 1.0));
+        let one = high(&out[1][gate[0] - 10..gate[1] - 10]) as f64 / bench::RATE as f64;
+        near(one, 0.15, 0.001);
+        if depth == 0.0 {
+            assert!(out[0] == out[2], "the sound is unchanged");
+        }
+    }
+    // Nothing to say without a threshold, and while it is switched off.
+    for params in [json!({}), json!({ "threshold": -40, "on": 0 })] {
+        assert_eq!(high(&beaten(params).play(2.0)[1]), 0);
+    }
+    // Opening a patch plays no note, though the sound is let through at first.
+    let quiet = json!({ "q": { "kind": "math", "name": "Q" }, "x": { "kind": "noise-gate", "name": "X", "params": { "threshold": -40, "hold": 1 } } });
+    assert_eq!(high(&bench::Bench::new(quiet, &["q.sum > x.in", "x.gate > out"]).play(0.5)[0]), 0);
+}
+
+#[test]
+fn switching_a_gate_off_shuts_its_gate_out() {
+    let blocks = json!({ "v": { "kind": "math", "name": "V", "params": { "offset": 5 } }, "x": { "kind": "noise-gate", "name": "X", "params": { "threshold": -40 } } });
+    let mut b = bench::Bench::new(blocks, &["v.sum > x.in", "x.gate > out"]);
+    assert_eq!(b.play(0.5)[0].last(), Some(&1.0));
+    b.graph.set_param("x noise-gate", 4, 0.0);
+    assert_eq!(b.play(0.5)[0].last(), Some(&0.0));
 }
 
 #[test]

@@ -102,7 +102,7 @@ function inner(c: Control): Pick<Mark, 'x' | 'y' | 'w' | 'h' | 'r'> {
 const CAP_HALF = 20;
 
 /** What swings to one side only, and so what its cable can do. All else goes 5 V to both sides. */
-const UPWARDS = new Set(['envelope out', 'midi-in gate', 'midi-in velocity', 'midi-in mod', 'keyboard gate', 'keyboard velocity', 'sequencer gate', 'sequencer clockOut', 'logic out', ...['bit1', 'bit2', 'bit4', 'bit8', 'digit', 'plus', 'minus', 'equals', 'clear'].map((port) => `keypad ${port}`)]);
+const UPWARDS = new Set(['envelope out', 'midi-in gate', 'midi-in velocity', 'midi-in mod', 'keyboard gate', 'keyboard velocity', 'sequencer gate', 'sequencer clockOut', 'logic out', 'noise-gate gate', ...['bit1', 'bit2', 'bit4', 'bit8', 'digit', 'plus', 'minus', 'equals', 'clear'].map((port) => `keypad ${port}`)]);
 function swing(m: Mirror, c: Cable): [number, number] {
   const from = c.wireless ? Object.values(m.patch.cables).find((q) => q.wireless === c.wireless && 'port' in q.from)?.from : c.from;
   if (!from || !('port' in from)) return [0, 0];

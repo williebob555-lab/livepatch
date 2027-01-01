@@ -3,6 +3,7 @@
    right now. The sums are those of the core's effects (crates/lp-core/src/blocks), so a change there belongs here too.
    A new effect gets a screen with one more entry in `SCREENS`. */
 import { rgb, type Mark, type Rgb } from '@livepatch/gear';
+import { ECHOES } from './gear.ts';
 
 export interface Box {
   x: number;
@@ -253,13 +254,18 @@ const gridOf = (box: Box, across: number[], up: number[]): Mark[] => [
 const dryGrip = (mix: number, floor: number): Grip[] =>
   mix < 50 ? [] : [{ id: 'dry', at: [0, clamp(1 - decibels(dryOf(mix)) / floor)], way: 'up', set: (_, y) => ({ mix: y <= 0 ? 100 : 100 - 50 * Math.min(1, 10 ** ((floor * (1 - y)) / 20)) }) }];
 
+/** The note that is nearest to this many beats. */
+const nearest = (beats: number) => ECHOES.reduce((best, [, b], i) => (Math.abs(b - beats) < Math.abs(ECHOES[best]![1] - beats) ? i : best), 0);
 /** Each echo is a post where it comes, as high as it is loud. */
 const delay: Draw = (read, box, color) => {
-  const [LONG, floor] = [2, -48];
-  const [time, repeats, tone, wobble, mix] = ['time', 'repeats', 'tone', 'wobble', 'mix'].map(read) as [number, number, number, number, number];
+  const floor = -48;
+  // With a clock it is a bar of four beats, and without one two seconds.
+  const beat = read('clocked') >= 0.5;
+  const LONG = beat ? 4 : 2;
+  const [seconds, repeats, tone, wobble, mix] = ['time', 'repeats', 'tone', 'wobble', 'mix'].map(read) as [number, number, number, number, number];
   const high = (gain: number) => 1 - decibels(gain) / floor;
   const wet = wetOf(mix);
-  const step = time / LONG;
+  const step = (beat ? ECHOES[Math.round(read('note'))]![1] : seconds) / LONG;
   const wide = Math.max(1.2, Math.min(5, step * box.w * 0.6));
   const marks = gridOf(box, [0.25, 0.5, 0.75], [0.25, 0.5, 0.75]);
   marks.push(...post(box, box.x + 2, high(dryOf(mix)), 4, BASE));
@@ -279,11 +285,11 @@ const delay: Draw = (read, box, color) => {
   const n = Math.min(2, 1 / step);
   const fall = decibels(repeats / 100);
   const grips: Grip[] = [
-    { id: 'time', at: [step, clamp(first)], way: 'both', set: (x, y) => ({ time: Math.max(0.01, Math.min(LONG, x * LONG)), mix: y <= 0 ? 0 : mixFor(10 ** ((floor * (1 - y)) / 20), mix) }) },
+    { id: 'time', at: [step, clamp(first)], way: 'both', set: (x, y) => ({ ...(beat ? { note: nearest(x * LONG) } : { time: Math.max(0.01, Math.min(LONG, x * LONG)) }), mix: y <= 0 ? 0 : mixFor(10 ** ((floor * (1 - y)) / 20), mix) }) },
     ...(n > 1.15 && first > 0 ? [{ id: 'repeats', at: [n * step, clamp(first - ((n - 1) * fall) / floor)] as [number, number], way: 'up' as const, set: (_: number, y: number) => ({ repeats: y <= 0 ? 0 : 100 * Math.min(1, 10 ** (((first - y) * floor) / (n - 1) / 20)) }) }] : []),
     ...dryGrip(mix, floor),
   ];
-  return { marks, grips, rings: rings(box, color, grips), scale: [{ text: '0.5 s', at: 0.25 }, { text: '1 s', at: 0.5 }, { text: '1.5 s', at: 0.75 }] };
+  return { marks, grips, rings: rings(box, color, grips), scale: beat ? [{ text: '1 beat', at: 0.25 }, { text: '2', at: 0.5 }, { text: '3', at: 0.75 }] : [{ text: '0.5 s', at: 0.25 }, { text: '1 s', at: 0.5 }, { text: '1.5 s', at: 0.75 }] };
 };
 
 /** How the room dies away. The time gets narrower to the right, so that a short one and a long one both have room. */
