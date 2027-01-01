@@ -58,7 +58,14 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
 
   const keys = (e: KeyboardEvent) => {
     const key = e.key.toLowerCase();
-    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || (key !== 'z' && key !== 'y')) return;
+    if (e.defaultPrevented || !(e.ctrlKey || e.metaKey)) return;
+    if ((key === 's' || key === 'o') && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      if (key === 's') bench.save();
+      else bench.saved();
+      return;
+    }
+    if (key !== 'z' && key !== 'y') return;
     const field = e.target as HTMLInputElement;
     // While text is typed, it is the text that is undone.
     if (field.matches?.('input:not([type=range]):not([type=color])')) return;
