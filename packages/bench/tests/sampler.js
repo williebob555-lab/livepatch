@@ -12,7 +12,7 @@ const told=()=>S(()=>{const a=Array.from(t.mirror.trace('s')??[]);return {state:
 // A place on the picture, from its upper left.
 const at=(x,y=.5)=>S(([x,y])=>{t.survey();const g=t.list().find(q=>q.id==='s'),m=g.touches,v=t.view;return [(g.x+m.x+x*m.w-v.x)*v.scale,(g.y+m.y+y*m.h-v.y)*v.scale]},[x,y]);
 const drop=(data,name,[x,y])=>S(([data,name,x,y])=>{const d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],name));const on=document.querySelector('canvas'),r=on.getBoundingClientRect(),o={bubbles:true,cancelable:true,dataTransfer:d,clientX:r.left+x,clientY:r.top+y};on.dispatchEvent(new DragEvent('dragover',o));on.dispatchEvent(new DragEvent('drop',o))},[data,name,x,y]);
-ok('a new one is empty',(await told()).state===0);
+ok('a new one is empty',await wait(()=>t.mirror.trace('s')?.[0]===0));
 const chooser=p.waitForEvent('filechooser',{timeout:3000}).catch(()=>null);await p.mouse.click(...await at(.5));ok('a click on the empty screen asks for a file',!!await chooser);
 await drop(Buffer.from('no sound').toString('base64'),'notes.txt',await at(.5));ok('what is no sound is refused in words',await wait(()=>document.body.innerText.includes('notes.txt is no sound')));
 await drop(wav(),'Four drums.wav',await at(.5));ok('a file that is dropped is on it',await wait(()=>t.mirror.trace('s')?.[0]===1),await told());
@@ -28,7 +28,7 @@ await p.mouse.dblclick(...await at(.37,.5));await p.waitForTimeout(500);cuts=(aw
 await p.mouse.dblclick(...await at(.75,.9));await p.waitForTimeout(500);cuts=(await block()).config.cuts;ok('and on a cut takes it away',cuts?.length===4&&near(cuts[3],.5,.01),cuts);
 await drag(await at(1,.1),await at(.8,.1));ok('the end goes with the hand',near(await read('end'),80,1),await read('end'));await drag(await at(0,.1),await at(.1,.1));ok('and the start',near(await read('start'),10,1),await read('start'));
 await drop(wav(),'Again.wav',await at(.5));await wait(()=>t.mirror.patch.blocks.s.config.sample.startsWith('Again'));const b=await block();ok('another file starts afresh',b.config.cuts===undefined&&b.params.end===undefined&&b.params.start===undefined&&b.params.cut===undefined&&b.params.mode===1,b);
-await undo();ok('and one undo brings the one before back',(await block()).config.sample.startsWith('Four')&&near(await read('end'),80,1)&&(await block()).config.cuts?.length===4);
+await undo();await wait(()=>t.mirror.patch.blocks.s.config.sample.startsWith('Four'));ok('and one undo brings the one before back',(await block()).config.sample.startsWith('Four')&&near(await read('end'),80,1)&&(await block()).config.cuts?.length===4,await block());
 await p.mouse.click(...await ctl('s','mode 2'));await p.waitForTimeout(400);await drag(await at(.1+.7*.25,.3),await at(.45,.3));ok('the place of a cloud goes with the hand',near(await read('position'),50,2),await read('position'));
 await p.mouse.move(...await at(.7,.5));await p.mouse.down();await p.waitForTimeout(700);v=(await told()).voices;await p.mouse.up();ok('and a press plays grains',v.length>1&&v.every(g=>g[1]<=1),v.length);
 if(process.env.SHOT)await p.screenshot({path:process.env.SHOT});

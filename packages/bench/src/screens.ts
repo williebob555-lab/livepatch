@@ -346,6 +346,187 @@ const looper: Draw = (read, box, color) => {
   return { marks, grips, rings: rings(box, color, grips), scale: [] };
 };
 
-export const SCREENS: Record<string, Draw> = { eq, compressor, 'noise-gate': gate, delay, reverb, looper };
+// ----------------------------------------------------------------- manglers
+/** A line through these places, which are from 0 to 1, from the lower left. */
+function trail(box: Box, places: [number, number][], color: Rgb, thick = 2.2): Mark[] {
+  return places.slice(1).flatMap(([t1, v1], i): Mark[] => {
+    const [t0, v0] = places[i]!;
+    if (v0 <= 0 && v1 <= 0) return [];
+    const [x0, y0, x1, y1] = [box.x + t0 * box.w, box.y + (1 - clamp(v0)) * box.h, box.x + t1 * box.w, box.y + (1 - clamp(v1)) * box.h];
+    const long = Math.hypot(x1 - x0, y1 - y0) + thick;
+    return [{ kind: 'bar', x: (x0 + x1 - long) / 2, y: (y0 + y1 - thick) / 2, w: long, h: thick, r: thick / 2, turn: Math.atan2(y1 - y0, x1 - x0), color }];
+  });
+}
+/** What an effect makes of a sound, with its share of the mix. */
+const mixed = (mix: number, dry: number, wet: number) => dry * dryOf(mix) + wet * wetOf(mix);
+
+/** Across is what goes in, up is what comes out, both from -5 to 5 volts. */
+const wavefolder: Draw = (read, box, color) => {
+  const [fold, symmetry, edges, mix] = ['fold', 'symmetry', 'edges', 'mix'].map(read) as [number, number, number, number];
+  const gain = 20 ** (fold / 100);
+  const lean = symmetry / 100;
+  const of = (u: number) => {
+    const sharp = Math.abs(((((u - 1) % 4) + 4) % 4) - 2) - 1;
+    const round = Math.sin((u * Math.PI) / 2);
+    return round + ((sharp - round) * edges) / 100;
+  };
+  // `t` from 0 to 1 is from -1 to 1 of what is turned at the first fold.
+  const out = (t: number) => 0.5 + mixed(mix, 2 * t - 1, of((2 * t - 1) * gain + lean)) / 2;
+  // Every turn has its place in the line, or a quick one would be cut off.
+  const turns: number[] = [];
+  for (let u = Math.ceil((-gain + lean - 1) / 2) * 2 + 1; u <= gain + lean; u += 2) turns.push((u - lean) / gain / 2 + 0.5);
+  const marks = picture({ box, color, across: [0.25, 0.5, 0.75], up: [0.25, 0.5, 0.75], before: (t) => t, after: out, bends: turns.filter((t) => t > 0 && t < 1) });
+  const turn = (1 - lean) / gain / 2 + 0.5;
+  const grips: Grip[] = [
+    // The first turn. The nearer it is to the middle, the more there are.
+    { id: 'fold', at: [turn, clamp(out(Math.min(1, turn)))], way: 'across', set: (x) => ({ fold: x <= 0.5 ? 100 : Math.max(0, Math.min(100, (100 * Math.log(Math.max(1e-6, 1 - lean) / (2 * x - 1))) / Math.log(20))) }) },
+    // How high the line is in the middle, where it is quiet.
+    { id: 'symmetry', at: [0.5, clamp(out(0.5))], way: 'up', zero: () => 0.5, set: (_, y) => ({ symmetry: solve((s) => mixed(Math.max(mix, 1), 0, of(s / 100)) / 2 + 0.5, y, -100, 100) }) },
+  ];
+  return { marks, grips, rings: rings(box, color, grips), scale: [{ text: '−5 V', at: 0.06 }, { text: '0', at: 0.5 }, { text: '5 V', at: 0.95 }], dot: (d) => {
+    const t = 0.5 + Math.min(0.5, 10 ** (d / 20));
+    return [t, clamp(out(t))];
+  } };
+};
+
+export const VOWELS = ['A', 'E', 'I', 'O', 'U'];
+/** As in `vowel.rs`: where the four resonances of each vowel are, and how loud. */
+const MOUTHS: [hertz: number, decibels: number][][] = [
+  [[700, 0], [1220, -3], [2600, -12], [3300, -18]],
+  [[440, 0], [1850, -6], [2500, -10], [3400, -18]],
+  [[280, 0], [2250, -8], [2900, -11], [3500, -18]],
+  [[450, 0], [800, -4], [2550, -18], [3300, -22]],
+  [[310, 0], [620, -8], [2400, -22], [3250, -26]],
+];
+const vowel: Draw = (read, box, color, rate) => {
+  const [which, throat, focus, mix] = ['vowel', 'throat', 'focus', 'mix'].map(read) as [number, number, number, number];
+  const [LOW, HIGH, floor, top] = [100, 8000, -36, 18];
+  const at = (hertz: number) => Math.log(hertz / LOW) / Math.log(HIGH / LOW);
+  const w = (hertz: number) => Math.tan(Math.PI * Math.min(hertz / rate, 0.45));
+  const first = Math.min(3, Math.floor(which));
+  const t = which - first;
+  const mouth = (up = throat): [number, number][] => MOUTHS[first]!.map(([f0, d0], n) => {
+    const [f1, d1] = MOUTHS[first + 1]![n]!;
+    return [f0 * (f1 / f0) ** t * 2 ** (up / 12), d0 + (d1 - d0) * t];
+  });
+  const narrow = (focus: number) => 2.5 * 10 ** (focus / 100);
+  /** In decibels. All of it with the dry sound beside it, as what comes out is their sum. */
+  const level = (hertz: number, f = focus, all = mouth()) => {
+    const k = 1 / narrow(f);
+    let [re, im] = [0, 0];
+    all.forEach(([peak, loud], n) => {
+      const x = w(hertz) / w(peak);
+      // A band of a state variable filter: i·k·x / (1 - x² + i·k·x).
+      const [a, b] = [1 - x * x, k * x];
+      const gain = (((n % 2 ? -1 : 1) * 10 ** (loud / 20) * 1.6) / Math.sqrt(k)) * (b / (a * a + b * b));
+      re += gain * b;
+      im += gain * a;
+    });
+    return decibels(Math.hypot(mixed(mix, 1, re), im * wetOf(mix)));
+  };
+  const up = (d: number) => (d - floor) / (top - floor);
+  const out = (t: number) => up(level(LOW * (HIGH / LOW) ** t));
+  const main = mouth()[0]![0];
+  const marks = picture({ box, color, across: [200, 500, 1000, 2000, 5000].map(at), up: [1 / 3, 2 / 3], before: () => up(0), after: out, bends: mouth().map(([f]) => at(f)).filter((t) => t > 0 && t < 1) });
+  // The letters stand below the picture, and the mark moves along them.
+  const place = (v: number) => 0.06 + 0.22 * v;
+  const grips: Grip[] = [
+    { id: 'vowel', at: [place(which), 0], way: 'across', set: (x) => {
+      const v = Math.max(0, Math.min(4, (x - 0.06) / 0.22));
+      // It rests at a letter.
+      return { vowel: Math.abs(v - Math.round(v)) < 0.07 ? Math.round(v) : v };
+    } },
+    { id: 'throat', at: [at(main), clamp(up(level(main)))], way: 'both', zero: () => -1, set: (x, y) => {
+      const throat = Math.max(-12, Math.min(12, 12 * Math.log2((LOW * (HIGH / LOW) ** x) / mouth(0)[0]![0])));
+      const all = mouth(throat);
+      return { throat, focus: solve((f) => up(level(all[0]![0], f, all)), y, 0, 100) };
+    } },
+  ];
+  return { marks, grips, rings: rings(box, color, grips), scale: VOWELS.map((text, i) => ({ text, at: place(i) })) };
+};
+
+/** Three tones of a sound, thin, and where each of them goes. Across is from 0 to 4 kHz. */
+const shifter: Draw = (read, box, color) => {
+  const [shift, fine, feedback, mix] = ['shift', 'fine', 'feedback', 'mix'].map(read) as [number, number, number, number];
+  const [WIDE, floor] = [4000, -36];
+  const high = (gain: number) => 1 - decibels(gain) / floor;
+  const marks = gridOf(box, [0.25, 0.5, 0.75], [1 / 3, 2 / 3]);
+  const by = shift + fine;
+  const again = (feedback / 100) * 0.95;
+  const wet = wetOf(mix) * Math.sqrt(1 - again ** 2);
+  const X = (hertz: number) => box.x + (hertz / WIDE) * box.w;
+  const tones: [number, number][] = [[1000, 0.5], [2000, 0.9], [3000, 0.3]];
+  // What was there, as thin as it is when nothing of it is heard.
+  for (const [hertz, loud] of tones) marks.push(...post(box, X(hertz), high(loud), 1.2, BASE), ...(mix < 100 ? post(box, X(hertz), high(loud * dryOf(mix)), 4, BASE) : []));
+  for (const [hertz, loud] of tones) {
+    for (let n = 1; n < 40; n++) {
+      const tall = high(loud * wet * again ** (n - 1));
+      // Below 0 it comes up again on the other side.
+      const to = Math.abs(hertz + n * by);
+      if (tall <= 0 || (n > 1 && Math.abs(by) < 20)) break;
+      if (to <= WIDE) marks.push(...post(box, X(to), tall, 4, color, n === 1 ? 1 : 0.45));
+    }
+  }
+  const grips: Grip[] = [
+    { id: 'shift', at: [(2000 + by) / WIDE, clamp(high(0.9 * wet))], way: 'both', set: (x, y) => ({ shift: Math.max(-2000, Math.min(2000, x * WIDE - 2000 - fine)), mix: y <= 0 ? 0 : mixFor(10 ** ((floor * (1 - y)) / 20) / 0.9 / Math.sqrt(1 - again ** 2), mix) }) },
+  ];
+  return { marks, grips, rings: rings(box, color, grips), scale: [{ text: '1 kHz', at: 0.25 }, { text: '2', at: 0.5 }, { text: '3', at: 0.75 }] };
+};
+
+/** Its teeth stand at the note and all multiples of it. */
+const comb: Draw = (read, box, color, rate) => {
+  const [tune, ring, tone, mix] = ['tune', 'ring', 'tone', 'mix'].map(read) as [number, number, number, number];
+  const [floor, top] = [-24, 30];
+  const up = (d: number) => (d - floor) / (top - floor);
+  const around = (r: number) => Math.sign(r) * (1 - (1 - Math.abs(r) / 100) ** 2) * 0.998;
+  const dulled = (hertz: number) => {
+    const d = 1 - Math.exp((-2 * Math.PI * tone) / rate);
+    const w = (2 * Math.PI * Math.min(hertz, rate / 2)) / rate;
+    return d / Math.hypot(1 - (1 - d) * Math.cos(w), (1 - d) * Math.sin(w));
+  };
+  /** How loud it is where the echo comes back with the sound (1), or against it (-1). */
+  const level = (hertz: number, turn: number, r = ring) => {
+    const fb = around(r);
+    const g = fb * dulled(hertz);
+    // `turn` is the cosine between the two.
+    const size = (1 - fb * fb) ** 0.22;
+    const [a, b] = [1 - g * turn, g * Math.sqrt(Math.max(0, 1 - turn * turn))];
+    const over = a * a + b * b;
+    return decibels(Math.hypot(mixed(mix, 1, (size * a) / over), ((size * b) / over) * wetOf(mix)));
+  };
+  const hertz = (t: number) => LOWEST * (HIGHEST / LOWEST) ** t;
+  const marks = gridOf(box, [100, 1000, 10_000].map(along), [up(0)].map((v) => 1 - v));
+  // As long as the teeth stand apart they are drawn one by one, and then as one piece from their feet to their heads.
+  const apart = (n: number) => (along((n + 1) * tune) - along(n * tune)) * box.w;
+  let last = 1;
+  while (last < 60 && apart(last) > 7) last++;
+  const places: [number, number][] = [];
+  const end = Math.min(1, along((last + 0.5) * tune));
+  for (let i = 0; i <= Math.ceil(along(tune / 2) * box.w / 4); i++) {
+    const f = hertz((i * 4) / box.w);
+    if (f < tune / 2) places.push([along(f), up(level(f, Math.cos((2 * Math.PI * f) / tune)))]);
+  }
+  const fine = [0, 0.15, 0.27, 0.36, 0.42, 0.46, 0.5, 0.54, 0.58, 0.64, 0.73, 0.85];
+  for (let n = 1; n <= last; n++) for (const part of fine) {
+    const f = (n - 0.5 + part) * tune;
+    places.push([along(f), up(level(f, Math.cos(2 * Math.PI * (n - 0.5 + part))))]);
+  }
+  marks.push(...trail(box, places.filter(([t]) => t >= 0 && t <= end), color, 1.8));
+  for (let x = end * box.w + 2.5; x < box.w; x += 3.4) {
+    const f = hertz(x / box.w);
+    const [a, b] = [clamp(up(level(f, 1))), clamp(up(level(f, -1)))];
+    const tall = Math.max(1.4, Math.abs(a - b) * box.h);
+    marks.push({ kind: 'bar', x: box.x + x - 0.8, y: box.y + (1 - Math.max(a, b)) * box.h, w: 1.6, h: tall, r: 0.8, color, alpha: 0.75 });
+  }
+  const grips: Grip[] = [
+    { id: 'tune', at: [along(tune), clamp(up(level(tune, 1)))], way: 'both', zero: () => up(0), set: (x, y) => {
+      const to = Math.max(20, Math.min(4000, hertz(x)));
+      return { tune: to, ring: solve((r) => up(level(to, 1, r)), y, -100, mix > 0 ? 100 : ring) };
+    } },
+  ];
+  return { marks, grips, rings: rings(box, color, grips), scale: [{ text: '100', at: along(100) }, { text: '1k', at: along(1000) }, { text: '10k', at: along(10_000) }] };
+};
+
+export const SCREENS: Record<string, Draw> = { eq, compressor, 'noise-gate': gate, delay, reverb, looper, wavefolder, vowel, shifter, comb };
 /** The picture of an effect, grey while it is switched off. */
 export const screenOf = (kind: string, read: Read, box: Box, color: Rgb, rate = 96_000): Screen | undefined => SCREENS[kind]?.(read, box, read('on') >= 0.5 ? color : OFF, rate);
