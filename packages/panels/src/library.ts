@@ -1,6 +1,6 @@
 /* The library: every block, to be dragged or clicked onto the bench. Laid out, searched and carried as LiveBench's parts
    (packages/workspace/src/panels/parts-panel.tsx and src/search.ts). */
-import { BODIES, el, fresh, KINDS, knows, piece, type Bench, type Mirror } from '@livepatch/bench';
+import { BODIES, el, fresh, KINDS, knows, piece, PRESETS, type Bench, type Mirror, type Preset } from '@livepatch/bench';
 import { Paint, Stage } from '@livepatch/gear';
 import { icon, tip } from './parts.ts';
 
@@ -16,6 +16,11 @@ interface Found {
   title: string;
   about: string;
   group: string;
+  /** Other words to find it by. */
+  also: string[];
+  picture: string;
+  /** A whole patch, which opens in a tab of its own. */
+  preset?: Preset;
 }
 
 export class Library {
@@ -39,7 +44,7 @@ export class Library {
     this.input.oninput = () => this.show();
     this.input.onkeydown = (e) => {
       const first = this.found()[0];
-      if (e.key === 'Enter' && first) bench.add(first.id);
+      if (e.key === 'Enter' && first) this.take(first);
       if (e.key === 'Escape') {
         this.input.value = '';
         this.show();
@@ -66,13 +71,27 @@ export class Library {
   }
   private all(): Found[] {
     const known = new Set(this.kinds.split(','));
-    return Object.entries(KINDS).flatMap(([id, { title, about, group }]) => (known.has(id) ? [{ id, title, about, group }] : []));
+    const blocks = Object.entries(KINDS).flatMap(([id, { title, about, group, also }]) => (known.has(id) ? [{ id, title, about, group, picture: id, also: [...also.split(' '), ...(BODIES[id] ?? []).flatMap(({ title }) => title.toLowerCase().split(' ')), group] }] : []));
+    const patches = PRESETS.filter(({ preset }) => Object.values(preset.blocks).every(({ kind }) => known.has(kind)));
+    return [...blocks, ...patches.map(({ id, title, about, also, shows, preset }) => ({ id: `preset ${id}`, title, about, group: 'Patches', picture: shows, also: also.split(' '), preset }))];
+  }
+  private opening = false;
+  /** Puts a block on the bench, or opens a patch beside what is there. */
+  private async take({ id, title, preset }: Found): Promise<void> {
+    if (!preset) return this.bench.add(id);
+    if (this.opening) return;
+    this.opening = true;
+    try {
+      await this.bench.openTab(title, preset);
+    } finally {
+      this.opening = false;
+    }
   }
   /** What fits the words, the best first. */
   private found(): Found[] {
     const words = this.input.value.toLowerCase().split(/\s+/).filter(Boolean);
     return this.all()
-      .map((block) => ({ block, score: match(words, block.title, [...KINDS[block.id]!.also.split(' '), ...(BODIES[block.id] ?? []).flatMap(({ title }) => title.toLowerCase().split(' ')), block.group], block.about) }))
+      .map((block) => ({ block, score: match(words, block.title, block.also, block.about) }))
       .filter(({ score }) => score > 0)
       .sort((a, b) => b.score - a.score)
       .map(({ block }) => block);
@@ -117,11 +136,16 @@ export class Library {
     for (const tab of tabs) tab.toggleAttribute('aria-current', tab === passed[passed.length - 1]);
   }
 
-  private tile({ id, title, about }: Found): HTMLElement {
-    const picture = el('img', { src: this.pictures.get(id) ?? '', alt: '', draggable: false });
+  private tile(found: Found): HTMLElement {
+    const { id, title, about } = found;
+    const picture = el('img', { src: this.pictures.get(found.picture) ?? '', alt: '', draggable: false });
     const tile = el('button', { type: 'button', className: 'pn-tile' }, picture, el('span', { textContent: title }));
     tile.dataset['kind'] = id;
     tip(tile, title, about);
+    if (found.preset) {
+      tile.onclick = () => void this.take(found);
+      return tile;
+    }
     tile.onpointerdown = (e) => {
       if (e.button !== 0) return;
       // In a window of its own, the system carries it to the bench.

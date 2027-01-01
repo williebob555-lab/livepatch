@@ -34,6 +34,7 @@ export { BODIES } from './bodies.ts';
 export { fresh } from './blocks.ts';
 export { el } from './chrome.ts';
 export type { Preset } from './workspaces.ts';
+export { PRESETS } from './presets.ts';
 export { onRack, setRack } from './rack.ts';
 export { condition, Mirror } from './core.ts';
 export { load } from './fonts.ts';
