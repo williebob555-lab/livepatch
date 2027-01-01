@@ -200,12 +200,12 @@ const PICTURES = [needle, strobe, bars, ring, history];
 
 // ------------------------------------------------------------------ the screen
 /** The note stands on the left, and the picture has the rest. */
-function split({ w, h }: Box): { says: Box; shows: Box } {
+export function split({ w, h }: Box): { says: Box; shows: Box } {
   const wide = Math.round(w * 0.37);
   return { says: { x: 0, y: 0, w: wide, h }, shows: { x: wide + 4, y: 0, w: w - wide - 4, h } };
 }
 /** As on a piece, but from the corner of the screen. */
-type Print = Omit<Word, 'part' | 'names'>;
+export type Print = Omit<Word, 'part' | 'names'>;
 export interface Picture {
   marks: Mark[];
   words: Print[];

@@ -9,10 +9,13 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-/// Apps open the microphone for a moment to see what is there.
-const START: Duration = Duration::from_secs(1);
-/// A call that reconnects, or moves to another channel, goes on.
-const END: Duration = Duration::from_secs(5);
+/// Browsers and other apps open the microphone for a moment to see what is there.
+/// What Discord has for calls it opens only for one, so that counts at once.
+const START: Duration = Duration::from_millis(500);
+const AT_ONCE: &str = "discord";
+/// A call that closes and opens its streams in between goes on. Everybody waits for
+/// this after every call, so it is short. A longer gap costs one glide there and back.
+const END: Duration = Duration::from_secs(1);
 
 /// Where the mixer comes from while a call lasts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,7 +71,8 @@ impl Calls {
             if talking.contains(app) == line.on {
                 line.due = None;
             } else {
-                line.due.get_or_insert(now + if line.on { END } else { START });
+                let wait = if line.on { END } else if app == AT_ONCE { Duration::ZERO } else { START };
+                line.due.get_or_insert(now + wait);
             }
         }
         self.lines.retain(|_, line| line.on || line.due.is_some());
@@ -81,6 +85,11 @@ impl Calls {
 
     pub fn next(&self) -> Option<Instant> {
         self.lines.values().filter_map(|line| line.due).min()
+    }
+
+    /// The apps whose call counts now.
+    pub fn on(&self) -> Vec<String> {
+        self.lines.iter().filter(|(_, line)| line.on).map(|(app, _)| app.clone()).collect()
     }
 
     /// The apps whose call has ended and those whose call has started.
@@ -102,24 +111,27 @@ mod tests {
 
     #[test]
     fn short_ones_do_not_count() {
-        let (none, discord) = (BTreeSet::new(), BTreeSet::from(["discord".to_string()]));
+        let set = |app: &str| BTreeSet::from([app.to_string()]);
+        let none = BTreeSet::new();
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
         let mut calls = Calls::default();
-        calls.hear(&discord, at(0));
-        calls.hear(&none, at(500));
+        calls.hear(&set("firefox"), at(0));
+        calls.hear(&none, at(300));
         assert_eq!((calls.next(), calls.turned(at(9000))), (None, (vec![], vec![])), "only looked at the microphone");
-        calls.hear(&discord, at(10_000));
-        calls.hear(&discord, at(10_900));
-        assert_eq!(calls.turned(at(11_000)), (vec![], vec!["discord".into()]));
-        calls.hear(&none, at(20_000));
-        calls.hear(&discord, at(23_000));
-        assert_eq!(calls.turned(at(30_000)), (vec![], vec![]), "it has reconnected");
+        calls.hear(&set("firefox"), at(10_000));
+        assert_eq!(calls.turned(at(10_500)), (vec![], vec!["firefox".into()]));
+        calls.hear(&set("discord"), at(20_000));
+        assert_eq!(calls.turned(at(20_000)).1, ["discord"], "Discord at once");
+        assert_eq!(calls.turned(at(21_000)).0, ["firefox"]);
+        calls.hear(&none, at(30_000));
+        calls.hear(&set("discord"), at(30_900));
+        assert_eq!(calls.turned(at(32_000)), (vec![], vec![]), "a short gap");
         calls.hear(&none, at(40_000));
         calls.deaf();
         assert_eq!(calls.next(), None, "without PipeWire");
         calls.hear(&none, at(50_000));
-        assert_eq!(calls.turned(at(54_900)), (vec![], vec![]));
-        assert_eq!(calls.turned(at(55_000)), (vec!["discord".into()], vec![]));
+        assert_eq!(calls.turned(at(50_900)), (vec![], vec![]));
+        assert_eq!(calls.turned(at(51_000)), (vec!["discord".into()], vec![]));
     }
 }

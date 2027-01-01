@@ -15,7 +15,7 @@ fs.writeFileSync(FILE,'');ok('a call is seen',await soon(async()=>await p.locato
 if(process.env.SHOT)await p.screenshot({path:process.env.SHOT});
 // A scene picked on the mixer, which is an edit of the window, and a fader after it.
 await p.waitForTimeout(400);await p.mouse.click(...await q.ctl('m','scene 3'));ok('another scene by hand',await soon(async()=>await level()===-5));await S(k=>t.mirror.edit([{edit:'setParam',id:'m',param:k,value:-7}]),L);
-fs.rmSync(FILE);await p.waitForTimeout(6500);ok('stays after the call',await level()===-7,await level());
+fs.rmSync(FILE);await p.waitForTimeout(2500);ok('stays after the call',await level()===-7,await level());
 await p.selectOption('[aria-label="Scene after a call in Discord"]','');ok('as it was before',await soon(async()=>(await rule())[0].then===undefined));
 fs.writeFileSync(FILE,'');await soon(async()=>await level()===-30);fs.rmSync(FILE);ok('goes back to that',await soon(async()=>await level()===-7),await level());
 await p.click('text=Add another app');ok('another app',await soon(async()=>(await rule()).length===2&&(await rule())[1].app==='firefox'));
