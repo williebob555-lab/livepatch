@@ -201,8 +201,8 @@ impl Simulation {
         // every buffer has that many samples.
         let meter = unsafe {
             let engine = &mut *sound.0.get();
+            Self::play(controls, engine);
             engine.renderer.process(Self::FRAMES, 48_000, &inputs, &outputs);
-            Self::play(controls, &mut engine.ringer);
             &engine.meter
         };
         let load = started.elapsed().as_secs_f32() / Self::EVERY.as_secs_f32();
@@ -213,12 +213,17 @@ impl Simulation {
 
     /// For tests: what the made-up controller sends is in the file that
     /// `LIVEPATCH_SIMULATE_MIDI` names, three bytes for each message. It is taken away then.
-    fn play(controls: &[String], ringer: &mut Ringer) {
+    fn play(controls: &[String], Engine { renderer, ringer, .. }: &mut Engine) {
         let Some(file) = std::env::var_os("LIVEPATCH_SIMULATE_MIDI") else { return };
-        let Some(place) = controls.iter().position(|id| *id == Self::keyboards()[0].id) else { return };
         let Ok(bytes) = std::fs::read(&file) else { return };
         let _ = std::fs::remove_file(&file);
-        bytes.as_chunks().0.iter().for_each(|&message| ringer.arrives(place, message));
+        let place = controls.iter().position(|id| *id == Self::keyboards()[0].id);
+        for &bytes in bytes.as_chunks().0 {
+            if let Some(place) = place {
+                ringer.arrives(place, bytes);
+            }
+            (0..KEYBOARD_PORTS).for_each(|port| _ = renderer.midi_arrives(port, Midi { at: 0, bytes }));
+        }
         ringer.ring();
     }
 

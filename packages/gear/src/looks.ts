@@ -46,6 +46,7 @@ export const LOOKS = {
   blue: { body: '#1488d8', metal: true, ink: WHITE, soft: rgb('#cfe6ff'), knob: 'black', cable: rgb('#4aa8ff') },
   // Panels of synth modules.
   teal: { body: '#0d8f8a', metal: true, ink: WHITE, soft: rgb('#c4f3ee'), knob: 'black', cable: rgb('#2fd6cb') },
+  coral: { body: '#f4553f', metal: true, ink: WHITE, soft: rgb('#ffe0d6'), knob: 'black', cable: rgb('#5fe0ff') },
   yellow: { body: '#eab308', metal: false, ink: DARK, soft: rgb('#4b3b06'), knob: 'black', cable: rgb('#ffd02e') },
   indigo: { body: '#3f46cf', metal: true, ink: WHITE, soft: rgb('#d5d8ff'), knob: 'black', cable: rgb('#8088ff') },
   magenta: { body: '#c22274', metal: true, ink: WHITE, soft: rgb('#ffd3e8'), knob: 'black', cable: rgb('#ff5fab') },

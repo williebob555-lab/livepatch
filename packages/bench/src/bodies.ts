@@ -8,6 +8,7 @@ import { fitted, foot, glass, gripsOf, heading, key, KINDS, knob, lookOf, part, 
 import { buildKeypad } from './logic.ts';
 import { buildKeyboard } from './piano.ts';
 import { buildChance, buildCurves, buildDice, buildQuantizer, buildXy } from './modulation.ts';
+import { buildPoly } from './midi.ts';
 import { buildParametric } from './parametric.ts';
 import { rings, type Box } from './screens.ts';
 import { buildSampler } from './sampler.ts';
@@ -50,7 +51,7 @@ const FLOORS: Record<string, Floor> = {
   gain: { w: 140, h: 160, knobs: [['gain', 70, 48, 25]], jacks: [['in', 60], ['out', 60]], switch: [112, 132, 15], name: [12, 134, 78, 22] },
   // Each input has its knob in the same line.
   mix: { w: 160, h: 280, knobs: [['level1', 80, 34, 17], ['level2', 80, 114, 17], ['level3', 80, 194, 17]], jacks: [['in1', 40], ['in2', 120], ['in3', 200], ['out', 120]], name: [14, 256, 132, 24] },
-  'midi-in': { w: 200, h: 260, screen: screen(200, 46), knobs: [['glide', 88, 130, 24]], jacks: [['midi', 140], ['pitch', 100], ['gate', 140], ['velocity', 180], ['mod', 220]], most: 46, name: [14, 234, 125, 24] },
+  'midi-in': { w: 200, h: 260, screen: screen(200, 46), knobs: [['glide', 88, 130, 24]], jacks: [['midi', 140], ['notes', 80], ['pitch', 120], ['gate', 160], ['velocity', 200], ['mod', 240]], most: 46, name: [14, 234, 118, 24] },
   oscillator: {
     w: 280, h: 280, screen: screen(280, 60), most: 36, wide: 44,
     knobs: [['frequency', 96, 134, 23], ['fine', 158, 106, 12], ['width', 204, 106, 12], ['fmAmount', 158, 172, 12], ['pwmAmount', 204, 172, 12]],
@@ -192,5 +193,6 @@ export const BODIES: Record<string, Body[]> = {
   keypad: [module((...all) => buildKeypad(...all)), pedal((...all) => buildKeypad(...all, true))],
   sampler: [module((...all) => buildSampler(...all)), pedal((...all) => buildSampler(...all, true))],
   ...Object.fromEntries(Object.entries({ curves: buildCurves, chance: buildChance, dice: buildDice, quantizer: buildQuantizer, xy: buildXy }).map(([kind, build]) => [kind, [module((...all) => build(...all)), pedal((...all) => build(...all, true))]])),
+  poly: [module((...all) => buildPoly(...all)), pedal((...all) => buildPoly(...all, true))],
   sequencer: [module((...all) => buildSequencer(...all)), pedal((...all) => buildSequencer(...all, true))],
 };

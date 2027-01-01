@@ -24,6 +24,9 @@ function waysOf(m: Mirror, id: string, b: Block): Through[] {
   const out = ports.find((q) => q.direction === 'out' && MAIN_OUT.includes(q.id));
   // What adds up several has a way from each of them.
   for (const q of ports) if (out && q.direction === 'in' && MAIN.test(q.id) && q.signal === out.signal) ways.push({ in: q.id, out: out.id, signal: q.signal });
+  // MIDI has one way through: what comes in, and what the block makes of it.
+  const midi = (direction: 'in' | 'out') => ports.find((q) => q.signal === 'midi' && q.direction === direction)?.id;
+  ways.push({ in: midi('in'), out: midi('out'), signal: 'midi' });
   // The jacks of a custom block are the portals in it.
   const portals = portalsOf(m, id).sort(([a], [c]) => (a < c ? -1 : 1));
   for (const signal of ['audio', 'cv'] as const) {
