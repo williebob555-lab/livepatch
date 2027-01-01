@@ -38,6 +38,8 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
   ];
 
   const step = (back: boolean) => bench.step(back);
+  const tilt = iconButton('tilt', 'Tilt the view (T)', () => bench.tilt());
+  tilt.ariaPressed = 'false';
   const status = el('div', { className: 'pn-condition', role: 'status' });
   const toggles = panels.slice(1).map(({ id, title }) => {
     const button = el('button', { type: 'button', className: 'pn-toggle', textContent: title });
@@ -48,7 +50,7 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
   update.onclick = () => dock.show('settings');
   const stopUpdate = watchUpdate(({ state }) => (update.hidden = state !== 'ready'));
   const bar = el('header', { className: 'pn-bar' },
-    el('div', {}, el('span', { className: 'pn-brand', textContent: 'LivePatch' }), iconButton('undo', 'Undo (Ctrl+Z)', () => step(true)), iconButton('redo', 'Redo (Ctrl+Shift+Z)', () => step(false)), iconButton('all', 'Show all (F)', () => bench.fit())),
+    el('div', {}, el('span', { className: 'pn-brand', textContent: 'LivePatch' }), iconButton('undo', 'Undo (Ctrl+Z)', () => step(true)), iconButton('redo', 'Redo (Ctrl+Shift+Z)', () => step(false)), iconButton('all', 'Show all (F)', () => bench.fit()), tilt),
     status,
     el('div', {}, update, ...toggles.map(({ button }) => button)),
   );
@@ -91,6 +93,7 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
   };
   const stop = bench.on((what) => {
     if (what === 'status' || what === 'patch') tell();
+    if (what === 'tilt') tilt.ariaPressed = String(bench.tilted);
   });
   return {
     bench,
