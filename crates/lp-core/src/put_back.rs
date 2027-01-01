@@ -5,10 +5,11 @@
 //! after the next login. `livepatch-core --put-back` goes by these notes. systemd
 //! runs it whenever the core is gone, also after a crash.
 
-use crate::{audio, cards};
+use crate::volume::Home;
+use crate::{audio, cards, files};
 use std::path::PathBuf;
 use std::process::Command;
-use std::{env, fs};
+use std::fs;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Note {
@@ -16,6 +17,8 @@ pub enum Note {
     Clock,
     /// Apps were kept from seeing devices that are not ours.
     Hidden,
+    /// One of our devices stands in for the default output that somebody picked.
+    Home,
     /// A card was unplugged while it was ours. The session manager does not
     /// notice that, and thinks that the card is a second one when it returns. It
     /// would call it so (`usb-MOTU_828.2`), and apps would not find it again.
@@ -24,10 +27,10 @@ pub enum Note {
 
 impl Note {
     fn path(self) -> Option<PathBuf> {
-        let folder = PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join("livepatch");
-        Some(folder.join(match self {
+        Some(files::runtime()?.join(match self {
             Self::Clock => "put-back-clock",
             Self::Hidden => "put-back-hidden",
+            Self::Home => "put-back-home",
             Self::Unplugged => "put-back-cards",
         }))
     }
@@ -60,6 +63,14 @@ pub fn put_back() {
     if Note::Hidden.is_there() {
         audio::show_all();
         Note::Hidden.remove();
+    }
+    if Note::Home.is_there() {
+        if let Some(home) = files::state().and_then(|folder| files::load::<Home>(&folder.join("home.json")))
+            && home.is_away()
+        {
+            audio::put_home(&home);
+        }
+        Note::Home.remove();
     }
     if Note::Unplugged.is_there() {
         // It then looks at all cards anew. Sound that plays goes on afterwards.

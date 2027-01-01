@@ -17,6 +17,7 @@ use crate::files;
 use crate::controls::{self, Controls};
 use crate::{samples, saved, scenes};
 use crate::tray::{self, Tray};
+use crate::volume::{self, Home, Sounds, Volume};
 use lp_graph::{Graph, GraphError};
 use lp_protocol::*;
 use pipewire::main_loop::MainLoopRc;
@@ -112,6 +113,10 @@ pub struct Service {
     unsaved: Option<String>,
     /// The system's own default devices, for when ours take their place.
     real: [String; 2],
+    /// Who gets the volume keys.
+    volume: Volume,
+    home: Home,
+    listen: Due,
     stop_metering: Due,
     keyboards: Vec<Keyboard>,
     /// Keys of keyboards on the bench that are down, with the window that holds them.
@@ -197,6 +202,9 @@ impl Service {
             tray,
             show_scenes: Due::default(),
             stop_metering: Due::default(),
+            volume: Volume::default(),
+            home: Home::default(),
+            listen: Due::default(),
         };
         service.read_files();
         if let Some(folder) = service.folder.clone() {
@@ -239,13 +247,16 @@ impl Service {
             self.write_files();
             self.look();
         }
+        if self.listen.take() {
+            self.follow_sound();
+        }
         self.follow_calls();
         if self.show_scenes.take()
             && let Some(tray) = &mut self.tray
         {
             tray.show(scenes::mixers(&self.patch, &self.kinds, &self.recalled));
         }
-        let all = [&self.connect, &self.poll, &self.settle, &self.stop_metering, &self.save, &self.show_scenes];
+        let all = [&self.connect, &self.poll, &self.settle, &self.stop_metering, &self.save, &self.show_scenes, &self.listen];
         all.into_iter().filter_map(|due| due.0).chain(self.calls.next()).min()
     }
 
@@ -584,6 +595,41 @@ impl Service {
         self.keys.iter().map(shortcut).collect()
     }
 
+    // ---- the volume keys -----------------------------------------------------
+
+    /// Makes the Audio In that plays the system's default output.
+    fn follow_sound(&mut self) {
+        let Some(audio) = &mut self.audio else { return };
+        if audio.is_asking() {
+            return self.listen.within(volume::EVERY);
+        }
+        let on = self.settings.follow_sound;
+        self.meter.listen(on);
+        let mut sounds: BTreeMap<String, Sounds> = BTreeMap::new();
+        for place in self.places.values().filter(|_| on) {
+            let heard = self.meter.take_heard(place.first..place.first + place.endpoint.channels());
+            if let Some((node, sound)) = audio.sounds(&place.endpoint, heard) {
+                sounds.insert(node, sound);
+            }
+        }
+        if audio.take_picked() {
+            self.volume.picked(Instant::now());
+        }
+        let shown = &audio.home().shown;
+        if !shown.is_empty() && !sounds.contains_key(shown) {
+            audio.go_home();
+        } else if let Some(next) = self.volume.hear(&sounds, audio.output(), Instant::now()) {
+            audio.show(&next);
+        }
+        if *audio.home() != self.home {
+            self.home = audio.home().clone();
+            self.save.within(Duration::ZERO);
+        }
+        if on && self.running {
+            self.listen.within(volume::EVERY);
+        }
+    }
+
     // ---- calls ---------------------------------------------------------------
 
     fn heard(&mut self, programs: Vec<Program>) {
@@ -889,6 +935,7 @@ impl Service {
             self.settle.within(ARRIVAL);
         }
         self.settings = settings.clone();
+        self.listen.within(Duration::ZERO);
         self.save.within(Duration::from_secs(1));
         self.broadcast(Event::Settings { settings });
         Ok(Answer::Done)
@@ -908,7 +955,7 @@ impl Service {
             }
             return;
         }
-        match Audio::connect(&self.main, self.sound.clone(), self.settings.clone(), self.real.clone(), self.found.lines.clone(), self.tell.clone()) {
+        match Audio::connect(&self.main, self.sound.clone(), self.settings.clone(), self.real.clone(), self.found.lines.clone(), self.home.clone(), self.tell.clone()) {
             Ok(audio) => {
                 self.audio = Some(audio);
                 self.want_audio();
@@ -941,6 +988,7 @@ impl Service {
             audio::Event::Running(running) => {
                 self.running = *running;
                 self.poll.within(FADE_POLL);
+                self.listen.within(Duration::ZERO);
             }
             audio::Event::Cards(found) => self.found(found.clone()),
             _ => {}
@@ -980,6 +1028,7 @@ impl Service {
             direct: place.direct.clone(),
         };
         let wants = self.places.values().chain(self.leaving.values()).map(want).collect();
+        self.listen.within(Duration::ZERO);
         if let Err(error) = audio.want(wants, self.compiled.keyboards.clone(), controls, awake) {
             self.lost_audio(&error.to_string());
         }
@@ -1106,6 +1155,7 @@ impl Service {
             self.settings = if possible(&settings) { settings } else { Settings::default() };
         }
         self.real = files::load(&folder.join("defaults.json")).unwrap_or_default();
+        self.home = files::load(&folder.join("home.json")).unwrap_or_default();
         let names = files::load(&folder.join("names.json")).unwrap_or_default();
         self.calls = Calls::with(files::load(&folder.join("calls.json")).unwrap_or_default());
         let path = folder.join("patch.json");
@@ -1133,7 +1183,8 @@ impl Service {
         let patch = files::save(&folder.join("patch.json"), &self.patch);
         let result = patch.and_then(|()| files::save(&folder.join("settings.json"), &self.settings))
             .and_then(|()| files::save(&folder.join("names.json"), &self.names))
-            .and_then(|()| files::save(&folder.join("defaults.json"), &self.real));
+            .and_then(|()| files::save(&folder.join("defaults.json"), &self.real))
+            .and_then(|()| files::save(&folder.join("home.json"), &self.home));
         let why = result.err().map(|error| format!("The patch could not be saved in {}: {error}", folder.display()));
         if let Some(why) = &why {
             if self.unsaved.is_none() {
