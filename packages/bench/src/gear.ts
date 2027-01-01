@@ -13,6 +13,7 @@ import { bodyOf } from './bodies.ts';
 import { SLOPES, TYPES, type Screen as Curve } from './parametric.ts';
 import { buildClouds, buildMaths, buildPamela, buildPlaits, buildRipples, buildSto, GOALS, MODELS, plaitsSettings, RATES, SCALES, WAVES } from './eurorack.ts';
 import { GATES } from './logic.ts';
+import { ANY, ROOTS, type Scene } from './modulation.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { keyboardSettings } from './synth.ts';
 import { VIEWS, type Picture } from './tuner.ts';
@@ -60,6 +61,11 @@ export const KINDS: Record<string, Kind> = {
   noise: { title: 'Noise', about: 'White, pink and red', look: 'light', group: 'Synth', also: 'hiss wind random sound source brown' },
   'sample-hold': { title: 'Sample & Hold', about: 'Keeps a value until the next trigger', look: 'green', group: 'Synth', also: 's&h random steps trigger glide slew cv' },
   math: { title: 'Math', about: 'Adds, inverts, offsets and multiplies', look: 'blue', group: 'Synth', also: 'sum invert offset multiply ring modulator attenuverter voltage cv' },
+  curves: { title: 'Curves', about: 'An LFO or envelope that you draw', look: 'rose', group: 'Synth', also: 'draw hand lfo envelope shape function wavetable automation loop clock sync modulation eg cv pedal eurorack module' },
+  chance: { title: 'Chance', about: 'Lets some gates through, and not others', look: 'plum', group: 'Synth', also: 'random probability coin toss bernoulli gate trigger skip generative cv pedal eurorack module' },
+  dice: { title: 'Dice', about: 'Another value at each trigger, or nearly the same again', look: 'red', group: 'Synth', also: 'random value roll generative turing machine loop sequence sample hold cv pedal eurorack module' },
+  quantizer: { title: 'Quantizer', about: 'Brings any CV to the notes of a scale', look: 'mint', group: 'Synth', also: 'pitch quantize scale key root chord major minor pentatonic note tune generative 1v/oct cv pedal eurorack module' },
+  xy: { title: 'XY Pad', about: 'One dot that blends up to eight sources', look: 'petrol', group: 'Synth', also: 'vector joystick morph crossfade fade blend pad mixer touch kaoss two cv modulation pedal eurorack module' },
   follower: { title: 'Follower', about: 'How loud a sound is, as CV', look: 'green', group: 'Synth', also: 'envelope follower detector level loudness sidechain duck gate trigger cv app music' },
   beat: { title: 'Beat', about: 'Hears the beat of a song, and gives a clock', look: 'crimson', group: 'Synth', also: 'bpm tempo beat detector tracker clock sync music song cv trigger' },
   maths: { title: 'Maths', about: 'After Make Noise: two slopes, and sums', look: 'maths', group: 'Eurorack', also: 'make noise function generator envelope slew lfo attenuverter mixer math or sum eor eoc module modular', build: (...all) => buildMaths(...all) },
@@ -191,7 +197,7 @@ export interface Piece extends Gear {
   wave?: Box & { part: string; block: string; from: number; to: number; color: Rgb };
   /** A picture that goes on by itself, from what the core tells of this block (`Trace`), with lettering. What it draws counts
       from the corner of its box. `past` is from the call before, `time` is in seconds, and `sample` is for a picture of the block. */
-  moving?: Box & { part: string; block: string; sample: number[]; draw(told: Iterable<number> | undefined, time: number, past: unknown): Picture | Curve };
+  moving?: Box & { part: string; block: string; sample: number[]; draw(told: Iterable<number> | undefined, time: number, past: unknown): Picture | Curve | Scene };
   /** The places on its screens that a hand can take. */
   grips?: Hold[];
   /** A place where a double click puts something new, from 0 to 1 from the lower left. It is null when there is no room, and `none` says so. */
@@ -211,6 +217,9 @@ export interface Hold extends Box {
   now(): Edit[];
   /** A hand took it. */
   pick?(): void;
+  /** It can be taken anywhere on its picture, and goes to the hand at once. `path` is all that the hand did since then, from 0
+      to 1 from the lower left, and `straight` asks for a line from its first place to the last. Always the same parameters. */
+  draws?(path: [number, number][], straight: boolean): Edit[];
   /** What a double click does, instead of going back to the usual values. */
   twice?(): Edit[];
   /** What the wheel does over it, in notches. Without this it zooms, as everywhere. */
@@ -316,7 +325,11 @@ export function say(p: Param, value: number): string {
       if (p.id === 'view') return VIEWS[Math.round(value)] ?? '';
       if (p.id === 'tolerance') return `±${value.toFixed(1)} ct`;
       if (p.id === 'transpose') return `${Math.round(value) > 0 ? '+' : ''}${Math.round(value) || 0} st`;
-      if (p.id === 'steps') return String(Math.round(value));
+      if (p.id === 'steps' || p.id === 'loop') return String(Math.round(value));
+      if (p.id === 'length') return Math.round(value) === 1 ? '1 tick' : `${Math.round(value)} ticks`;
+      if (p.id === 'sides') return Math.round(value) >= ANY ? 'Any' : String(Math.round(value));
+      if (p.id === 'root') return ROOTS[Math.round(value) % 12]!;
+      if (/^(x|y|low|high|point\d+)$/.test(p.id)) return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
       if (p.id === 'offset') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
       if (/^note\d+$/.test(p.id)) return noteName(value);
       if (p.id === 'octave') return `${Math.round(value) > 0 ? '+' : ''}${Math.round(value) || 0}`;

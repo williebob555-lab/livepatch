@@ -1,7 +1,10 @@
 //! The blocks that do something with sound. Every range, default and fixed
 //! value of a block is at the top of its file.
 
+pub mod chance;
 pub mod compressor;
+pub mod curves;
+pub mod dice;
 pub mod display;
 pub mod delay;
 pub mod envelope;
@@ -22,11 +25,13 @@ pub mod modular;
 pub mod noise;
 pub mod oscillator;
 pub mod parametric;
+pub mod quantizer;
 pub mod reverb;
 pub mod sample_hold;
 pub mod sequencer;
 pub mod tuner;
 pub mod vca;
+pub mod xy;
 pub mod beat;
 pub mod clouds;
 pub mod follower;
@@ -61,6 +66,11 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(noise::Noise),
         Box::new(sample_hold::SampleHold),
         Box::new(math::Math),
+        Box::new(curves::Curves),
+        Box::new(chance::Chance),
+        Box::new(dice::Dice),
+        Box::new(quantizer::Quantizer),
+        Box::new(xy::Xy),
         Box::new(mix::Mix3),
         Box::new(logic::Logic),
         Box::new(keypad::Keypad),
