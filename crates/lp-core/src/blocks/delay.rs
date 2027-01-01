@@ -2,7 +2,7 @@
 //! note of it.
 
 use super::modular::{Gate, port};
-use super::{both, is_on, linear, log, lowest, pedal, rests_at, shares};
+use super::{bend, both, is_on, linear, log, lowest, pedal, rests_at, shares};
 use crate::kinds::KindOf;
 use lp_graph::{CHUNK, Effect, Io, Processor, Values};
 use lp_protocol::*;
@@ -135,11 +135,6 @@ impl Tape {
         let lines = (0..channels).map(|_| Line { tape: super::memory(long, 0.0), dull: 0.0, ground: 0.0 }).collect();
         Self { rate, clock: Clock::new(), lines, long, at: 0, filled: 0, time: -1.0, wow: 0.0, flutter: 0.0 }
     }
-}
-
-/// Unchanged up to full level, and never more than twice that, so that endless repeats can pile up without harm.
-fn bend(x: f32) -> f32 {
-    if x.abs() <= 1.0 { x } else { x.signum() * (1.0 + (x.abs() - 1.0).tanh()) }
 }
 
 /// Halves a time until it is short enough, so that it stays in the rhythm.
