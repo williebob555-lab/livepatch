@@ -2,6 +2,7 @@
 //! value of a block is at the top of its file.
 
 pub mod chance;
+pub mod comb;
 pub mod compressor;
 pub mod curves;
 pub mod dice;
@@ -29,9 +30,12 @@ pub mod quantizer;
 pub mod reverb;
 pub mod sample_hold;
 pub mod sequencer;
+pub mod shifter;
 pub mod tracker;
 pub mod tuner;
 pub mod vca;
+pub mod vowel;
+pub mod wavefolder;
 pub mod xy;
 pub mod beat;
 pub mod clouds;
@@ -79,6 +83,10 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(delay::Delay),
         Box::new(reverb::Reverb),
         Box::new(looper::Looper),
+        Box::new(wavefolder::Wavefolder),
+        Box::new(vowel::Vowel),
+        Box::new(shifter::Shifter),
+        Box::new(comb::Comb),
         Box::new(tuner::Tuner),
         Box::new(tracker::Tracker),
         Box::new(beat::Beat),
@@ -156,6 +164,11 @@ fn amplitude(decibels: f32) -> f32 {
 /// How much of the dry sound comes out, and how much of what the effect makes of it. In the middle it is all of both.
 fn shares(mix: Value) -> (Value, Value) {
     (both(mix, |m| (2.0 - m / 50.0).min(1.0)), both(mix, |m| (m / 50.0).min(1.0)))
+}
+
+/// Unchanged up to full level, and never more than twice that, so that what goes round and round can pile up without harm.
+fn bend(x: f32) -> f32 {
+    if x.abs() <= 1.0 { x } else { x.signum() * (1.0 + (x.abs() - 1.0).tanh()) }
 }
 
 /// Between the second and the third of four samples in a row (Hermite).
