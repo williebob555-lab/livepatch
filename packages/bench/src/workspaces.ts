@@ -76,8 +76,9 @@ export function fillWith(m: Patched, { blocks, cables }: Preset, within: string)
   };
   const done = new Set<string>();
   for (const id of Object.keys(blocks)) put(id);
+  // A jack of a custom block is named by the portal inside. Others keep their name, also when a block here has the same id.
   const moved = <E extends Cable['from'] | Cable['to']>(end: E): E =>
-    'block' in end ? { ...end, block: ids.get(end.block) ?? end.block, ...('port' in end ? { port: ids.get(end.port) ?? end.port } : {}) } : { ...end, within: ids.get(end.within ?? '') ?? within };
+    'block' in end ? { ...end, block: ids.get(end.block) ?? end.block, ...('port' in end && isUnit(blocks[end.block]?.kind ?? '') ? { port: ids.get(end.port) ?? end.port } : {}) } : { ...end, within: ids.get(end.within ?? '') ?? within };
   for (const [id, was] of Object.entries(cables)) {
     const c = structuredClone(was);
     const { taps } = (c.look ?? {}) as { taps?: Record<string, { of: string } | undefined> };

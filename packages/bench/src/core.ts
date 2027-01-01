@@ -25,6 +25,8 @@ export class Mirror {
   settings: Settings = { rate: null, quantum: null, leave: [] };
   up = false;
   levels: Float32Array = new Float32Array(0);
+  /** How much of the time that it has the sound takes to work out, 0 to 1, over the last second or so. */
+  load = 0;
   private layout: LevelsLayout | null = null;
   /** The channels in each cable. */
   wide = new Map<string, number>();
@@ -283,6 +285,7 @@ export class Mirror {
       const l = await this.core.levels();
       if (l.layout !== this.layout?.id) return false;
       this.levels = l.values;
+      this.load += (l.load - this.load) * (this.load ? 0.04 : 1);
       for (const [block, { start, count }] of this.index.traces) this.traced.set(block, l.values.subarray(start, start + count));
       return true;
     } catch {

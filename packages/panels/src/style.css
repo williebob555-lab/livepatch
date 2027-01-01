@@ -577,6 +577,11 @@
   color: var(--ink-2);
   font-size: var(--text-sm);
 }
+.pn-value {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .pn-row select {
   flex: none;
   width: 11.5rem;

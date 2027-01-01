@@ -10,6 +10,7 @@ import { buildMixer, mixerSettings } from './mixer.ts';
 import { POD_GO } from './pod-go.ts';
 import { SCREENS, screenOf, type Box, type Grip, type Screen } from './screens.ts';
 import { bodyOf } from './bodies.ts';
+import { GATES } from './logic.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { keyboardSettings } from './synth.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
@@ -54,6 +55,9 @@ export const KINDS: Record<string, Kind> = {
   noise: { title: 'Noise', about: 'White, pink and red', look: 'light', group: 'Synth', also: 'hiss wind random sound source brown' },
   'sample-hold': { title: 'Sample & Hold', about: 'Keeps a value until the next trigger', look: 'green', group: 'Synth', also: 's&h random steps trigger glide slew cv' },
   math: { title: 'Math', about: 'Adds, inverts, offsets and multiplies', look: 'blue', group: 'Synth', also: 'sum invert offset multiply ring modulator attenuverter voltage cv' },
+  logic: { title: 'Logic', about: 'AND, OR, XOR and the others: two signals decide a third', look: 'blue', group: 'Logic', also: 'gate and or xor nand nor xnor not invert boolean digital binary computer trigger cv' },
+  keypad: { title: 'Keypad', about: 'Digits, +, − and =, to press or to type', look: 'light', group: 'Logic', also: 'calculator number keys buttons input switch digit bcd binary computer' },
+  display: { title: 'Display', about: 'One digit of seven segments', look: 'glow', group: 'Logic', also: '7 segment seven led number digit calculator hex bcd binary computer screen' },
   mix: { title: 'Mix', about: 'Three signals into one, sound or CV', look: 'orange', group: 'Mixing', also: 'mini mixer sum add combine merge attenuverter attenuator invert cv gain level pedal eurorack module' },
   group: { title: 'Custom Block', about: 'A workspace of its own, in a Pod Go', look: 'black', group: 'Custom', also: 'pod go pedalboard group custom block nested multi effects floor unit skin', build: (p, id, b, m) => buildUnit(p, id, b, m, saying(p)) },
   'group-in': { title: 'Portal In', about: 'Inside a custom block: one of its jacks', look: 'rack', group: 'Custom', also: 'group input jack effects return', build: (p, id, b, m) => buildPortal(p, id, b, m, saying(p)) },
@@ -165,7 +169,7 @@ export interface Piece extends Gear {
   /** The dot on its screen that goes with the sound, and the picture it moves in. */
   dot?: Box & { part: string; floor: number; place: NonNullable<Screen['dot']> };
   /** What lights up on it at each step that the core says it is at. */
-  stages?: Mark[][];
+  stages?: (Mark & { part?: string })[][];
   /** The picture of a loop, in the core's `Trace` of this block. What lies outside of `from` and `to`, 0 to 1, is not played. */
   wave?: Box & { part: string; block: string; from: number; to: number; color: Rgb };
   /** The places on its screens that a hand can take. */
@@ -248,6 +252,7 @@ export function say(p: Param, value: number): string {
     default:
       // It has no steps between.
       if (p.id === 'tempo') return `${Math.round(value)} BPM`;
+      if (p.id === 'type') return GATES[Math.round(value)] ?? '';
       if (p.id === 'steps') return String(Math.round(value));
       if (p.id === 'offset') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
       if (/^note\d+$/.test(p.id)) return noteName(value);
@@ -275,8 +280,20 @@ export const channelsOf = (b: Block) => (b.config?.['channels'] as number[] | un
 export const appOf = (b: Block) => (b.config?.['app'] as string | undefined) || null;
 export const appChannelsOf = (b: Block) => (b.config?.['appChannels'] as number[] | undefined) ?? [1, 2];
 
+type Plugged = Map<string, Mirror['patch']['cables']>;
+/** The cables at each block. To ask for every jack in turn is slow with many cables. */
+function plugged(m: Mirror): Plugged {
+  const all: Plugged = new Map();
+  for (const [id, c] of Object.entries(m.patch.cables)) for (const q of [c.from, c.to]) {
+    if (!('port' in q)) continue;
+    const those = all.get(q.block);
+    if (those) those[id] = c;
+    else all.set(q.block, { [id]: c });
+  }
+  return all;
+}
 /** The channels of a jack, where they are known. An effect and a strip have as many as what is plugged in. */
-export function wideOf(m: Mirror, jack: string): number | undefined {
+export function wideOf(m: Mirror, jack: string, near: Plugged = plugged(m)): number | undefined {
   const [id, port] = [jack.slice(0, jack.indexOf(':')), jack.slice(jack.indexOf(':') + 1)];
   const b = m.patch.blocks[id];
   if (!b) return undefined;
@@ -286,7 +303,7 @@ export function wideOf(m: Mirror, jack: string): number | undefined {
   if (mix) return mix.channels;
   const strip = b.kind === 'mixer' || isUnit(b.kind) ? port : null;
   const at = (q: Source | Target) => 'port' in q && q.block === id && (strip === null || q.port === strip);
-  const cables = Object.entries(m.patch.cables);
+  const cables = Object.entries(near.get(id) ?? {});
   // A direct out has what goes into its channel.
   const inlet = strip?.endsWith('/out') ? strip.replace(/out$/, 'in') : strip;
   const into = cables.filter(([, { to }]) => 'port' in to && to.block === id && (strip === null || to.port === inlet));
@@ -303,7 +320,8 @@ export function pieces(m: Mirror, within: string | null = null): Piece[] {
     units.set(unit, [...(units.get(unit) ?? []), [id, b]]);
   }
   const all = [...units].map(([id, list]) => piece(m, id, list));
-  for (const s of all.flatMap((p) => p.sockets)) if (!s.net) s.wide = wideOf(m, s.id);
+  const near = plugged(m);
+  for (const s of all.flatMap((p) => p.sockets)) if (!s.net) s.wide = wideOf(m, s.id, near);
   return all;
 }
 /** The gear on all levels: every workspace, and the inside of every custom block. */
@@ -412,7 +430,7 @@ function finish(p: Piece): void {
   const line = trace(shape, body.w, body.h);
   Object.assign(p, { w: body.w, h: body.h, face: { x: body.x, y: body.y } });
   if (style.shape) p.outline = line;
-  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.dot ? [p.dot] : []), ...(p.wave ? [p.wave] : []), ...(p.grips ?? [])];
+  const all = () => [...p.words, ...p.controls, ...p.meters, ...(p.panes ?? []), ...(p.drawn ?? []), ...(p.stages ?? []).flat(), ...(p.dot ? [p.dot] : []), ...(p.wave ? [p.wave] : []), ...(p.grips ?? [])];
   for (const q of all()) Object.assign(q, { x: q.x + body.x, y: q.y + body.y });
   p.rules = p.rules.map(([a, b, c, d]) => [a + body.x, b + body.y, c + body.x, d + body.y]);
   // Jacks first, because the lettering of the others must stay clear of them.

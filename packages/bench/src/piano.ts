@@ -3,6 +3,7 @@ import { BLACK_KEY, KEY_BED, rgb, SINK, WHITE_KEY, type Rgb } from '@livepatch/g
 import type { Block } from '@livepatch/protocol';
 import type { Mirror } from './core.ts';
 import { fitted, heading, KINDS, knob, part, sides, valueOf, word, type Piece } from './gear.ts';
+import { KEYPAD, padKey } from './logic.ts';
 import { HIGH, jacksOf } from './synth.ts';
 
 export const KEYBOARD = 'keyboard';
@@ -60,10 +61,15 @@ class Hands {
     for (const by of [...this.held.keys()]) if (by !== 'mouse') this.release(by);
     this.listening = block === this.listening ? null : block;
   }
-  /** A key of the computer. True when it was meant for a keyboard, and for nothing else. */
+  /** A key of the computer. True when it was meant for a keyboard or keypad, and for nothing else. */
   type(e: KeyboardEvent): boolean {
     const block = this.typing;
     if (!block || e.ctrlKey || e.altKey || e.metaKey || writes(e.target)) return false;
+    if (this.m.patch.blocks[block]!.kind === KEYPAD) {
+      const key = padKey(e.key);
+      if (key >= 0 && !e.repeat) this.press(e.code, block, key, FIRM);
+      return key >= 0;
+    }
     const step = { KeyZ: -1, KeyX: 1 }[e.code];
     const at = TYPED.findIndex(([code]) => code === e.code);
     if (!step && at < 0) return false;
@@ -82,7 +88,7 @@ class Hands {
   }
   /** Whether another key sounds than when this was last asked. */
   changed(): boolean {
-    const now = Object.entries(this.m.patch.blocks).flatMap(([id, b]) => (b.kind === KEYBOARD ? [`${id} ${this.m.reading(id)}`] : [])).join();
+    const now = Object.entries(this.m.patch.blocks).flatMap(([id, b]) => (b.kind === KEYBOARD || b.kind === KEYPAD ? [`${id} ${this.m.reading(id)}`] : [])).join();
     if (now === this.heard) return false;
     this.heard = now;
     return true;

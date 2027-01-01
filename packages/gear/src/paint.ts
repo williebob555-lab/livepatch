@@ -4,7 +4,7 @@ import { ShapeUtils, Vector2 } from 'three';
 import { JACK, lift } from './gear.ts';
 import type { Line } from './outline.ts';
 import { MM, type Rgb } from './looks.ts';
-import { program, type View } from './stage.ts';
+import { program, SIGHT, type Sight, type View } from './stage.ts';
 
 export type Path = [number, number][];
 export interface CableShape {
@@ -31,6 +31,8 @@ export interface Mark {
   line?: number;
   /** Turned around its middle, clockwise and in radians. */
   turn?: number;
+  /** How high it lies, in millimetres. What is taller hides it when the camera leans. Without this nothing does. */
+  high?: number;
 }
 /** Lettering at a place on the bench, `px` high on the screen. */
 export interface Text {
@@ -43,25 +45,31 @@ export interface Text {
   /** What can be seen of it has its middle at `x` and `y`, in both directions. */
   middle?: boolean;
   color: Rgb;
+  /** As in `Mark`. */
+  high?: number;
 }
 export const CABLE_WIDTH = 11;
 export const THIN_CABLE = 6.5;
 const NET_WIDTH = 17;
+/** The top of a cable on the bench, which is no lower than a plug where it comes out of one. */
+const ON_BENCH = JACK + 6;
+/** Above everything. */
+const SKY = 1e4;
 
 const VIEW = `uniform vec4 view; uniform vec2 size;
 vec4 put(vec2 p){ vec2 q = (p - view.xy) * view.z / size * 2. - 1.; return vec4(q.x, -q.y, 0., 1.); }`;
 const MARK_V = `layout(location=0) in vec2 corner; layout(location=1) in vec4 box; layout(location=2) in vec4 form; layout(location=3) in vec4 color;
 ${VIEW} out vec2 at; flat out vec4 B, F, C; flat out float px;
 void main(){ vec2 h = box.zw * .5 + 3.; at = (corner * 2. - 1.) * h; B = box; F = form; C = color; px = 1. / view.z; float s = sin(form.w), c = cos(form.w); gl_Position = put(box.xy + box.zw * .5 + mat2(c, s, -s, c) * at); }`;
-const MARK_F = `in vec2 at; flat in vec4 B, F, C; flat in float px; out vec4 o;
-void main(){ vec2 q = abs(at) - B.zw * .5 + F.y; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - F.y; if (F.x > .5) d = abs(d) - max(F.z, px * .8);
+const MARK_F = `in vec2 at; flat in vec4 B, F, C; flat in float px; out vec4 o; ${SIGHT}
+void main(){ if (behind(abs(F.x) - 1.)) discard; vec2 q = abs(at) - B.zw * .5 + F.y; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - F.y; if (F.x > 0.) d = abs(d) - max(F.z, px * .8);
   float a = clamp(.5 - d / px, 0., 1.) * C.a; o = vec4(C.rgb * a, a); }`;
 const CABLE_V = `layout(location=0) in vec4 pos; layout(location=1) in vec4 tone; layout(location=2) in vec4 more;
 ${VIEW} uniform vec2 shift; uniform float grow; out vec3 V; flat out vec4 T; out vec2 N; flat out float px, K;
 void main(){ K = more.w; float w = max(more.z, 1.7 / view.z) * grow; V = vec3(more.x, more.y, w); T = tone; N = pos.zw; px = 1. / view.z; gl_Position = put(pos.xy + pos.zw * more.y * (w * .5 + px) + shift); }`;
-const CABLE_F = `in vec3 V; flat in vec4 T; in vec2 N; flat in float px, K; uniform float shade; out vec4 o;
+const CABLE_F = `in vec3 V; flat in vec4 T; in vec2 N; flat in float px, K; uniform float shade, high; out vec4 o; ${SIGHT}
 const vec3 L = normalize(vec3(-.46, -.62, .64));
-void main(){ float r = V.z * .5, d = abs(V.y) * (r + px);
+void main(){ if (behind(high)) discard; float r = V.z * .5, d = abs(V.y) * (r + px);
   if (shade > 0.) { float a = (1. - smoothstep(r * .15, r + px, d)) * shade; o = vec4(0., 0., 0., a); return; }
   float y = clamp(V.y * (r + px) / r, -1., 1.); vec3 n = vec3(normalize(N) * y, sqrt(max(1. - y * y, 0.)));
   // Two chevrons every so often, printed on the jacket in the way the sound goes: white, or dark on a pale cable.
@@ -73,14 +81,21 @@ void main(){ float r = V.z * .5, d = abs(V.y) * (r + px);
   float s = pow(max(dot(n, normalize(L + vec3(0, 0, 1))), 0.), 30.); vec3 c = b * (.32 + .8 * max(dot(n, L), 0.) + T.a * .14) + .32 * s;
   float a = clamp(.5 + (r - d) / px, 0., 1.); o = vec4(c * a, a); }`;
 /** What cables pass behind: only the depth of it is drawn. */
-const HIDE_V = `layout(location=0) in vec4 pos; uniform vec2 shift;
-${VIEW} void main(){ gl_Position = put(pos.xy - vec2(0., (pos.z * shift.x - ${JACK}.) * shift.y)); gl_Position.z = -.5; }`;
+const HIDE_V = `layout(location=0) in vec4 pos;
+${VIEW} void main(){ gl_Position = put(pos.xy); gl_Position.z = -.5; }`;
 const HIDE_F = `out vec4 o; void main(){ o = vec4(0.); }`;
 const TEXT_V = `layout(location=0) in vec2 corner; layout(location=1) in vec4 anchor; layout(location=2) in vec4 uv; layout(location=3) in vec4 color;
 ${VIEW} out vec2 at; flat out vec4 C;
 void main(){ vec2 p = floor((anchor.xy - view.xy) * view.z + anchor.zw + .5) + corner * uv.zw; at = uv.xy + corner * uv.zw; C = color; vec2 q = p / size * 2. - 1.; gl_Position = vec4(q.x, -q.y, 0., 1.); }`;
-const TEXT_F = `in vec2 at; flat in vec4 C; uniform sampler2D page; out vec4 o; void main(){ float a = texelFetch(page, ivec2(at), 0).a * C.a; o = vec4(C.rgb * a, a); }`;
+const TEXT_F = `in vec2 at; flat in vec4 C; uniform sampler2D page; out vec4 o; ${SIGHT}
+void main(){ if (behind(C.a)) discard; float a = texelFetch(page, ivec2(at), 0).a; o = vec4(C.rgb * a, a); }`;
 
+/** Tells a shader with `SIGHT` what the camera saw. That is in the second texture. `half` is half the height of the
+    picture, in millimetres of the bench. */
+export function look(gl: WebGL2RenderingContext, sight: WebGLUniformLocation | null, lean: WebGLUniformLocation | null, seen: Sight | null, half: number): void {
+  gl.uniform1i(sight, 1);
+  gl.uniform4f(lean, Math.sin(seen?.lean ?? 0), Math.cos(seen?.lean ?? 0), half, seen ? 1 : 0);
+}
 const FULL = 'page full';
 interface Glyph {
   x: number;
@@ -170,7 +185,7 @@ export class Paint {
     const make = (vertex: string, fragment: string) => {
       const made = program(gl, vertex, fragment);
       const at = new Map<string, WebGLUniformLocation>();
-      for (const name of ['view', 'size', 'shade', 'shift', 'grow']) {
+      for (const name of ['view', 'size', 'shade', 'shift', 'grow', 'sight', 'lean', 'high']) {
         const place = gl.getUniformLocation(made, name);
         if (place) at.set(name, place);
       }
@@ -183,7 +198,7 @@ export class Paint {
     this.letters = new Letters(gl);
   }
 
-  private fill(name: List, data: number[], fields: number, corner: boolean): void {
+  private fill(name: List, data: number[] | Float32Array, fields: number, corner: boolean): void {
     const { gl } = this;
     let list = this.lists.get(name);
     if (!list) {
@@ -205,7 +220,7 @@ export class Paint {
       gl.bindVertexArray(null);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, list.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, data instanceof Float32Array ? data : new Float32Array(data), gl.DYNAMIC_DRAW);
     list.count = data.length / list.step;
   }
 
@@ -219,30 +234,52 @@ export class Paint {
     this.fill('hide', data, 1, false);
   }
   cables(name: 'cables' | 'over' | 'front', list: CableShape[]): void {
-    const data: number[] = [];
+    // Two corners at each point of a path, and six for each stretch between two. All of it is made anew while
+    // anything moves, so it is written straight into place.
+    const data = new Float32Array(list.reduce((n, { path }) => n + Math.max(0, path.length - 1), 0) * 6 * 12);
+    let k = 0;
     for (const { path, color, front, thin, net } of list) {
-      let far = 0;
-      const row = (i: number) => {
-        const [x, y] = path[i]!;
-        const a = path[Math.max(0, i - 1)]!;
-        const b = path[Math.min(path.length - 1, i + 1)]!;
-        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-        if (i) far += Math.hypot(x - path[i - 1]![0], y - path[i - 1]![1]);
-        const here = far;
-        return (side: number) => [x, y, -(b[1] - a[1]) / l, (b[0] - a[0]) / l, ...color, front ? 1 : 0, here, side, net ? NET_WIDTH : thin ? THIN_CABLE : CABLE_WIDTH, net ? 1 : 0];
+      const wide = net ? NET_WIDTH : thin ? THIN_CABLE : CABLE_WIDTH;
+      const corner = (x: number, y: number, nx: number, ny: number, far: number, side: number) => {
+        data[k] = x;
+        data[k + 1] = y;
+        data[k + 2] = nx;
+        data[k + 3] = ny;
+        data[k + 4] = color[0];
+        data[k + 5] = color[1];
+        data[k + 6] = color[2];
+        data[k + 7] = front ? 1 : 0;
+        data[k + 8] = far;
+        data[k + 9] = side;
+        data[k + 10] = wide;
+        data[k + 11] = net ? 1 : 0;
+        k += 12;
       };
-      let last = row(0);
-      for (let i = 1; i < path.length; i++) {
-        const next = row(i);
-        data.push(...last(-1), ...last(1), ...next(-1), ...last(1), ...next(1), ...next(-1));
-        last = next;
+      let [x0, y0, nx0, ny0, far0] = [0, 0, 0, 0, 0];
+      for (let i = 0; i < path.length; i++) {
+        const p = path[i]!;
+        const a = path[i ? i - 1 : 0]!;
+        const b = path[i + 1] ?? p;
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const nx = -(b[1] - a[1]) / l;
+        const ny = (b[0] - a[0]) / l;
+        const far = i ? far0 + Math.hypot(p[0] - a[0], p[1] - a[1]) : 0;
+        if (i) {
+          corner(x0, y0, nx0, ny0, far0, -1);
+          corner(x0, y0, nx0, ny0, far0, 1);
+          corner(p[0], p[1], nx, ny, far, -1);
+          corner(x0, y0, nx0, ny0, far0, 1);
+          corner(p[0], p[1], nx, ny, far, 1);
+          corner(p[0], p[1], nx, ny, far, -1);
+        }
+        [x0, y0, nx0, ny0, far0] = [p[0], p[1], nx, ny, far];
       }
     }
     this.fill(name, data, 3, false);
   }
   marks(name: 'screens' | 'levels' | 'marks', list: Mark[]): void {
     const data: number[] = [];
-    for (const m of list) data.push(m.x, m.y, m.w, m.h, m.kind === 'ring' ? 1 : 0, m.r ?? 0, m.line ?? 1, m.turn ?? 0, ...m.color, m.alpha ?? 1);
+    for (const m of list) data.push(m.x, m.y, m.w, m.h, (1 + (m.high ?? SKY)) * (m.kind === 'ring' ? 1 : -1), m.r ?? 0, m.line ?? 1, m.turn ?? 0, ...m.color, m.alpha ?? 1);
     this.fill(name, data, 3, true);
   }
   words(list: Text[], ratio: number): void {
@@ -272,7 +309,7 @@ export class Paint {
             y = (Math.max(...glyphs.map((g) => g.ink.up)) - Math.max(...glyphs.map((g) => g.ink.down))) / 2;
           }
           for (const g of glyphs) {
-            data.push(t.x, t.y, Math.round(x) + off - 1, y - Math.round(px * 1.05), g.x, g.y, g.w, g.h, ...t.color, 1);
+            data.push(t.x, t.y, Math.round(x) + off - 1, y - Math.round(px * 1.05), g.x, g.y, g.w, g.h, ...t.color, t.high ?? SKY);
             x += g.go;
           }
         }
@@ -285,8 +322,11 @@ export class Paint {
     }
   }
 
-  draw(view: View, w: number, h: number, ratio: number): void {
+  /** `sight` is what the camera saw, when it leans. */
+  draw(view: View, w: number, h: number, ratio: number, sight: Sight | null = null): void {
     const { gl } = this;
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, sight?.depth ?? this.letters.page);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
     for (const what of [gl.DEPTH_TEST, gl.CULL_FACE, gl.STENCIL_TEST, gl.SCISSOR_TEST]) gl.disable(what);
@@ -303,6 +343,7 @@ export class Paint {
       gl.useProgram(p.program);
       gl.uniform4f(p.at.get('view') ?? null, view.x, view.y, view.scale * ratio, 0);
       gl.uniform2f(p.at.get('size') ?? null, w, h);
+      look(gl, p.at.get('sight') ?? null, p.at.get('lean') ?? null, sight, (h / 2 / view.scale / ratio) * MM);
       return p.at;
     };
     const boxes = (name: List, what: 'mark' | 'text') => {
@@ -313,13 +354,14 @@ export class Paint {
       gl.bindVertexArray(list.vao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, list.count);
     };
-    const strips = (name: List, shade: number, shift: [number, number], grow: number) => {
+    const strips = (name: List, shade: number, shift: [number, number], grow: number, high = SKY) => {
       const list = this.lists.get(name);
       if (!list?.count) return;
       const at = use('cable');
       gl.uniform1f(at.get('shade') ?? null, shade);
       gl.uniform2f(at.get('shift') ?? null, ...shift);
       gl.uniform1f(at.get('grow') ?? null, grow);
+      gl.uniform1f(at.get('high') ?? null, high);
       gl.bindVertexArray(list.vao);
       gl.drawArrays(gl.TRIANGLES, 0, list.count);
     };
@@ -333,21 +375,17 @@ export class Paint {
     gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.colorMask(false, false, false, false);
     const hiding = this.lists.get('hide');
-    if (hiding?.count) {
+    // A leaning camera knows what stands in front.
+    if (hiding?.count && !sight) {
       use('hide');
       gl.bindVertexArray(hiding.vao);
-      // Its foot, and with a leaning camera also what stands on it.
-      const lean = view.lean ?? 0;
-      for (let k = 0; k < (lean ? 5 : 1); k++) {
-        gl.uniform2f(this.programs.hide.at.get('shift') ?? null, k / 4, Math.tan(lean) / MM);
-        gl.drawArrays(gl.TRIANGLES, 0, hiding.count);
-      }
+      gl.drawArrays(gl.TRIANGLES, 0, hiding.count);
     }
     gl.colorMask(true, true, true, true);
     gl.depthMask(false);
     const ground = 9 - lift(0, view.lean);
-    strips('cables', 0.45, [6, ground], 1.5);
-    strips('cables', 0, [0, 0], 1);
+    strips('cables', 0.45, [6, ground], 1.5, 1);
+    strips('cables', 0, [0, 0], 1, ON_BENCH);
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(true);
     // Those from jacks in a face hang over the gear.
