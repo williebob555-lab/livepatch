@@ -66,6 +66,11 @@ await S(id=>{const c=t.mirror.patch.cables[id];return t.mirror.edit([{edit:'remo
 const apart=Math.abs(Math.atan2(both[0].dy,both[0].dx)-Math.atan2(both[1].dy,both[1].dx));ok('plugs in one jack spread out',Math.min(apart,2*Math.PI-apart)>.5,apart);
 a=await S(()=>{t.survey();const e=t.end('k1','to'),v=t.view;return [(e.x+e.dx*60-v.x)*v.scale,(e.y+e.dy*60-v.y)*v.scale]});await drag(a,by(a,0,240));ok('and each can be pulled by itself',Object.keys(await cables()).join()===two_,Object.keys(await cables()).join());
 
+// A branch whose id comes before that of its trunk, in a patch that is opened.
+await start(joined);await S(()=>t.mirror.edit([{edit:'addCable',id:'a1',cable:{from:{block:'g1',port:'out'},to:{block:'e2',port:'in'},look:{taps:{from:{of:'k1',at:.5}}}}}]));
+const errors=[],hear=e=>errors.push(e.message);p.on('pageerror',hear);await p.reload();await p.waitForFunction(()=>window.t?.mirror.up);await wait(1200);p.off('pageerror',hear);
+ok('a saved branch opens',!errors.length&&await ways()==='g1-e1,g1-e2'&&(await seen('a1','from')).tee,errors[0]);
+
 // The wireless module.
 await start(C('w1',J('g1','out'),{loose:{x:0,y:0}},{wireless:3}));const way=()=>S(()=>{t.survey();const q=t.list().find(q=>q.id==='w1');const v=t.view;return [(q.x+q.w/2-v.x)*v.scale,(q.y+q.h/2-v.y)*v.scale]});
 n=await undos();a=await spot0(18);async function spot0(out){return jack('g1:out',out)}

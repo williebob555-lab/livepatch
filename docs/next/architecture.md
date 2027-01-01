@@ -118,14 +118,21 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   sign counts: above 0 the CV switches it on, below 0 off. An LFO swings 5 V to both
   sides, so at half its travel, as for a knob, it would never have turned one.
 - **CV on the bench** (`bench/src/cv.ts`). A cable let go over a knob, fader or
-  switch goes into its parameter. The control then has a small jack beside it, on the
-  side that the cable comes from. In the code that is a jack called
-  `<block>:=<param>`, which exists only as long as something is plugged in. The
-  control keeps the value set by hand. The line around it is how far the CV can take
-  it, and the dot is where it is now (`Mirror.moved`, from the levels). A new cable
-  gets an amount of 0.5, and -0.5 on a switch that is on. A parameter without a
-  control in sight (a folded row, a level in a mix that the faders don't show, the
-  inside of a custom block) has a grey cable to the nearest thing that stands for it.
+  switch goes into its parameter, but its plug does not stay there: it stands on a
+  small tab before the lower edge of the gear, with the parameter's name beside it
+  (`tabs`). In 0.2.15 it stood beside the control, and covered the names, scales and
+  controls around it. So nothing of CV may lie on a face, except the ghost (`ghost`):
+  a see-through second pointer or fader cap in the colour of the cable, where the CV
+  has the value now (`Mirror.moved`, from the levels), over a faint line for how far
+  it can go. The solid control stays where the hand set it. The lines of a ghost keep
+  a width of a few pixels at any zoom. A switch is lit while CV has it on.
+  In the code the jack is called `<block>:=<param>`, and exists only as long as
+  something is plugged in. The control keeps the value set by hand. The pointer on a
+  plug rings its control, and on a control it lights its cables. A new cable gets an
+  amount of 0.5, and -0.5 on a switch that is on. A parameter without a control in
+  sight (a folded row, a level in a mix that the faders don't show, the inside of a
+  custom block) has its tab too. Rows of synth modules stand 290 apart, 30 more than a
+  module is high, so that the tabs have a rail to stand on.
 - **Strips and modules.** A kind with `strip` has channel strips that can be
   added and removed. A module dropped into it appears in every strip with its own
   values: `strip.a/mod.eq1/low`. The order of `modules` is the order of the sound.
@@ -160,15 +167,28 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   the node runs also when nothing sounds, because no MIDI arrives otherwise.
   CC 64 is the middle, and the step nearest to 0 is exactly 0. A window learns with
   the command `learn`, and nothing turns meanwhile.
-- **A cable may have a loose end** that lies somewhere on the canvas. It carries
-  nothing on, but shows what is in it. The interface makes a cable's end loose
-  the moment its plug leaves the jack (`Mirror.lift`), so the sound stops there
-  and not when the plug is put down. `finish` joins that with what follows into
-  one undo, and `putBack` ends it without a trace. A new cable that reaches no
-  jack is not kept. What is in a jack is what a press there takes; Shift, or the
-  plug's menu, begins another cable. Up to 0.2.12 the name beside a jack began
-  one on every press, and the metal of a loose plug could not be taken.
+- **A cable joins two jacks.** Only a cable in the hand has a loose end, and only a
+  wireless module keeps one. The sound stops the moment a plug leaves its jack
+  (`Mirror.lift`) and not when it is put down. `finish` joins that with what
+  follows into one undo, and `putBack` ends it without a trace. A plug let go
+  away from any jack ends its cable. The core still accepts loose ends, which
+  versions up to 0.2.17 saved, and the bench removes them when it opens (`tidy`).
+  What is in a jack is what a press there takes; Shift, or the plug's menu,
+  begins another cable, and so does a drag from the middle of one.
   `packages/bench/tests/plugs.js` tests this.
+- **Shared jacks are only a matter of looks** (`bench/src/share.ts`). To the core
+  there are cables from jack to jack, and several into one input add up. A cable
+  pulled out of another one, or dropped on it, keeps where in `look.taps`: the
+  cable (`of`) and the share of its length (`at`). It is drawn with a Y there for as
+  long as both are in the same jack, and otherwise its plug stands on the others in
+  the jack (`STACK` in `gear/src/looks.ts`). Aim all cables before any plug is
+  placed: a Y asks where its trunk is, and ids are random, so the trunk may come
+  later. Getting this wrong opened a saved patch empty, about half the time.
+- **One block may have several bodies** (`bench/src/bodies.ts`): Gain and Mix are
+  each a pedal or a Eurorack module. `look.body` says which. The kind, its
+  parameters and the names of its jacks are the same in every body, so cables and
+  settings stay when it changes. Read `BODIES` only inside functions, because
+  `gear.ts` and `bodies.ts` import each other.
 - **A wireless module is a cable with a channel** (`wireless`, 1 to 32) and at
   most one end in a jack: `from` a jack it sends, `to` a jack or a parameter it gets. Its other
   end is loose, and says where the module lies while it is in no jack. For each
@@ -178,7 +198,7 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   channels the core knows (`wireless`), and an interface that finds 0 there, from
   an older core, offers no modules. The interface's part is `bench/src/wireless.ts`
   and draws each module as a piece of its own without blocks. On a jack in a
-  face, and on a knob, fader or switch, it is a round cap (`CAP`), so that it covers
+  face, and on the tab of a knob, fader or switch, it is a round cap (`CAP`), so that it covers
   no neighbour. Its plug has the bands and rings of its jack's width, as the plugs of
   cables have.
 - **CV limits.** `lowest` and `highest` on a cable are the values, in the

@@ -1,11 +1,12 @@
 /* CV into knobs, faders and switches. In the core a cable may end at any parameter, with an amount and limits. On the
-   bench that parameter gets a small jack beside its control for as long as something is plugged in there, and it counts
-   as a jack called `<block>:=<param>`. Around the control stands how far the CV can move it, and a dot where it is now. */
-import { TURN, type Control, type Mark, type Rgb } from '@livepatch/gear';
+   bench that parameter gets a small jack before the lower edge of the gear for as long as something is plugged in there,
+   and it counts as a jack called `<block>:=<param>`. At the control itself a see-through
+   second one, the ghost, shows where the CV has it now. */
+import { TURN, type Control, type Mark, type Rgb, type Word } from '@livepatch/gear';
 import { toTravel, type Block, type Cable, type Edit, type Param, type Target } from '@livepatch/protocol';
 import { el } from './chrome.ts';
 import { newId, type Mirror } from './core.ts';
-import { say, valueOf, type Piece } from './gear.ts';
+import { say, valueOf, width, type Piece } from './gear.ts';
 import { typed } from './typed.ts';
 import { inUnit, isUnit, specOf, targetName } from './unit.ts';
 import { jackText, senderOf } from './wireless.ts';
@@ -34,17 +35,30 @@ export function amountFor(m: Mirror, at: Place): number {
   return spec?.unit === 'switch' && b && valueOf(b, at.param, spec) >= 0.5 ? -USUAL : USUAL;
 }
 
-/** The place for the jack of a control, from the corner of its piece. It is on the side that its cable comes from, so
-    that this need not go over the control. */
-export function beside(c: Control, left: boolean): { x: number; y: number } {
-  const side = left ? -1 : 1;
-  if (c.type === 'fader') return { x: c.x - 29, y: c.y + c.length / 2 - 7 };
-  if (c.type === 'key') return { x: c.x + side * c.r, y: c.y - c.length / 2 };
-  if (c.type === 'pedal') return { x: c.x + side * (c.r - 14), y: c.y - c.length / 2 + 14 };
-  // Outside of the range that is drawn around it.
-  const far = (c.r + (c.type === 'foot' ? 4 : 11.5)) * Math.SQRT1_2;
-  return { x: c.x + side * far, y: c.y - far };
+/** Before the lower edge of a piece, where the jacks of its CV stand, each with its name beside it. So neither plug nor
+    cable covers a control, a scale or a name on the face. */
+export const EDGE = 14;
+const NAME = 9;
+export interface Tab {
+  jack: string;
+  /** Below the middle of its control, if there is room. */
+  want: number;
+  name: string;
 }
+/** Where they stand from the left, in the order of their controls, without names over each other. */
+export function tabs(all: Tab[], w: number): (Tab & { x: number })[] {
+  const list = all.map((t) => ({ ...t, x: Math.max(16, t.want) })).sort((a, b) => a.x - b.x || (a.jack < b.jack ? -1 : 1));
+  const wide = (t: Tab) => 34 + width(t.name, NAME, 'plain');
+  list.forEach((t, i) => i && (t.x = Math.max(t.x, list[i - 1]!.x + wide(list[i - 1]!))));
+  // Too far to the right, they move together to the left.
+  let end = Math.max(w, 16 + list.reduce((sum, t) => sum + wide(t), 0) - 24);
+  for (const t of [...list].reverse()) {
+    t.x = Math.min(t.x, end + 14 - wide(t));
+    end = t.x - 14;
+  }
+  return list;
+}
+export const nameTag = (t: Tab & { x: number }, h: number): Word => ({ text: t.name, x: t.x + 17, y: h + EDGE, size: NAME, align: 'left', color: [1, 1, 1] });
 /** The control that turns this parameter. When none does now, the one that is nearest to it stands for it. */
 export function controlFor(m: Mirror, list: Piece[], at: Place): { piece: Piece; control: Control | null; hidden: boolean } | null {
   for (const piece of list) {
@@ -78,6 +92,14 @@ export function around(c: Control): Pick<Mark, 'x' | 'y' | 'w' | 'h' | 'r'> {
   return { x: c.x - w / 2, y: c.y - h / 2, w, h, r };
 }
 
+/** The edge of a switch itself. */
+function inner(c: Control): Pick<Mark, 'x' | 'y' | 'w' | 'h' | 'r'> {
+  const [w, h, r] = c.type === 'key' ? [c.r * 2 - 1, c.length - 1, 3] : [c.r * 2 + 1, c.r * 2 + 1, c.r + 0.5];
+  return { x: c.x - w / 2, y: c.y - h / 2, w, h, r };
+}
+/** Half of the cap of a fader, seen from above. */
+const CAP_HALF = 20;
+
 /** What swings to one side only, and so what its cable can do. All else goes 5 V to both sides. */
 const UPWARDS = new Set(['envelope out', 'midi-in gate', 'midi-in velocity', 'midi-in mod', 'keyboard gate', 'keyboard velocity', 'sequencer gate', 'sequencer clockOut']);
 function swing(m: Mirror, c: Cable): [number, number] {
@@ -96,30 +118,62 @@ export function reach(m: Mirror, at: Place, spec: Param, now: number): [number, 
   }
   return [Math.max(0, Math.min(1, now + low)), Math.max(0, Math.min(1, now + high))];
 }
-/** The range beside a control, and the dot in it. `live` is null while nothing sounds. */
-export function reachMarks(c: Control, [low, high]: [number, number], live: number | null, color: Rgb): Mark[] {
+/** A see-through second control where the CV has the value now, over the one that the hand set. Below it lies a faint
+    line for how far it can go. Lines keep a width of a few pixels at any zoom. `live` is null while nothing sounds, and
+    `scale` is pixels for a unit. */
+export function ghost(c: Control, [low, high]: [number, number], live: number | null, color: Rgb, scale: number): Mark[] {
   const all: Mark[] = [];
-  const dot = (x: number, y: number, r: number) => {
-    all.push({ kind: 'bar', x: x - r - 1, y: y - r - 1, w: 2 * r + 2, h: 2 * r + 2, r: r + 1, color: [0.03, 0.04, 0.05] }, { kind: 'bar', x: x - r, y: y - r, w: 2 * r, h: 2 * r, r, color: [1, 1, 1] });
-  };
+  const px = 1 / scale;
+  const DARK: Rgb = [0.03, 0.04, 0.05];
   if (c.type === 'knob') {
-    const far = c.r + 3.6;
     const angle = (v: number) => (v * 2 - 1) * TURN;
+    const far = c.r + 2;
+    const thick = Math.max(1.4, 1.6 * px);
     const [a, b] = [angle(low), angle(high)];
     const n = Math.max(1, Math.ceil((b - a) / 0.12));
     for (let i = 0; i < n; i++) {
-      const [t0, t1] = [a + ((b - a) * i) / n, a + ((b - a) * (i + 1)) / n];
-      const t = (t0 + t1) / 2;
-      const w = (t1 - t0) * far + 1.4;
-      all.push({ kind: 'bar', x: c.x + Math.sin(t) * far - w / 2, y: c.y - Math.cos(t) * far - 1.3, w, h: 2.6, r: 0.5, turn: t, color });
+      const t = a + ((b - a) * (i + 0.5)) / n;
+      const w = ((b - a) / n) * far;
+      all.push({ kind: 'bar', x: c.x + Math.sin(t) * far - w / 2, y: c.y - Math.cos(t) * far - thick / 2, w, h: thick, turn: t, color, alpha: 0.6 });
     }
-    if (live !== null) dot(c.x + Math.sin(angle(live)) * far, c.y - Math.cos(angle(live)) * far, c.r < 10 ? 2 : 2.6);
-  } else if (c.type === 'fader' || c.type === 'pedal') {
-    const x = c.x - (c.type === 'fader' ? c.r + 3.5 : c.r + 5);
+    if (live === null) return all;
+    // Its own pointer, longer than the real one, on a cap of colored glass.
+    const t = angle(live);
+    const [from, to] = [c.r * 0.12, c.r + 3];
+    const [mid, long] = [(from + to) / 2, to - from];
+    all.push({ kind: 'bar', x: c.x - c.r * 0.82, y: c.y - c.r * 0.82, w: c.r * 1.64, h: c.r * 1.64, r: c.r * 0.82, color, alpha: 0.2 });
+    for (const [more, tint, alpha] of [[Math.max(0.7, px), DARK, 0.7], [0, color, 0.95]] as [number, Rgb, number][]) {
+      const w = Math.max(c.r * 0.26, 3 * px) + 2 * more;
+      const h = long + 2 * more;
+      all.push({ kind: 'bar', x: c.x + Math.sin(t) * mid - w / 2, y: c.y - Math.cos(t) * mid - h / 2, w, h, r: w / 2, turn: t, color: tint, alpha });
+    }
+  } else if (c.type === 'fader') {
     const at = (v: number) => c.y + (0.5 - v) * c.length;
-    all.push({ kind: 'bar', x: x - 1.4, y: at(high) - 1, w: 2.8, h: at(low) - at(high) + 2, r: 1.4, color });
-    if (live !== null) dot(x, at(live), 2.8);
-  } else all.push({ kind: 'ring', ...around(c), color, line: live !== null && live >= 0.5 ? 1.8 : 0.6 });
+    const w = Math.max(2, 2 * px);
+    all.push({ kind: 'bar', x: c.x - w / 2, y: at(high), w, h: at(low) - at(high), r: w / 2, color, alpha: 0.45 });
+    if (live === null) return all;
+    const [W, H] = [23, 2 * CAP_HALF];
+    const [x, y] = [c.x - W / 2, at(live) - H / 2];
+    const line = Math.max(3, 2.6 * px);
+    all.push(
+      { kind: 'bar', x, y, w: W, h: H, r: 2.5, color, alpha: 0.3 },
+      { kind: 'ring', x, y, w: W, h: H, r: 2.5, color, line: Math.max(1, 1.2 * px), alpha: 0.9 },
+      { kind: 'bar', x: x - 1, y: at(live) - line / 2, w: W + 2, h: line, r: 0.5, color, alpha: 0.95 },
+    );
+  } else if (c.type === 'pedal') {
+    // Its treadle fills the unit, so a bar at its inner edge has to do.
+    const x = c.x - c.r + 5;
+    const at = (v: number) => c.y + (0.5 - v) * c.length;
+    const w = Math.max(2.6, 3 * px);
+    all.push({ kind: 'bar', x: x - w / 2, y: at(high), w, h: at(low) - at(high), r: w / 2, color, alpha: 0.6 });
+    if (live === null) return all;
+    for (const [r, tint] of [[Math.max(4, 4.6 * px), DARK], [Math.max(3, 3.4 * px), color]] as [number, Rgb][]) all.push({ kind: 'bar', x: x - r, y: at(live) - r, w: 2 * r, h: 2 * r, r, color: tint });
+  } else {
+    // A switch is lit while CV has it on.
+    const on = live !== null && live >= 0.5;
+    if (on) all.push({ kind: 'bar', ...inner(c), color, alpha: 0.3 });
+    all.push({ kind: 'ring', ...inner(c), color, line: on ? Math.max(1.8, 2.4 * px) : Math.max(0.7, 1.2 * px) });
+  }
   return all;
 }
 

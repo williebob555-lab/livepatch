@@ -41,6 +41,8 @@ export interface Socket {
   output: boolean;
   /** A small jack in the face, as on Eurorack. Then `dx` and `dy` are 0, and its plug stands up. */
   front?: boolean;
+  /** It stands on a small tab before the lower edge, and not in the face. */
+  tab?: boolean;
   /** Above the bench, in millimetres, if not the usual `JACK`. */
   high?: number;
   /** Lettering at a jack in the back, the colour of what goes through it, and whether nothing uses it yet. */
@@ -170,7 +172,10 @@ export const MODULE = 26;
 /** The kinds of cases there are. Others can be added. */
 export const FORMS = new Map<string, Form>([['pedal', { high: 34 }], ['rack', { high: 30 }], ['module', { high: MODULE }]]);
 export const formOf = (g: Gear): Form => FORMS.get(g.form) ?? { high: 30 };
+/** How high a tab at the lower edge of gear is, where CV for its controls goes in. */
+export const TAB = 12;
 export function seatOf(g: Gear, x: number, y: number): Seat {
+  if (y > g.h) return { high: TAB, tilt: 0 };
   const form = formOf(g);
   return form.at?.(g, x, y) ?? { high: form.high, tilt: 0 };
 }
