@@ -56,6 +56,8 @@ export class SettingsPanel {
   private readonly now = el('p', { className: 'pn-note', role: 'status' });
   private readonly rate = el('select', { className: 'pn-field', ariaLabel: 'Sample rate' });
   private readonly delay = el('select', { className: 'pn-field', ariaLabel: 'Delay' });
+  private readonly follow = onOff('Volume keys follow the sound', true, (followSound) => this.set({ followSound }));
+  private readonly followRow = row('Volume keys follow the sound', 'The keys on your keyboard turn the Audio In that started playing last. Short sounds like notifications don’t count.', this.follow);
   private readonly rows: HTMLElement[];
   private readonly load = el('output', { className: 'pn-value' });
   private readonly loadRow = row('Work for the processor', 'The share of its time that one core spends on the sound. Close to 100%, the sound gets gaps.', this.load);
@@ -73,7 +75,7 @@ export class SettingsPanel {
     const rack = onOff('Rack for synth modules', onRack(), setRack);
     const workspace = section('Workspace', row('Rack for synth modules', 'They line up in rows, as in a real case. Hold Shift while you move one to do the opposite.', rack));
     const computer = section('Computer', row('Windows', 'Puts the panels back where they were at first.', again));
-    this.element.append(section('Sound', this.now, this.loadRow, ...this.rows), this.cardsAll, workspace, computer);
+    this.element.append(section('Sound', this.now, this.loadRow, ...this.rows, this.followRow), this.cardsAll, workspace, computer);
     this.updates();
     void window.livepatchApp?.startAtLogin?.().then((is) => {
       const login = onOff('Start at login', is, (on) => void window.livepatchApp?.setStartAtLogin?.(on).catch(() => (login.ariaChecked = String(!on))));
@@ -166,6 +168,8 @@ export class SettingsPanel {
     this.showLoad();
     const m = this.bench.mirror;
     for (const one of this.rows) one.hidden = !m?.up;
+    // A core from before an update doesn't know it.
+    this.followRow.hidden = !m?.up || m.settings.followSound === undefined;
     this.showCards(m?.up ? m.cards : [], m?.settings.leave ?? []);
     if (!m?.up) {
       this.now.textContent = 'LivePatch’s sound is off, so its settings can’t be read.';
@@ -173,6 +177,7 @@ export class SettingsPanel {
       return;
     }
     const { status, settings } = m;
+    this.follow.ariaChecked = String(settings.followSound);
     const hz = settings.rate ?? status?.rate ?? 0;
     const gaps = (status?.overloads ?? 0) + (status?.skipped ?? 0);
     this.now.toggleAttribute('data-bad', !status?.connected);

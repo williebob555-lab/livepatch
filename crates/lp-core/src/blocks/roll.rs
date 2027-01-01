@@ -113,6 +113,8 @@ impl KindOf for Roll {
                 Param { default: 1.0, ..switch("run", "Run") },
                 switch("record", "Record"),
                 linear("pulses", "Pulses", Unit::None, (1.0, 24.0), 4.0),
+                // Only for the picture: the lowest key in it.
+                linear("bottom", "Lowest key", Unit::None, (0.0, 104.0), 48.0),
             ],
         )
     }

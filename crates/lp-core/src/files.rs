@@ -16,6 +16,11 @@ pub fn state() -> Option<PathBuf> {
         .or_else(|| Some(from("HOME")?.join(".local/state/livepatch")))
 }
 
+/// What only counts until the next login.
+pub fn runtime() -> Option<PathBuf> {
+    Some(from("XDG_RUNTIME_DIR")?.join("livepatch"))
+}
+
 /// Whole or not at all, also when the power goes out in between.
 pub fn save(path: &Path, content: &impl Serialize) -> io::Result<()> {
     if let Some(folder) = path.parent() {

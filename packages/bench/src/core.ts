@@ -19,12 +19,14 @@ export class Mirror {
   shortcuts: Shortcut[] = [];
   /** Everything that plays notes. Empty with a core that hears no MIDI yet. */
   keyboards: Keyboard[] = [];
+  /** What a MIDI Out can send to, besides apps. */
+  instruments: Keyboard[] = [];
   /** Apps that have played or recorded since the window is open, and which of them are on a call. Null with an older core. */
   programs: Program[] | null = null;
   /** Workspaces that were saved under a name. Null with a core that can't save them yet. */
   saved: SavedWorkspace[] | null = null;
   status: Status | null = null;
-  settings: Settings = { rate: null, quantum: null, leave: [] };
+  settings: Settings = { rate: null, quantum: null, leave: [], followSound: true };
   up = false;
   levels: Float32Array = new Float32Array(0);
   /** How much of the time that it has the sound takes to work out, 0 to 1, over the last second or so. */
@@ -61,7 +63,7 @@ export class Mirror {
       try {
         const w = await this.core.request({ command: 'hello', protocol: PROTOCOL });
         if (w.answer !== 'welcome') return;
-        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, apps: w.apps ?? [], cards: w.cards ?? [], shortcuts: w.shortcuts ?? [], keyboards: w.keyboards ?? [], saved: w.saved ?? null, programs: w.programs ?? null, status: w.status, settings: w.settings, revision: w.revision });
+        Object.assign(this, { patch: w.patch, catalog: w.catalog, devices: w.devices, apps: w.apps ?? [], cards: w.cards ?? [], shortcuts: w.shortcuts ?? [], keyboards: w.keyboards ?? [], instruments: w.instruments ?? [], saved: w.saved ?? null, programs: w.programs ?? null, status: w.status, settings: w.settings, revision: w.revision });
         this.undos = [];
         this.redos = [];
         this.arrange(w.layout);
@@ -128,6 +130,8 @@ export class Mirror {
       const gone = had.filter((q) => !e.programs.some((r) => r.id === q.id));
       this.programs = [...e.programs, ...gone.map((q) => ({ ...q, calls: false }))].sort((a, b) => a.name.localeCompare(b.name));
       if (this.programs.length !== had.length || calling(this.programs) !== calling(had)) this.changed('patch');
+    } else if (e.event === 'instruments') {
+      this.instruments = e.instruments;
     } else if (e.event === 'keyboards') {
       this.keyboards = e.keyboards;
       this.changed('patch');

@@ -47,6 +47,10 @@ export const LOOKS = {
   // Panels of synth modules.
   teal: { body: '#0d8f8a', metal: true, ink: WHITE, soft: rgb('#c4f3ee'), knob: 'black', cable: rgb('#2fd6cb') },
   coral: { body: '#f4553f', metal: true, ink: WHITE, soft: rgb('#ffe0d6'), knob: 'black', cable: rgb('#5fe0ff') },
+  cobalt: { body: '#1f45d6', metal: true, ink: WHITE, soft: rgb('#d0dcff'), knob: 'black', cable: rgb('#6f9bff') },
+  cherry: { body: '#d81b60', metal: true, ink: WHITE, soft: rgb('#ffd3e2'), knob: 'black', cable: rgb('#ff6ea3') },
+  aqua: { body: '#3cc6c9', metal: false, ink: DARK, soft: rgb('#0d4547'), knob: 'black', cable: rgb('#6ff0ee') },
+  ultra: { body: '#4b21c8', metal: true, ink: WHITE, soft: rgb('#ddd0ff'), knob: 'black', cable: rgb('#ffcf4a') },
   yellow: { body: '#eab308', metal: false, ink: DARK, soft: rgb('#4b3b06'), knob: 'black', cable: rgb('#ffd02e') },
   indigo: { body: '#3f46cf', metal: true, ink: WHITE, soft: rgb('#d5d8ff'), knob: 'black', cable: rgb('#8088ff') },
   magenta: { body: '#c22274', metal: true, ink: WHITE, soft: rgb('#ffd3e8'), knob: 'black', cable: rgb('#ff5fab') },

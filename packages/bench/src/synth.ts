@@ -45,8 +45,8 @@ export function keyboardSettings(m: Mirror, id: string): () => HTMLElement[] {
     if (!b) return [];
     const now = keyboardOf(b);
     const option = (value: string, textContent: string) => el('option', { value, textContent });
-    const list = el('select', { ariaLabel: 'Keyboard' }, option('', 'Any keyboard'), ...m.keyboards.map((k) => option(k.id, k.name)));
-    if (now && !m.keyboards.some((k) => k.id === now)) list.append(option(now, 'Unplugged'));
+    const list = el('select', { ariaLabel: 'Keyboard' }, option('', 'Any keyboard'), ...m.keyboards.map((k) => option(k.id, k.name)), option('livepatch:apps', 'Ableton and other apps'));
+    if (now && now !== 'livepatch:apps' && !m.keyboards.some((k) => k.id === now)) list.append(option(now, 'Unplugged'));
     list.value = now;
     list.onchange = () => void m.edit([{ edit: 'setConfig', id, key: 'keyboard', value: list.value }]);
     return [el('label', {}, 'Keyboard', list), el('small', { textContent: 'Its MIDI output has every key, for chords. Pitch and Gate play one note at a time, the newest key. A cable in its MIDI input takes the place of the keyboard.' })];
@@ -73,6 +73,7 @@ export const PANELS: Record<string, Panel> = {
     text: (b, { keyboards, patch }, block) => {
       if (Object.values(patch.cables).some((c) => 'port' in c.to && c.to.block === block && c.to.port === 'midi' && 'port' in c.from)) return 'MIDI cable';
       const id = keyboardOf(b);
+      if (id === 'livepatch:apps') return 'Ableton, apps';
       if (id) return keyboards.find((k) => k.id === id)?.name ?? 'Unplugged';
       return keyboards.length ? 'Any keyboard' : 'No keyboard';
     },
