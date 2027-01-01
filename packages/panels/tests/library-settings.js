@@ -1,6 +1,6 @@
 (async()=>{const t=await require('./lib.js')();const {p,ok,c}=t;
 const S=(f,a)=>p.evaluate(f,a);
-const mid=async s=>{const b=await p.locator(s).first().boundingBox();return [b.x+b.width/2,b.y+b.height/2]};
+const mid=async s=>{await p.locator(s).first().scrollIntoViewIfNeeded();const b=await p.locator(s).first().boundingBox();return [b.x+b.width/2,b.y+b.height/2]};
 const blocks=()=>S(()=>Object.values(lp.bench.mirror.patch.blocks).map(b=>b.kind).sort().join());
 const step=async(n,f)=>{try{await f()}catch(e){ok(n+' threw',false,e.message.split('\n')[0])}};
 // clear what an earlier run left

@@ -24,6 +24,7 @@ if(process.env.SHOT){await p.mouse.move(20,705);await p.waitForTimeout(1200);awa
 // out of sight: a level in a mix that the faders don't show
 await S(()=>t.mirror.edit([{edit:'addCable',id:'h',cable:{from:{block:'e',port:'out'},to:{block:'m',param:'strip.b/mix.x/level'},amount:.5}}]));await p.waitForTimeout(400);
 ok('a hidden level has its cable at the strip',await S(()=>{t.survey();const q=t.sockets.get('m:=strip.b/mix.x/level');return !!q?.cv.hidden&&q.cv.control?.id.startsWith('strip.b/')}));
+ok('all of it stands before the lower edge, and no two names touch',await S(()=>{t.survey();const all=[...t.sockets.values()].filter(q=>q.cv);return all.length>3&&all.every(q=>q.socket.y>q.piece.h&&all.every(o=>o===q||o.piece!==q.piece||Math.abs(o.socket.x-q.socket.x)>38))}));
 // a wireless module on a knob
 await p.mouse.click(...await ctl('c','ratio'),{button:'right'});await p.click('text=Plug in a wireless module');await until(async()=>(await into('c','ratio')).length);
 await p.waitForTimeout(500);await shut();await p.mouse.click(...await jack('l:random',0),{button:'right'});await p.click('text=Plug in a wireless module');await p.waitForTimeout(900);await shut();
