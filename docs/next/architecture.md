@@ -187,9 +187,23 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
 - **Gear has to look right from a leaning camera too.** Upright sides see only the
   bench, so `gear/src/shapes.ts` adds its light to three's reflections (`BENCH`),
   by how far the camera leans: straight on, nothing changes. The room that is
-  reflected turns along (`Stage.draw`), or colours go pale in front and dark at the
+  reflected turns along (`Stage.render`), or colours go pale in front and dark at the
   back. Check a new body at lean 0.85 and -0.85, and keep what stands up behind a
   name low, or it covers the name.
+- **The camera tilts, and the patch stays where it is** (`lean` in `bench/src/index.ts`,
+  `tilt.ts`). A tilted picture is sheared, not shortened: everything at the height
+  of jacks (`JACK`) keeps its place, and what is higher moves up by `lift`. So cables
+  need no second layout, and every place on gear that is drawn or clicked goes through
+  `up(piece, x, y)`. Words, lamps, screens and cables are drawn flat over the picture, so
+  while it is tilted `Stage.sight` also draws the depth of everything, and their shaders
+  (`SIGHT`) leave out what something taller hides. For that they say how `high` they
+  lie, and that has to be the true height of the face (`seatOf`), or of the key or
+  plate that they are written on (`standing`), or they vanish.
+  Gear nearer to the camera is hit first (`nearest`), and plugs behind a raised face not
+  at all (`screened`). Near a glass and on the way through it the camera is straight, and
+  the inside of a unit is always seen straight from outside. A piece can still ask
+  for a tilt of its own (`Piece.lean`, the Pod Go's back), which counts only while
+  nobody has tilted the camera. `bench/tests/tilt.js` tests this.
 - **Feedback is allowed.** In every circle one cable arrives 32 frames late
   (`LOOP_DELAY`), whatever the buffer size, so a patch sounds the same on every
   machine. `layout` says which one (`lags`). What goes round is held below +12 dB

@@ -1,7 +1,8 @@
 /* The glass of a unit's screen. What is behind it was drawn before, at the very place where the screen is, so the last
    picture before going through it and the first one behind it are the same, pixel for pixel. In between one sees what a
    screen is made of: its pixels, its colours coming apart, the light on the glass, and a wave where one goes through. */
-import { program } from './stage.ts';
+import { look } from './paint.ts';
+import { program, SIGHT, type Sight } from './stage.ts';
 
 /** On the canvas, in pixels from its upper left. */
 export interface Pane {
@@ -12,12 +13,13 @@ export interface Pane {
 }
 const VERTEX = `uniform vec4 pane; uniform vec2 size; out vec2 at;
 void main(){ vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1); at = c; vec2 q = (pane.xy + c * pane.zw) / size * 2. - 1.; gl_Position = vec4(q.x, -q.y, 0., 1.); }`;
-const FRAGMENT = `in vec2 at; uniform sampler2D page; uniform vec4 pane, over; uniform vec2 size, slip; uniform float near, cell; out vec4 o;
+const FRAGMENT = `in vec2 at; uniform sampler2D page; uniform vec4 pane, over; uniform vec2 size, slip; uniform float near, cell, high; out vec4 o; ${SIGHT}
 float hash(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 vec3 see(vec2 p){ vec2 lo = max(vec2(.5), vec2(pane.x, size.y - pane.y - pane.w) + .5 + slip), hi = min(size - .5, vec2(pane.x + pane.z, size.y - pane.y) - .5 + slip); return texture(page, clamp(p + slip, lo, hi) / size).rgb; }
 void main(){
   vec2 here = gl_FragCoord.xy, flat_ = vec2(here.x, size.y - here.y);
   if (over.z > 0. && all(greaterThan(flat_, over.xy)) && all(lessThan(flat_, over.xy + over.zw))) discard;
+  if (behind(high)) discard;
   if (near >= 1.) { o = vec4(see(here), 1.); return; }
   vec2 mid = at - .5; float wideness = pane.z / pane.w, far = length(mid * vec2(wideness, 1.));
   // The wave starts in the middle and is out of the picture on the other side.
@@ -56,12 +58,13 @@ export class Glass {
 
   constructor(private readonly gl: WebGL2RenderingContext) {
     this.program = program(gl, VERTEX, FRAGMENT);
-    for (const name of ['pane', 'size', 'near', 'cell', 'over', 'slip']) this.at[name] = gl.getUniformLocation(this.program, name);
+    for (const name of ['pane', 'size', 'near', 'cell', 'over', 'slip', 'high', 'sight', 'lean']) this.at[name] = gl.getUniformLocation(this.program, name);
     this.none = gl.createVertexArray();
   }
   /** `near` is 0 for a screen on the bench and 1 right behind its glass, `cell` the size of its pixels. `over` is gear
-      that hangs above it. `slip` is how far the picture was drawn from where the glass is seen, when the camera leans. */
-  draw(page: WebGLTexture, pane: Pane, near: number, cell: number, w: number, h: number, over?: Pane, slip = 0): void {
+      that hangs above it. `slip` is how far the picture was drawn from where the glass is seen, when the camera leans,
+      and `seen` what the camera saw then, with how high the glass lies. */
+  draw(page: WebGLTexture, pane: Pane, near: number, cell: number, w: number, h: number, over?: Pane, slip = 0, seen?: { sight: Sight | null; half: number; high: number }): void {
     const { gl, at } = this;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, w, h);
@@ -72,6 +75,10 @@ export class Glass {
     gl.uniform2f(at['size']!, w, h);
     gl.uniform2f(at['slip']!, 0, slip);
     gl.uniform1f(at['near']!, near);
+    gl.uniform1f(at['high']!, seen?.high ?? 0);
+    look(gl, at['sight']!, at['lean']!, seen?.sight ?? null, seen?.half ?? 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, seen?.sight?.depth ?? page);
     gl.uniform1f(at['cell']!, cell);
     gl.bindVertexArray(this.none);
     gl.activeTexture(gl.TEXTURE0);
