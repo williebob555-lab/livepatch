@@ -27,7 +27,7 @@ type Message = (usize, [u8; 3]);
 pub struct Bell(Arc<OwnedFd>);
 
 impl Bell {
-    pub fn new() -> Self {
+    pub fn build() -> Self {
         // SAFETY: it takes no pointers, and what it returns belongs to nobody else.
         let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
         assert!(fd >= 0, "no eventfd: {}", std::io::Error::last_os_error());
@@ -70,7 +70,7 @@ pub struct Moved {
 
 pub fn ring() -> (Ringer, Moved) {
     let (to, from) = RingBuffer::new(MOST);
-    let bell = Bell::new();
+    let bell = Bell::build();
     (Ringer { to, bell: bell.clone(), news: false }, Moved { from, bell })
 }
 

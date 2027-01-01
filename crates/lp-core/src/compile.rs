@@ -157,7 +157,7 @@ pub fn compile(
         }
         let cabled = |c: &Cable| matches!(&c.to, Target::Jack(jack) if jack.block == *id && jack.port == MIDI_JACK) && c.from.jack().is_some();
         // A clock follows an app, as long as nobody chose anything else.
-        let wanted = if block.kind == CLOCK && block.config.get("keyboard").is_none() { APPS } else { keyboard_of(block) };
+        let wanted = if block.kind == CLOCK && !block.config.contains_key("keyboard") { APPS } else { keyboard_of(block) };
         if ![MIDI_IN, CLOCK].contains(&block.kind.as_str()) || wanted == NOBODY || patch.cables.values().any(cabled) {
         } else if wanted == APPS {
             listens(APPS_PORT, format!("{id} apps"));

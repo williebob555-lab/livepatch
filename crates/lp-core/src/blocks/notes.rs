@@ -53,7 +53,7 @@ impl Sent {
     pub fn show(&self, to: &[AtomicF32]) {
         let sounds = (0..128).filter(|&note| self.count.iter().any(|c| c[note] > 0));
         let mut all = sounds.map(|note| (note as f32, f32::from(self.velocity[note]) / 127.0));
-        for to in to.chunks_exact(2) {
+        for to in to.as_chunks::<2>().0 {
             let (note, velocity) = all.next().unwrap_or((-1.0, 0.0));
             to[0].store(note);
             to[1].store(velocity);

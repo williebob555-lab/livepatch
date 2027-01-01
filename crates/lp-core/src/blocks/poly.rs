@@ -391,7 +391,7 @@ impl Processor for Choir {
 
     /// For each voice its note, or -1, and how loud it is.
     fn trace(&self, to: &[AtomicF32]) {
-        for (to, voice) in to.chunks_exact(2).zip(&self.voices) {
+        for (to, voice) in to.as_chunks::<2>().0.iter().zip(&self.voices) {
             to[0].store(if voice.sounds() { MIDDLE + voice.pitch } else { -1.0 });
             to[1].store(voice.level * voice.velocity.sqrt());
         }

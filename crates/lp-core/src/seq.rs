@@ -55,7 +55,7 @@ pub struct Outside {
 pub fn door() -> (Door, Outside) {
     let (out, leaving) = RingBuffer::new(MOST);
     let (arriving, into) = RingBuffer::new(MOST);
-    let bell = Bell::new();
+    let bell = Bell::build();
     (Door { out, into, bell: bell.clone() }, Outside { out: leaving, into: arriving, bell })
 }
 

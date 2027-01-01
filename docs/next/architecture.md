@@ -598,8 +598,8 @@ looks in `packages/bench/src/tuner.ts`, tested by `packages/bench/tests/tuner.js
 
 ## Modules of a synthesizer
 
-MIDI In, Keyboard, Sequencer, Oscillator, Noise, Filter, Envelope, VCA, LFO, Sample & Hold and Math (`crates/lp-core/src/blocks`, shared
-parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
+MIDI In, MIDI Out, MIDI to CV, CV to MIDI, Clock, Arpeggiator, Chord, Piano Roll, Poly Synth, Keyboard, Sequencer, Oscillator, Noise, Filter, Envelope, VCA, LFO, Sample & Hold and Math (`crates/lp-core/src/blocks`, shared
+parts in `modular.rs`; panels in `packages/bench/src/synth.ts` and `midi.ts`).
 
 - **Volts:** a sample of 1.0 is 10 V. Pitch is one volt per octave (0.1), with 0 V at
   middle C. A gate is open above 1 V. Oscillators and LFOs swing by 5 V to both
@@ -640,8 +640,26 @@ parts in `modular.rs`; panels in `packages/bench/src/synth.ts`).
   at a port of the block's own (`port_of` in `midi.rs`), and are heard from the start of
   the next cycle. While nothing runs, a press is dropped, or it would sound much later.
   A note lasts at least 20 ms, because both ends of a click can come in one cycle.
+- **MIDI cables** carry whole messages. MIDI In, MIDI to CV, Chord, the Piano Roll and the Arpeggiator have a MIDI output
+  (port id `notes`). A processor counts its MIDI jacks apart from the others: `inputs.midi(0)` is the first
+  MIDI jack and `inputs.get(0, _)` the first jack for CV, wherever they stand in the list of ports. What makes
+  or changes notes sends them through `Sent` in `blocks/notes.rs`, which ends each of them.
+- **The Piano Roll** keeps its notes in the config as `notes`, each `[key, start, length, velocity]` in 96ths of a beat. An
+  edit of it is a small one and changes no wiring: the service puts the notes on a `Sheet` of atomics that the audio
+  thread reads. What was recorded comes back through a queue, and becomes an edit like any other.
+- **The Clock** counts 24 ticks a beat. Each pulse from outside says at which tick it is, and until the next one it goes on
+  at the same tempo, but never past that pulse, so no tick comes twice or is lost.
 - PipeWire 1.4 and later send MIDI as UMP packets, earlier ones as bytes. `midi.rs`
   reads both.
+- **Apps and instruments** (`seq.rs`). Programs in Wine, such as Ableton, know only ALSA's sequencer and see no MIDI
+  port of a PipeWire node. So LivePatch is a client there too, with a port `LivePatch` for both directions that is there
+  as long as the core runs, since programs may look for ports only when they start. A MIDI Out without an instrument comes
+  out of it. Each instrument in use has a port of ours that is hidden from others and connected to it, also again after
+  it was unplugged. What goes out has the time when it is due, and the kernel sends it then: with cycles of
+  21 ms a clock was 0.3 ms off in the middle (`tests/ports.rs`, in an emulated computer). `keyboard()` in `audio.rs` leaves
+  our own port out, or "Any keyboard" would hear what we send. The simulated core opens no ports.
+- `tests/ports.rs` needs `/dev/snd/seq`, which a container has not: the built test runs in QEMU with a kernel of Ubuntu,
+  its modules `snd-seq` and `snd-hrtimer`, and busybox. Real hardware and Ableton itself were not tried yet.
 - A block that makes sound by itself (`KindOf::sounds_alone`) keeps the node running
   while it reaches hardware, as a microphone does.
 - `crates/lp-core/tests/controls.py` turns a parameter from a MIDI file through a real
@@ -780,7 +798,7 @@ hand once. Later ones come by themselves and need no password, because they go t
 
 Still open:
 
-- No block sends MIDI out of the graph. `bindings` know no endless knobs that send
+- `bindings` know no endless knobs that send
   steps instead of a place, and were never tried with a real controller.
 - The node stops as soon as the last app stops, which would cut off the tail of
   a delay or reverb. To be solved with the first block that has one.

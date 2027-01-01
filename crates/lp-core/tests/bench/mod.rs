@@ -15,7 +15,7 @@ pub const RATE: u32 = 48_000;
 /// A patch whose cables are `from.port > to.port`, with `~3` for a wireless module on channel 3. What goes into `out.1`, `out.2`… is recorded.
 pub struct Bench {
     pub graph: Graph,
-    renderer: Renderer,
+    pub renderer: Renderer,
     pub effects: Effects,
     pub patch: Patch,
     outs: usize,
