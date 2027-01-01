@@ -6,7 +6,7 @@ const set=(id,param,value)=>({edit:'setParam',id,param,value});
 await q.reset([B('h','hardware-in','Mic 1',-420,40,{config:{device:'',channels:[1]}}),B('e','eq','EQ',0,0),B('c','compressor','Compressor',280,0),B('g','noise-gate','Noise Gate',560,0),B('o','app-out','Stream',860,60,{config:{channels:2}}),C('1','h','e'),C('2','e','c'),C('3','c','g'),C('4','g','o')]);
 const drawn=id=>S(id=>{t.survey();return JSON.stringify(t.list().find(q=>q.id===id).drawn)},id);
 const edit=e=>S(e=>t.mirror.edit(e),e);
-ok('as large as before',await S(()=>{t.survey();return ['e','c','g'].every(id=>{const q=t.list().find(q=>q.id===id);return q.w===200&&q.h===260&&q.sockets.every(s=>s.y===140)})}));
+ok('as large as before',await S(()=>{t.survey();return ['e','c','g'].every(id=>{const q=t.list().find(q=>q.id===id);return q.w===200&&q.h===260&&q.sockets.every(s=>s.y===(s.id==='g:gate'?180:140))})}));
 await p.waitForTimeout(300);ok('a gate that rests is open',await S(()=>t.shownOf('g gate 0')?.lamps===1));await pic('rest');
 // Letters reach .36 of their size above the middle and below it, and those like g another .22.
 ok('nothing lies on the round edges',await S(()=>t.list().filter(q=>q.form==='pedal').every(q=>{const r=(q.round??11)/.508,at=[...q.words.flatMap(w=>[w.y-w.size*.36,w.y+w.size*.58]),...(q.panes??[]).flatMap(s=>[s.y-4.9,s.y+s.h+4.9])];return at.every(y=>y>=r&&y<=q.h-r)})));

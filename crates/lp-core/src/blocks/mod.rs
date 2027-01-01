@@ -171,12 +171,15 @@ fn loudest(inputs: &lp_graph::Inputs, i: usize) -> f32 {
 }
 
 /// The code of an [`effect`]. `build` gets the rate and the number of channels.
+/// Jacks that come after its output are for CV and have one channel.
 fn one_in_one_out(kind: Kind, build: fn(f32, usize) -> Box<dyn Processor>) -> Arc<dyn Effect> {
-    Arc::new(Through { params: kind.params, build })
+    let outputs = kind.ports.iter().filter(|p| p.direction == Direction::Out).count();
+    Arc::new(Through { params: kind.params, outputs, build })
 }
 
 struct Through {
     params: Vec<Param>,
+    outputs: usize,
     build: fn(f32, usize) -> Box<dyn Processor>,
 }
 
@@ -188,7 +191,10 @@ impl Effect for Through {
         1
     }
     fn outputs(&self) -> usize {
-        1
+        self.outputs
+    }
+    fn width(&self, output: usize, inputs: &[usize]) -> usize {
+        if output == 0 { inputs[0] } else { 1 }
     }
     fn build(&self, rate: f32, inputs: &[usize]) -> Box<dyn Processor> {
         (self.build)(rate, inputs[0])
