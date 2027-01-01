@@ -83,11 +83,12 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
    what plays, or plays as `WEBRTC VoiceEngine`, the name of Discord's own voice part. So
    a muted Discord still counts, and its message sounds do not. The registry of PipeWire
    does not say which program a stream is from, so `audio.rs` binds every stream for its
-   `application.process.binary`. A call counts after 1 s and is over after 5 s, because
-   apps try the microphone and calls reconnect. What was before is kept in `calls.json`,
+   `application.process.binary`. A call in Discord counts at once, one in another app
+   after 0.5 s, because apps try the microphone, and it is over after 1 s without streams.
+   It was 5 s first, which was far too long for somebody who waits for their music. What was before is kept in `calls.json`,
    for a core that is restarted during a call. The event `programs` tells windows who is
    on one. `crates/lp-core/tests/calls.py` tests it with streams that say what those of
-   Discord say; the real Discord has not been seen with it.
+   Discord say; it works with the real Discord, too.
    In launchers up to 0.2.3 every call of `livepatch-core` counts as a start, and
    the second one makes them give up a version on trial. The launcher is not
    part of an update. A command that has to work with those ends in
