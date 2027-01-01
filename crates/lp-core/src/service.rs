@@ -15,13 +15,13 @@ use crate::remote::SECONDS;
 use crate::shortcuts::{self, Action, Shortcuts, Told};
 use crate::files;
 use crate::controls::{self, Controls};
-use crate::scenes;
+use crate::{saved, scenes};
 use crate::tray::{self, Tray};
 use lp_graph::{Graph, GraphError};
 use lp_protocol::*;
 use pipewire::main_loop::MainLoopRc;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -347,6 +347,10 @@ impl Service {
                 Ok(Answer::Done)
             }
             Command::Load { patch } => self.load(patch),
+            Command::SaveWorkspace { name, patch, picture } => self.keep(|folder| saved::save(folder, &name, patch, picture)),
+            Command::RenameWorkspace { name, to } => self.keep(|folder| saved::rename(folder, &name, &to)),
+            Command::RemoveWorkspace { name } => self.keep(|folder| saved::remove(folder, &name)),
+            Command::OpenWorkspace { name } => self.open_saved(&name),
             Command::SetSettings { settings } => self.set_settings(settings),
             Command::Levels => return self.levels(from),
             Command::Quit => Ok(Answer::Done),
@@ -397,6 +401,7 @@ impl Service {
             apps: self.apps.clone(),
             programs: self.programs.clone(),
             keyboards: self.keyboards.clone(),
+            saved: self.saved_folder().map(|folder| saved::list(&folder)).unwrap_or_default(),
             shortcuts: self.shortcuts(),
             status: self.status.clone(),
             layout: self.layout.clone(),
@@ -943,6 +948,27 @@ impl Service {
             self.status = status.clone();
             self.broadcast(Event::Status { status });
         }
+    }
+
+    // ---- saved workspaces ------------------------------------------------------
+
+    fn saved_folder(&self) -> Result<PathBuf, Problem> {
+        let none = || problem(ProblemCode::Invalid, "There is no folder to save workspaces in.");
+        self.folder.as_ref().map(|folder| folder.join("saved")).ok_or_else(none)
+    }
+
+    /// Changes what is saved, and tells all windows.
+    fn keep(&mut self, change: impl FnOnce(&Path) -> Result<(), Problem>) -> Result<Answer, Problem> {
+        let folder = self.saved_folder()?;
+        change(&folder)?;
+        self.broadcast(Event::Saved { saved: saved::list(&folder) });
+        Ok(Answer::Done)
+    }
+
+    fn open_saved(&self, name: &str) -> Result<Answer, Problem> {
+        let (patch, picture) = saved::open(&self.saved_folder()?, name)?;
+        let (patch, left_out) = document::fit(patch, &self.kinds)?;
+        Ok(Answer::Opened { patch, left_out, picture })
     }
 
     // ---- files -----------------------------------------------------------------

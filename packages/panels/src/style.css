@@ -505,6 +505,15 @@
   filter: drop-shadow(1px 3px 3px rgb(0 0 0 / 0.55));
   transition: transform var(--quick);
 }
+.pn-tile.pn-kept img {
+  height: 48px;
+  margin: 12px 0;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+}
+.pn-tile.pn-kept {
+  overflow-wrap: anywhere;
+}
 .pn-tile:hover img {
   transform: translateY(-3px) scale(1.12);
 }
