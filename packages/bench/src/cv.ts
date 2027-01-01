@@ -75,7 +75,8 @@ export function controlFor(m: Mirror, list: Piece[], at: Place): { piece: Piece;
   const module = at.param.match(/^(strip\.[^/]+\/mod\.[^/]+\/)/)?.[1];
   const send = at.param.match(/^(strip\.[^/]+\/)mix\./)?.[1];
   const mix = at.param.match(/^mix\.([^/]+)\//)?.[1];
-  const control = module ? find((id) => id === `${module}on`) : send ? piece.controls.find((c) => c.type === 'fader' && c.id.startsWith(send)) ?? null : mix ? find((id) => id === `show ${mix}`) : null;
+  const stands = piece.stands?.(at.param);
+  const control = stands ? find((id) => id === stands) : module ? find((id) => id === `${module}on`) : send ? piece.controls.find((c) => c.type === 'fader' && c.id.startsWith(send)) ?? null : mix ? find((id) => id === `show ${mix}`) : null;
   return { piece, control, hidden: true };
 }
 /** How near a place on a piece is to one of its controls. Infinity: not on it. */

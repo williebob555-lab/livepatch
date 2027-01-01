@@ -53,49 +53,49 @@ impl KindOf for Eq {
 /// A state variable filter after Andrew Simper (cytomic.com), which stays
 /// calm when it is moved quickly. All that a band needs per sample.
 #[derive(Clone, Copy, PartialEq)]
-struct Shape {
+pub(super) struct Shape {
     a: [f64; 3],
     /// How much of the input, the band and the low part are in the output.
     m: [f64; 3],
 }
 
 impl Shape {
-    fn flat() -> Self {
+    pub fn flat() -> Self {
         Self { a: [1.0, 0.0, 0.0], m: [1.0, 0.0, 0.0] }
     }
 
-    fn new(g: f64, k: f64, m: [f64; 3]) -> Self {
+    pub fn new(g: f64, k: f64, m: [f64; 3]) -> Self {
         let a1 = 1.0 / (1.0 + g * (g + k));
         Self { a: [a1, g * a1, g * g * a1], m }
     }
 
-    fn low_cut(w: f64) -> Self {
-        let k = 1.0 / FRAC_1_SQRT_2;
+    pub fn low_cut(w: f64, q: f64) -> Self {
+        let k = 1.0 / q;
         Self::new(w, k, [1.0, -k, -1.0])
     }
 
-    fn low(w: f64, decibels: f64) -> Self {
-        let (a, k) = (10f64.powf(decibels / 40.0), 1.0 / FRAC_1_SQRT_2);
+    pub fn low(w: f64, decibels: f64, q: f64) -> Self {
+        let (a, k) = (10f64.powf(decibels / 40.0), 1.0 / q);
         Self::new(w / a.sqrt(), k, [1.0, k * (a - 1.0), a * a - 1.0])
     }
 
-    fn high(w: f64, decibels: f64) -> Self {
-        let (a, k) = (10f64.powf(decibels / 40.0), 1.0 / FRAC_1_SQRT_2);
+    pub fn high(w: f64, decibels: f64, q: f64) -> Self {
+        let (a, k) = (10f64.powf(decibels / 40.0), 1.0 / q);
         Self::new(w * a.sqrt(), k, [a * a, k * (1.0 - a) * a, 1.0 - a * a])
     }
 
-    fn bell(w: f64, decibels: f64) -> Self {
+    pub fn bell(w: f64, decibels: f64, q: f64) -> Self {
         let a = 10f64.powf(decibels / 40.0);
-        let k = 1.0 / (MID_Q * a);
+        let k = 1.0 / (q * a);
         Self::new(w, k, [1.0, k * (a * a - 1.0), 0.0])
     }
 
-    fn between(from: &Self, to: &Self, share: f64) -> Self {
+    pub fn between(from: &Self, to: &Self, share: f64) -> Self {
         let mix = |a: [f64; 3], b: [f64; 3]| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * share);
         Self { a: mix(from.a, to.a), m: mix(from.m, to.m) }
     }
 
-    fn run(&self, memory: &mut [f64; 2], x: f64) -> f64 {
+    pub fn run(&self, memory: &mut [f64; 2], x: f64) -> f64 {
         let [s1, s2] = *memory;
         let v3 = x - s2;
         let v1 = self.a[0] * s1 + self.a[1] * v3;
@@ -120,10 +120,10 @@ impl Equalizer {
         let w = |hertz: f64| (PI * (hertz / self.rate).min(0.49)).tan();
         let value = |i: usize| values[i].to as f64;
         [
-            Shape::low_cut(w(value(LOW_CUT))),
-            Shape::low(w(LOW_AT), value(LOW)),
-            Shape::bell(w(value(MID_AT)), value(MIDDLE)),
-            Shape::high(w(HIGH_AT), value(HIGH)),
+            Shape::low_cut(w(value(LOW_CUT)), FRAC_1_SQRT_2),
+            Shape::low(w(LOW_AT), value(LOW), FRAC_1_SQRT_2),
+            Shape::bell(w(value(MID_AT)), value(MIDDLE), MID_Q),
+            Shape::high(w(HIGH_AT), value(HIGH), FRAC_1_SQRT_2),
         ]
     }
 }

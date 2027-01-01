@@ -21,6 +21,7 @@ pub mod mixer;
 pub mod modular;
 pub mod noise;
 pub mod oscillator;
+pub mod parametric;
 pub mod reverb;
 pub mod sample_hold;
 pub mod sequencer;
@@ -45,6 +46,7 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
     vec![
         Box::new(mixer::Mixer),
         Box::new(eq::Eq),
+        Box::new(parametric::Parametric),
         Box::new(compressor::Compressor),
         Box::new(gate::Gate),
         Box::new(gain::Gain),
