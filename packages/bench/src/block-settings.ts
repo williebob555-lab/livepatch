@@ -4,7 +4,7 @@ import { jackName, nextJack, unused } from './blocks.ts';
 import { channelsIn, oneMore } from './inputs.ts';
 import { el } from './chrome.ts';
 import { newId, type Mirror } from './core.ts';
-import { appChannelsOf, appOf, channelsOf, deviceOf, isHardware, KINDS, lookOf, unitOf } from './gear.ts';
+import { appChannelsOf, appOf, channelsOf, deviceOf, isHardware, KINDS, lookOf, unitOf, valueOf } from './gear.ts';
 import { portName } from './ports.ts';
 
 export interface Settings {
@@ -73,6 +73,20 @@ function count(title: string, n: number, less: (() => void) | null, more: (() =>
   plus.onclick = () => more?.();
   return el('div', { className: 'lp-count' }, el('span', { textContent: title }), minus, el('output', { textContent: String(n) }), plus);
 }
+
+/** What the clock in the jack of a Delay is. */
+export const clockSettings = (m: Mirror, id: string) => (): HTMLElement[] => {
+  const b = m.patch.blocks[id];
+  const spec = m.kind(b?.kind ?? '')?.params.find((q) => q.id === 'pulses');
+  if (!b || !spec) return [];
+  const now = Math.round(valueOf(b, 'pulses', spec));
+  const usual: [number, string][] = [[1, 'Once a beat'], [2, 'Every eighth'], [4, 'Every sixteenth, as the Sequencer'], [24, '24 times a beat, as drum machines']];
+  if (!usual.some(([n]) => n === now)) usual.push([now, `${now} times a beat`]);
+  const list = el('select', { ariaLabel: 'Clock' }, ...usual.sort(([a], [c]) => a - c).map(([n, text]) => el('option', { value: String(n), textContent: text })));
+  list.value = String(now);
+  list.onchange = () => void m.edit([{ edit: 'setParam', id, param: 'pulses', value: +list.value === spec.default ? null : +list.value }]);
+  return [el('label', {}, 'Clock ticks', list), el('small', { textContent: 'With a cable in its Clock jack, the echoes follow that clock, and the Time knob becomes Note. T is a triplet, D is dotted.' })];
+};
 
 /** The jacks that are in use, each with its channels. */
 const hardware = (m: Mirror, unit: string, kind: string, room: Room, jack?: string) => {

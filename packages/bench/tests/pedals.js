@@ -18,6 +18,17 @@ await step('delay',async()=>{
  z=await pull('d','time',0,-60);ok('all the way up it is all of both',near(await read('d','mix'),50,.01));
  z=await pull('d','dry',0,5);ok('then the dry sound can go down',near(z[1],5,1.5)&&await read('d','mix')>50,await read('d','mix'));
 });
+await step('clock',async()=>{
+ const has=()=>S(()=>{t.survey();return t.list().find(q=>q.id==='d').controls.map(c=>c.id)});
+ ok('without a clock it has its time',(await has()).includes('time')&&!(await has()).includes('note'));
+ await S(()=>t.mirror.edit([{edit:'addBlock',id:'s',block:{kind:'sequencer',name:'Sequencer',at:{x:0,y:400}}},{edit:'addCable',id:'k',cable:{from:{block:'s',port:'clockOut'},to:{block:'d',port:'clock'}}}]));await p.waitForTimeout(400);
+ ok('with one it has a note',(await has()).includes('note')&&!(await has()).includes('time'));
+ const words=()=>S(()=>{t.survey();return t.list().find(q=>q.id==='d').words.map(w=>w.text)});ok('an eighth at first',(await words()).includes('1/8')&&(await words()).includes('1 beat'));
+ const w=await S(()=>{const q=t.list().find(q=>q.id==='d').grips.find(h=>h.id==='time');return q.w*t.view.scale});
+ await pull('d','time',w*(.75-.5)/4,0);ok('the first echo goes from note to note',await read('d','note')===7&&(await words()).includes('1/8 D'),await read('d','note'));
+ await S(()=>t.mirror.edit([{edit:'removeCable',id:'k'},{edit:'removeBlock',id:'s'}]));await p.waitForTimeout(400);
+ ok('and back to its time',(await has()).includes('time')&&(await words()).includes('1 s'));
+});
 await step('reverb',async()=>{
  let z=await pull('r','decay',20,0);ok('the line follows the hand',near(z[0],20,1.5)&&await read('r','decay')>3,await read('r','decay'));
  z=await pull('r','preDelay',8,5);ok('and where it begins',near(z[0],8,1.5)&&near(z[1],5,1.5),JSON.stringify([await read('r','preDelay'),await read('r','mix')]));
