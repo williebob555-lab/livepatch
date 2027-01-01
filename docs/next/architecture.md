@@ -184,6 +184,12 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   A piece that is still being carried has a glass too, but nothing may go through it
   (`isOpen`): the core doesn't know it. `bench/tests/custom-block-place.js` tests
   this, on a page built with `PANELS=1`.
+- **Gear has to look right from a leaning camera too.** Upright sides see only the
+  bench, so `gear/src/shapes.ts` adds its light to three's reflections (`BENCH`),
+  by how far the camera leans: straight on, nothing changes. The room that is
+  reflected turns along (`Stage.draw`), or colours go pale in front and dark at the
+  back. Check a new body at lean 0.85 and -0.85, and keep what stands up behind a
+  name low, or it covers the name.
 - **Feedback is allowed.** In every circle one cable arrives 32 frames late
   (`LOOP_DELAY`), whatever the buffer size, so a patch sounds the same on every
   machine. `layout` says which one (`lags`). What goes round is held below +12 dB

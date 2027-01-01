@@ -149,6 +149,10 @@ function build(g: Gear): THREE.Mesh[] {
   for (let i = 0; i < count; i++) strip(CHEEK + STRIP * i, STRIP, false);
   strip(end, MAIN, true);
 
+  // Air goes out through the back of the mixes, in two rows of slots.
+  const vents = Math.floor((MAIN - 60) / 14);
+  for (let i = 0; i < vents; i++) for (const y of [24, 48]) still.add(mesh(shapes.slab(3, 0.6, 16, 0.25, 0.1), dark, (end + MAIN / 2 + (i - (vents - 1) / 2) * 14) * MM, y, 0.5));
+
   // The rest for the hands, over the whole width: flat on top, where the name is printed, with a round edge in front of it.
   const hands: [number, number][] = [[rest, 5], [rest, 30]];
   for (let i = 0; i <= 8; i++) hands.push([rest + 4 - 4 * Math.cos((i / 8) * (Math.PI / 2)), 30 + 3 * Math.sin((i / 8) * (Math.PI / 2))]);

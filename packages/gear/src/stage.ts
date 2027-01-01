@@ -392,6 +392,8 @@ export class Stage {
   draw(view: View, w: number, h: number, ratio: number): void {
     if (this.leaning !== (view.lean ?? 0)) {
       this.leaning = view.lean ?? 0;
+      // The room leans along, so that a face reflects the same as from straight above, and keeps its colour.
+      this.scene.environmentRotation.x = -this.leaning;
       this.plugs(this.plugList);
     }
     const now = [view.x, view.y, view.scale, view.lean ?? 0, w, h, ratio].join();
@@ -535,6 +537,14 @@ function mat(inside: boolean): THREE.Mesh {
   return floor;
 }
 
+/** Where the shell of a pedal begins. */
+const BASE = 6.2;
+/** What a pedal stands on: a plate in its colour with a dark seam above it, and rubber below. */
+const footing = (w: number, h: number, skin: THREE.Material) => {
+  const { rubber } = shapes.materials();
+  return [solid(shapes.slab(w - 0.8, h - 0.8, 2.8, 0.8, 0.3), skin, w / 2, 2, h / 2), solid(shapes.slab(w - 1, h - 1, 1.8, 0.8, 0.1), rubber, w / 2, 4.7, h / 2), solid(shapes.slab(w - 6, h - 6, 3, 2, 0.5), rubber, w / 2, 0, h / 2)];
+};
+
 /** What does not move on a piece of gear: its case, the glass of its meters, and its print. */
 function body(g: Gear, skin: THREE.Material): THREE.Group {
   const w = g.w * MM;
@@ -564,37 +574,43 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
     const a = h / 2;
     const r = g.round ?? ROUND;
     const side = new THREE.Shape();
-    side.moveTo(-a + 1.5, 3);
-    side.lineTo(-a, 6);
+    side.moveTo(-a + 0.6, BASE);
+    side.lineTo(-a, BASE + 0.7);
     side.lineTo(-a, top - r);
     side.absarc(-a + r, top - r, r, Math.PI, Math.PI / 2, true);
     side.lineTo(a - r, top);
     side.absarc(a - r, top - r, r, Math.PI / 2, 0, true);
-    side.lineTo(a, 6);
-    side.lineTo(a - 1.5, 3);
+    side.lineTo(a, BASE + 0.7);
+    side.lineTo(a - 0.6, BASE);
     side.closePath();
     const shell = new THREE.ExtrudeGeometry(side, { depth: w - 1.4, bevelEnabled: true, bevelThickness: 0.7, bevelSize: 0.7, bevelSegments: 3, curveSegments: 14 });
     shell.translate(0, -0.7, -(w - 1.4) / 2);
     shell.rotateY(-Math.PI / 2);
-    still.add(solid(shell, skin, w / 2, 0, h / 2), solid(shapes.slab(w - 6, h - 6, 3, 2, 0.5), m.rubber, w / 2, 0, h / 2));
+    still.add(solid(shell, skin, w / 2, 0, h / 2), ...footing(w, h, skin));
   } else if (g.form === 'module') {
-    // A thin panel with a groove around it, over the case that holds it. A row of them looks like a rack.
-    still.add(solid(shapes.slab(w - 0.2, h, top - 3, 0.6, 0.3), m.body, w / 2, 0, h / 2), solid(shapes.slab(w - 0.7, h - 0.7, 2.6, 0.5, 0.45), skin, w / 2, top - 2.6, h / 2));
+    // A thin panel over the case that holds it, screwed to a metal rail at each end. A row of them looks like a rack.
+    still.add(solid(shapes.slab(w - 0.2, h - 1.2, top - 9.4, 0.6, 0.3), m.dark, w / 2, 1.4, h / 2), solid(shapes.slab(w - 0.7, h - 0.7, 2.6, 0.5, 0.45), skin, w / 2, top - 2.6, h / 2));
+    still.add(solid(shapes.slab(w - 4, h - 4, 2, 0.6, 0.3), m.recess, w / 2, 0, h / 2), solid(new THREE.BoxGeometry(w - 0.4, 5.4, h - 2), m.recess, w / 2, top - 5.4, h / 2));
+    for (const z of [2.8, h - 2.8]) for (const y of [top - 7.4, top - 3.9]) still.add(solid(new THREE.BoxGeometry(w - 0.2, 2, 4.6), m.nickel, w / 2, y, z));
     for (const x of w > 45 ? [4.4, w - 4.4] : [w / 2]) {
-      for (const y of [3.4, h - 3.4]) {
-        still.add(solid(new THREE.CylinderGeometry(2.1, 2.3, 1.1, 24), m.nickel, x, top + 0.5, y));
-        const slot = solid(new THREE.BoxGeometry(3, 0.1, 0.55), m.recess, x, top + 1.08, y);
+      for (const y of [2.1, h - 2.1]) {
+        still.add(solid(new THREE.CylinderGeometry(1.6, 1.75, 0.9, 24), m.nickel, x, top + 0.4, y));
+        const slot = solid(new THREE.BoxGeometry(2.3, 0.1, 0.45), m.recess, x, top + 0.88, y);
         slot.rotation.y = x + y;
         still.add(slot);
       }
     }
   } else {
-    still.add(solid(shapes.slab(w - 5, h - 5, top - 4, 3, 1), m.body, w / 2, 0, h / 2), solid(shapes.slab(w, h, 4, 3, 1), skin, w / 2, top - 4, h / 2));
+    still.add(solid(shapes.slab(w - 5, h - 5, top - 6, 3, 1), m.body, w / 2, 2, h / 2), solid(shapes.slab(w, h, 4, 3, 1), skin, w / 2, top - 4, h / 2), solid(shapes.slab(w - 12, h - 12, 3, 3, 0.5), m.rubber, w / 2, 0, h / 2));
+    // Air goes through slots in the front and the back.
+    const count = Math.floor((w - 24) / 9);
+    for (let i = 0; i < count; i++) for (const z of [2.4, h - 2.4]) still.add(solid(shapes.slab(5.6, 0.5, 9, 0.2, 0.05), m.recess, w / 2 + (i - (count - 1) / 2) * 9, 9, z));
   }
   // A screen lies deep in a frame that stands up from the case.
+  const rim = g.form === 'module' ? 1.9 : 2.6; // A module has its name right behind it.
   for (const q of g.panes ?? []) {
     const [pw, ph, x, y] = [q.w * MM, q.h * MM, (q.x + q.w / 2) * MM, (q.y + q.h / 2) * MM];
-    still.add(solid(shapes.slab(pw + 1, ph + 1, 0.4, 1, 0.1), m.gloss, x, top - 0.1, y), solid(shapes.slab(pw + 5, ph + 5, 2.6, 2.6, 0.9, [shapes.hole(0, 0, pw + 1.8, ph + 1.8, 1.8)] as never[], 3), m.dark, x, top - 0.1, y));
+    still.add(solid(shapes.slab(pw + 1, ph + 1, 0.4, 1, 0.1), m.gloss, x, top - 0.1, y), solid(shapes.slab(pw + 5, ph + 5, rim, 2.6, 0.9, [shapes.hole(0, 0, pw + 1.8, ph + 1.8, 1.8)] as never[], 3), m.dark, x, top - 0.1, y));
   }
   const framed = (q: { x: number; y: number }) => g.panes?.some((f) => q.x >= f.x && q.y >= f.y && q.x < f.x + f.w && q.y < f.y + f.h);
   for (const q of g.meters) if (!framed(q)) still.add(solid(shapes.slab((q.w + 8) * MM, (q.h + 8) * MM, 0.7, 1.4, 0.3), m.gloss, (q.x + q.w / 2) * MM, top - 0.1, (q.y + q.h / 2) * MM));
@@ -638,7 +654,7 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
       for (const s of g.sockets) {
         if (!s.front || !s.output) continue;
         pen.beginPath();
-        pen.roundRect(s.x - 16.5, s.y - 22, 33, 34, 4);
+        pen.roundRect(s.x - 16.5, s.y - 22, 33, 30.5, 4);
         pen.fill();
       }
       for (const s of g.sockets) {
