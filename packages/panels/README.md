@@ -9,6 +9,7 @@ pins and look are taken over from LiveBench.
 - `dock.ts`: the panels' arrangement, on `dockview`. It is kept in localStorage (`livepatch.layout*`).
 - `pins.ts`: cards that keep the levels and knobs of some gear in view. They snap to the corners of the bench.
 - `library.ts`, `settings.ts`, `customize.ts`: one panel each. They share the bench's `Mirror`, so there is one undo.
+- `mixer-window.ts`: `openMixer(document.body, connect(), id)` fills a window with one mixer and nothing else.
 
 What the app has to provide:
 
@@ -17,6 +18,7 @@ What the app has to provide:
 - esbuild loaders `.woff2=binary`, `.css=text`, `.webp=dataurl`.
 - `window.livepatchApp.startAtLogin()` and `.setStartAtLogin(on)`. Without them that row is not shown.
 - `window.livepatchApp.version()` and `.update`, for the section Updates and the button in the bar when one is ready.
+- `window.livepatchWindow`, for the window of a mixer and its fullscreen. Without it, that is a pop-up of the browser.
 
 Tests: `tests/`, each against a freshly started simulated core. A window can only be opened again at start where pop-ups need no click, as in
 Electron. In a browser the panel comes back into the main window.

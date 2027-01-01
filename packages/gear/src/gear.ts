@@ -72,6 +72,8 @@ export interface Word {
   part?: string;
   /** What a double click on it renames. */
   names?: string;
+  /** It is the name of a jack, and only needed where that can be seen. */
+  jack?: true;
 }
 /** A black glass with the levels of some channels behind it. */
 export interface Meter {

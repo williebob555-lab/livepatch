@@ -141,7 +141,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     p.words.push(word(p, String(i + 1), direct ? x - 20 : x, 9, 9, { color: SOFT }));
     if (direct) {
       p.sockets.push(socket(`${id}:${path}out`, x + 20, 0, 0, -1, true));
-      p.words.push(word(p, `${i + 1} OUT`, x + 20, 9, 8.5, { color: SOFT }));
+      p.words.push(word(p, `${i + 1} OUT`, x + 20, 9, 8.5, { jack: true, color: SOFT }));
     }
     p.panes!.push({ x: x - 34, y: 22, w: 68, h: 94 });
     p.meters.push({ id: `strip.${s.id}`, x: x - 7, y: 38, w: 34, h: 74, upright: true, step: 3.7, scale: METER, clip: { x: x - 7, y: 28, w: 34, h: 5.5 } });
@@ -197,10 +197,10 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
 
   // The network brings every channel of an Audio In at once, each into a strip of its own.
   p.sockets.push({ ...socket(`${id}:net`, 0, 360 + more, -1, 0, false), net: true });
-  p.words.push(word(p, 'NET', CHEEK / 2, 334 + more, 8, { color: p.look.ink }));
+  p.words.push(word(p, 'NET', CHEEK / 2, 334 + more, 8, { jack: true, color: p.look.ink }));
   // And takes a mix to each channel of an App Mic.
   p.sockets.push({ ...socket(`${id}:net-out`, p.w, 260 + more, 1, 0, true), net: true });
-  p.words.push(word(p, 'NET', p.w - CHEEK / 2, 234 + more, 8, { color: p.look.ink }));
+  p.words.push(word(p, 'NET', p.w - CHEEK / 2, 234 + more, 8, { jack: true, color: p.look.ink }));
 
   p.panes!.push({ x: main + 12, y: 22, w: MAIN - 24, h: 94 });
   const row = 74 / Math.max(3, mixes.length);
@@ -223,11 +223,11 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     if (i < 4) {
       const at = 300 + more + 40 * i;
       p.sockets.push(socket(`${id}:mix.${q.id}/out`, p.w, at, 1, 0, true));
-      p.words.push(fitted(word(p, q.name, p.w - CHEEK - 8, at, 10, { names: `mix ${q.id}`, align: 'right', color: readable(mixColor(i), face) }), 62, 7));
+      p.words.push(fitted(word(p, q.name, p.w - CHEEK - 8, at, 10, { jack: true, names: `mix ${q.id}`, align: 'right', color: readable(mixColor(i), face) }), 62, 7));
     } else {
       const at = main + 40 + 60 * (i - 4);
       p.sockets.push(socket(`${id}:mix.${q.id}/out`, at, 0, 0, -1, true));
-      p.words.push(fitted(word(p, q.name, at, 9, 9, { names: `mix ${q.id}`, color: readable(mixColor(i), face) }), 56, 7));
+      p.words.push(fitted(word(p, q.name, at, 9, 9, { jack: true, names: `mix ${q.id}`, color: readable(mixColor(i), face) }), 56, 7));
     }
   });
   p.words.push(word(p, 'Faders show', main + 41 - MIX_KEY[0] / 2, 139, 9, { align: 'left', color: SOFT }));

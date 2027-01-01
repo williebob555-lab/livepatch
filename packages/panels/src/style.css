@@ -154,6 +154,56 @@
   box-shadow: var(--recess);
 }
 
+/* A mixer in a window of its own */
+.pn-toggle.pn-apart {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.pn-toggle.pn-apart svg {
+  width: 1rem;
+  height: 1rem;
+}
+.pn-mixers {
+  display: flex;
+  gap: var(--space-1);
+  margin-right: var(--space-2);
+}
+.pn-toggle:disabled {
+  opacity: 0.5;
+}
+.pn-alone {
+  flex: 1;
+  min-height: 0;
+}
+.pn-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  gap: var(--space-4);
+  place-content: center;
+  justify-items: center;
+  font-size: var(--text-lg);
+}
+.pn-none[hidden] {
+  display: none;
+}
+.pn-mixer-window[data-full] > .pn-bar {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 0;
+  left: 0;
+  background: var(--frame);
+  box-shadow: var(--shadow);
+  transform: translateY(-110%);
+  transition: transform 140ms ease-out;
+}
+.pn-mixer-window[data-full][data-bar] > .pn-bar,
+.pn-mixer-window[data-full] > .pn-bar:focus-within:has(:focus-visible) {
+  transform: none;
+}
+
 /* Controls */
 .pn-button {
   display: inline-flex;

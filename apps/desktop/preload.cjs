@@ -13,6 +13,18 @@ contextBridge.exposeInMainWorld('livepatchLine', (on) => {
   return { send: (data) => port1.postMessage(data), close: () => port1.close() };
 });
 
+// A mixer in a window of its own, and the way between that and the workspace.
+contextBridge.exposeInMainWorld('livepatchWindow', {
+  openMixer: (id) => ipcRenderer.send('open-mixer', id),
+  openWorkspace: () => ipcRenderer.send('open-workspace'),
+  fullscreen: () => ipcRenderer.send('fullscreen'),
+  watch: (changed) => {
+    ipcRenderer.on('window', (_, now) => changed(now));
+    ipcRenderer.invoke('window').then(changed);
+  },
+  onMixer: (asked) => ipcRenderer.on('mixer', (_, id) => asked(id)),
+});
+
 contextBridge.exposeInMainWorld('livepatchApp', {
   version: () => ipcRenderer.invoke('version'),
   startAtLogin: () => ipcRenderer.invoke('starts-at-login'),

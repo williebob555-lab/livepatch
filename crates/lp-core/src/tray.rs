@@ -135,6 +135,8 @@ enum Line {
     /// The name of a mixer, when there are several.
     Heading(String),
     Rule,
+    /// A window with this mixer alone.
+    Mixer { mixer: String, name: String },
     Open,
 }
 
@@ -179,7 +181,11 @@ impl Menu {
             }));
         }
         if !lines.is_empty() {
-            lines.extend([("rule".into(), Line::Rule), ("open".into(), Line::Open)]);
+            lines.push(("rule".into(), Line::Rule));
+            lines.extend(mixers.iter().map(|mixer| {
+                (format!("mixer {}", mixer.id), Line::Mixer { mixer: mixer.id.clone(), name: mixer.name.clone() })
+            }));
+            lines.push(("open".into(), Line::Open));
         }
         self.lines = lines.into_iter().map(|(key, line)| {
             // The menu itself is 0.
@@ -207,7 +213,7 @@ impl Menu {
             }
             // With the middle button.
             (ITEM, "SecondaryActivate") => {
-                self.open();
+                self.open(None);
                 Some(call.method_return())
             }
             (ITEM, "Activate" | "ContextMenu" | "Scroll") => Some(call.method_return()),
@@ -253,19 +259,23 @@ impl Menu {
         }
         match self.lines.iter().find(|(at, _)| *at == id) {
             Some((_, Line::Scene { mixer, scene, .. })) => tell(Chosen { mixer: mixer.clone(), scene: scene.clone() }),
-            Some((_, Line::Open)) => self.open(),
+            Some((_, Line::Mixer { mixer, .. })) => {
+                let mixer = format!("--mixer={mixer}");
+                self.open(Some(&mixer));
+            }
+            Some((_, Line::Open)) => self.open(None),
             _ => {}
         }
     }
 
-    /// Not as a child of ours: it would end together with the core.
-    fn open(&mut self) {
+    /// The workspace, or what is asked for. Not as a child of ours: it would end together with the core.
+    fn open(&mut self, what: Option<&str>) {
         let mut run = Command::new("systemd-run");
         run.args(["--user", "--collect", "--quiet"]);
         if let Some(token) = self.token.take() {
             run.arg(format!("--setenv=XDG_ACTIVATION_TOKEN={token}"));
         }
-        match run.arg(WINDOW).status() {
+        match run.arg(WINDOW).args(what).status() {
             Ok(status) if status.success() => {}
             Ok(status) => eprintln!("The window can not be opened: {status}"),
             Err(why) => eprintln!("The window can not be opened: {why}"),
@@ -331,6 +341,7 @@ fn look(line: &Line) -> PropMap {
         ]),
         Line::Heading(name) => map([("label", label(name)), ("enabled", any(false))]),
         Line::Rule => map([("type", any("separator".to_string()))]),
+        Line::Mixer { name, .. } => map([("label", label(&format!("Open {name} in a window")))]),
         Line::Open => map([("label", label("Open LivePatch"))]),
     }
 }

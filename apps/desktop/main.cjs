@@ -25,23 +25,38 @@ app.setPath('userData', join(app.getPath('appData'), 'livepatch-window'));
 // Its own address, so that what the page keeps does not depend on where a version lies.
 protocol.registerSchemesAsPrivileged([{ scheme: 'livepatch', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
+/** The workspace, and one mixer alone. Each is there or not, and neither needs the other. */
 let win;
+let mixerWin;
+const isOpen = (window) => !!window && !window.isDestroyed();
+/** Where a question of the app belongs. */
+const front = () => [BrowserWindow.getFocusedWindow(), win, mixerWin].find(isOpen);
+const ask = (question) => (front() ? dialog.showMessageBox(front(), question) : dialog.showMessageBox(question));
 
-function open() {
-  win = new BrowserWindow({
+function makeWindow(size, query) {
+  const made = new BrowserWindow({
     title: 'LivePatch',
-    width: 1440,
-    height: 900,
-    minWidth: 800,
-    minHeight: 500,
     backgroundColor: '#1b1c1f',
     icon: join(__dirname, 'icon.png'),
+    ...size,
     webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, spellcheck: false },
   });
-  win.loadURL(`${page}index.html`);
+  made.loadURL(`${page}index.html${query}`);
   // The page is all there is. Links open in the browser.
-  win.webContents.on('will-navigate', (event) => event.preventDefault());
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  made.webContents.on('will-navigate', (event) => event.preventDefault());
+  return made;
+}
+
+function bring(window) {
+  if (window.isMinimized()) window.restore();
+  window.focus();
+}
+
+function openWorkspace() {
+  if (isOpen(win)) return bring(win);
+  win = makeWindow({ width: 1440, height: 900, minWidth: 800, minHeight: 500 }, '');
+  const mine = win;
+  mine.webContents.setWindowOpenHandler(({ url }) => {
     // A panel that was pulled out. The page fills it and says where it goes.
     if (url.split(/[?#]/)[0] === `${page}popout.html`) {
       return {
@@ -57,13 +72,65 @@ function open() {
     if (url.startsWith('https://')) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.webContents.on('did-create-window', (child) => {
+  mine.webContents.on('did-create-window', (child) => {
     child.removeMenu();
     child.webContents.on('will-navigate', (event) => event.url.startsWith(`${page}popout.html`) || event.preventDefault());
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.once('closed', () => child.isDestroyed() || child.close());
+    mine.once('closed', () => child.isDestroyed() || child.close());
   });
 }
+
+/** How the window of the mixer was left: its size, and whether it filled the screen. */
+const mixerFile = () => join(app.getPath('userData'), 'mixer-window.json');
+function mixerLeft() {
+  try {
+    const { width, height, full, maximized } = JSON.parse(readFileSync(mixerFile(), 'utf8'));
+    if (width >= 480 && height >= 320) return { width, height, full: !!full, maximized: !!maximized };
+  } catch {
+    // It was never open.
+  }
+  return { width: 1200, height: 720, full: false, maximized: false };
+}
+/** Opens the window with this mixer, or with the one that it showed last when `id` is empty. */
+function openMixer(id) {
+  if (isOpen(mixerWin)) {
+    if (id) mixerWin.webContents.send('mixer', id);
+    return bring(mixerWin);
+  }
+  const { width, height, full, maximized } = mixerLeft();
+  // Nothing but the mixer: the menu comes with Alt.
+  mixerWin = makeWindow({ title: 'Mixer – LivePatch', width, height, minWidth: 480, minHeight: 320, autoHideMenuBar: true, fullscreen: full }, `?mixer=${encodeURIComponent(id)}`);
+  const mine = mixerWin;
+  if (maximized && !full) mine.maximize();
+  mine.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const tellWindow = () => mine.webContents.send('window', { full: mine.isFullScreen() });
+  mine.on('enter-full-screen', tellWindow);
+  mine.on('leave-full-screen', tellWindow);
+  mine.on('close', () => {
+    const { width, height } = mine.getNormalBounds();
+    try {
+      writeFileSync(mixerFile(), JSON.stringify({ width, height, full: mine.isFullScreen(), maximized: mine.isMaximized() }));
+    } catch (error) {
+      console.error('The size of the window was not kept:', error);
+    }
+  });
+}
+/** What was asked for on the command line: `--mixer` or `--mixer=<id>`, and `--workspace` to have both. */
+function wanted(given) {
+  const mixer = given.find((argument) => /^--mixer(=|$)/.test(argument));
+  return { mixer: mixer && mixer.slice('--mixer='.length), workspace: !mixer || given.includes('--workspace') };
+}
+function openWhat({ mixer, workspace }) {
+  if (workspace) openWorkspace();
+  if (mixer !== undefined) openMixer(mixer);
+}
+ipcMain.on('open-mixer', (_, id) => openMixer(String(id ?? '')));
+ipcMain.on('open-workspace', () => openWorkspace());
+ipcMain.on('fullscreen', ({ sender }) => {
+  const window = BrowserWindow.fromWebContents(sender);
+  window?.setFullScreen(!window.isFullScreen());
+});
+ipcMain.handle('window', ({ sender }) => ({ full: !!BrowserWindow.fromWebContents(sender)?.isFullScreen() }));
 
 /** Tells `lp-start` that this version of the window works: the page has loaded and talks to the core. */
 function worked() {
@@ -100,7 +167,7 @@ function runningVersion() {
 }
 
 async function turnOff() {
-  const { response } = await dialog.showMessageBox(win, {
+  const { response } = await ask({
     message: 'Turn LivePatch off?',
     detail: 'Your other sound devices come back, and nothing goes through LivePatch until you open it again.',
     buttons: ['Turn off', 'Cancel'],
@@ -118,7 +185,7 @@ let update = { state: 'none', version: undefined, notes: '', part: 0, problem: '
 
 function tell(change) {
   update = { ...update, ...change };
-  if (win && !win.isDestroyed()) win.webContents.send('update', update);
+  for (const window of [win, mixerWin]) if (isOpen(window)) window.webContents.send('update', update);
   makeMenu();
 }
 
@@ -162,7 +229,7 @@ async function look(asked = false) {
 }
 
 async function offer() {
-  const { response } = await dialog.showMessageBox(win, {
+  const { response } = await ask({
     message: `LivePatch ${update.version} is ready`,
     detail: `${update.notes ? `${update.notes}\n\n` : ''}Restarting LivePatch stops the sound for a few seconds. Your setup stays as it is. If you do it later, the new version starts together with your computer.`,
     buttons: ['Restart LivePatch', 'Later'],
@@ -181,7 +248,9 @@ async function restart() {
     await new Promise((done) => setTimeout(done, 200));
   }
   if (updates.hasWorked(versionsFolder, next)) {
-    app.relaunch({ execPath: launcher('window'), args: process.argv.slice(1).filter((argument) => argument.startsWith('--')) });
+    const others = process.argv.slice(1).filter((argument) => argument.startsWith('--') && !/^--(mixer|workspace)(=|$)/.test(argument));
+    // With the windows that are open now.
+    app.relaunch({ execPath: launcher('window'), args: [...others, ...(isOpen(mixerWin) ? ['--mixer'] : []), ...(isOpen(win) ? ['--workspace'] : [])] });
     app.quit();
     return;
   }
@@ -190,7 +259,7 @@ async function restart() {
     await service('restart', 'livepatch-core.service');
   }
   tell({ state: 'none', version: undefined, problem: `Version ${next} did not start.` });
-  await dialog.showMessageBox(win, {
+  await ask({
     message: `LivePatch ${next} did not start`,
     detail: `You are back on ${version}, with your setup as it was.`,
   });
@@ -199,7 +268,7 @@ async function restart() {
 async function lookNow() {
   await look(true);
   if (update.state === 'ready') return;
-  await dialog.showMessageBox(win, {
+  await ask({
     message: update.problem ? 'No answer about updates' : `LivePatch ${version} is the newest version`,
     detail: update.problem,
   });
@@ -221,6 +290,9 @@ const makeMenu = () => Menu.setApplicationMenu(Menu.buildFromTemplate([
         : { label: 'Look for updates', enabled: update.state === 'none', click: lookNow },
       { label: 'Turn LivePatch off…', click: turnOff },
       { type: 'separator' },
+      { label: 'Mixer in its own window', accelerator: 'CmdOrCtrl+M', click: () => openMixer('') },
+      { label: 'Workspace', click: openWorkspace },
+      { type: 'separator' },
       { label: 'Close the window (sound goes on)', accelerator: 'CmdOrCtrl+Q', click: () => app.quit() },
     ],
   },
@@ -231,7 +303,7 @@ const makeMenu = () => Menu.setApplicationMenu(Menu.buildFromTemplate([
  *  then it looks like one that is open: somebody who opens the window again would get none. */
 async function alone() {
   for (let i = 0; i < 25; i++) {
-    if (app.requestSingleInstanceLock({ again: i > 0 })) return true;
+    if (app.requestSingleInstanceLock({ again: i > 0, ...wanted(process.argv) })) return true;
     await new Promise((done) => setTimeout(done, 200));
   }
   return false;
@@ -240,9 +312,7 @@ async function alone() {
 void alone().then((only) => {
   if (!only) return app.quit();
   app.on('second-instance', (_event, _arguments, _folder, more) => {
-    if (more?.again || !win || win.isDestroyed()) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
+    if (!more?.again && app.isReady()) openWhat({ workspace: true, ...more });
   });
   app.on('window-all-closed', () => app.quit());
   app.whenReady().then(async () => {
@@ -267,7 +337,7 @@ void alone().then((only) => {
       return net.fetch(pathToFileURL(file).href);
     });
     makeMenu();
-    open();
+    openWhat(wanted(process.argv));
     void updates.tidy(versionsFolder, version);
     // Not in the way of the start.
     setTimeout(() => look(), 5_000);

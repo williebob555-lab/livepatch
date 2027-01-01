@@ -73,8 +73,8 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
    While a mixer has scenes, the core also has an icon in the tray (`tray.rs`, a
    status notifier item with its menu, plain D-Bus too). The menu lists the scenes
    of every mixer and marks the one that it stands exactly in. "Open LivePatch"
-   goes through `systemd-run --user`, because a child of the core would end
-   together with it. A simulated core shows it only with `LIVEPATCH_TRAY`, and
+   and "Open <mixer> in a window" go through `systemd-run --user`, because a child of
+   the core would end together with it. A simulated core shows it only with `LIVEPATCH_TRAY`, and
    `crates/lp-core/tests/tray.py` tests it.
    A mixer can also follow the calls of apps (`calls.rs`), by the list `follow` in its
    config: the scene for a call in Discord, and the one for afterwards, or else back to
@@ -170,6 +170,16 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   go along. `Bench.openTab` opens a ready patch in a tab of its own, with new ids.
   Undo is one list for all of them and shows the workspace where it changed something, so
   use `Bench.step` and not `Mirror.step`. `packages/bench/tests/workspaces.js` tests this.
+- **A mixer in a window of its own** (`panels/src/mixer-window.ts`). It is the same page with
+  `?mixer=<id>`, or `?mixer=` for the one that was shown last, with a connection to the core of its own, so it
+  works with the workspace closed and has its own undo. The bench draws it with `Only`: one
+  piece, no cables and no jacks, as large as the window allows (`fill`). Nothing about the
+  bench can be changed there. What the mixer's size changes still makes room on the
+  bench, so `makeWay` looks at the whole level for a moment (`wider`).
+  In the app, `main.cjs` has at most one such window beside the workspace, and neither needs the other.
+  `livepatch-window --mixer[=<id>]` opens it alone, also when the app runs already; `--workspace` adds the
+  other. `packages/bench/tests/mixer-window.js` tests the page (built with `PANELS=1`), and
+  `apps/desktop/test/windows.js` the windows of the real app.
 - **Saved workspaces** (`crates/lp-core/src/saved.rs`, `bench/src/saved.ts`). The core keeps each
   as a file in `saved/` beside `patch.json`. The name of the file is the name of the workspace,
   and its content is a patch with a picture added, so it can be copied to another computer. The

@@ -161,6 +161,8 @@ export interface Bench {
   carry(kind: string, at: Point | null): void;
   /** Picks gear and brings it into view. */
   show(id: string): void;
+  /** Opens the settings of some gear on the bench. */
+  setUp(id: string): void;
   fit(): void;
   /** Whether somebody tilted the camera, and the way there and back. */
   readonly tilted: boolean;
@@ -192,15 +194,22 @@ export interface Around {
   /** Keeps the levels of some gear in view, or no longer. */
   pin(id: string): void;
   isPinned(id: string): boolean;
+  /** Opens a mixer in a window of its own. */
+  apart?(id: string): void;
   /** Where the tabs of the workspaces go. */
   readonly tabs: HTMLElement;
+}
+/** Shows one mixer and nothing else: it fills the window, and no gear, cable or workspace can be changed from there. */
+export interface Only {
+  /** `show` changes it. */
+  id: string | null;
 }
 /** What was copied last: pieces of gear and the cables between them. */
 let copied: { tops: Set<string>; blocks: [string, Block][]; cables: Cable[]; corner: Point; times: number } | null = null;
 type Inside = Omit<Bench, 'bay' | 'on' | 'onPicked'>;
 
 /** Fills `host` with the workspace. */
-export function openBench(host: HTMLElement, core: Core, around?: Around): Bench {
+export function openBench(host: HTMLElement, core: Core, around?: Around, only?: Only): Bench {
   let closed = false;
   let now: Inside | null = null;
   const listeners = new Set<(what: News) => void>();
@@ -208,7 +217,7 @@ export function openBench(host: HTMLElement, core: Core, around?: Around): Bench
     for (const listener of [...listeners]) listener(what);
   };
   const begin = () => {
-    now = start(host, core, bench, tell, around, () => {
+    now = start(host, core, bench, tell, around, only, () => {
       now?.close();
       now = null;
       setTimeout(() => closed || begin(), 500);
@@ -227,6 +236,7 @@ export function openBench(host: HTMLElement, core: Core, around?: Around): Bench
     add: (kind, at) => now?.add(kind, at),
     carry: (kind, at) => now?.carry(kind, at),
     show: (id) => now?.show(id),
+    setUp: (id) => now?.setUp(id),
     fit: () => now?.fit(),
     get tilted() {
       return now?.tilted ?? false;
@@ -259,10 +269,10 @@ export function openBench(host: HTMLElement, core: Core, around?: Around): Bench
 
 /** The way of the pointer from -100 to 100 % of CV, in pixels. */
 const SWAY = 320;
-function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News) => void, around: Around | undefined, again: () => void): Inside {
-  const chrome = new Chrome(host, (kind, at) => void add(kind, at), !around);
+function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News) => void, around: Around | undefined, only: Only | undefined, again: () => void): Inside {
+  const chrome = new Chrome(host, (kind, at) => void add(kind, at), !around && !only);
   /** What the tabs and the bar cover. */
-  const top = around ? 0 : 44 + TABS;
+  const top = around || only ? 0 : 44 + TABS;
   const { canvas } = chrome;
   let stage = new Stage(canvas);
   const { gl } = stage;
@@ -365,7 +375,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (what !== 'status') stale();
       if (what === 'status') tellStatus();
       else touch('gear', 'words', 'marks', ...(what === 'patch' ? (['cables'] as const) : []));
-      if (what === 'patch') arrived();
+      if (what === 'patch') only ? stayWith() : arrived();
       if (what === 'patch') relearn?.();
       if (what === 'patch' || what === 'values') for (const s of open) s.refresh();
       void hear();
@@ -415,7 +425,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     travel(now);
     const seconds = Math.min(0.05, gap / 1000);
     lean(seconds);
+    if (only) fill(w, h);
     build(seconds, ratio);
+    // Its size may be another one only now.
+    if (only && fill(w, h)) touch('words');
     const panes = behind(w, h, ratio, seconds, now, 1);
     stage.draw(view, w, h, ratio);
     const sight = stage.sight(view);
@@ -427,7 +440,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   function lean(seconds: number): void {
     const cable = hand?.type === 'cable';
     // Not close up, where the way leads through a screen.
-    if (trip || atGlass()) wanted = 0;
+    if (trip || only || atGlass()) wanted = 0;
     else if (tilt) wanted = tilt;
     else if (view.scale >= LARGE) wanted = 0;
     else if (!hand || cable) {
@@ -579,7 +592,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** Takes the patch apart into gear and cables, as they are to be seen now. */
   function survey(): void {
-    list = pieces(mirror, floor.id);
+    list = only && !wider ? alone(only) : pieces(mirror, floor.id);
     driving = motors.run(list, hand?.type === 'value' ? { piece: hand.piece, control: hand.control } : null, performance.now());
     if (carried && !peeking && !isPack(carried)) list.push(carried);
     sockets.clear();
@@ -603,6 +616,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const jack = 'port' in s ? `${s.block}:${s.port}` : cvJack(s);
       return sockets.has(jack) ? { jack } : null;
     };
+    if (only && !wider) return;
     for (const [id, c] of Object.entries(mirror.patch.cables)) {
       if (c.wireless) {
         const at = spot('port' in c.from ? c.from : c.to);
@@ -630,6 +644,46 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       list.push(carried);
     }
   }
+  // ------------------------------------------------------- one mixer alone
+  /** What is on the same level counts too for a moment, so that nothing is put onto it. */
+  let wider = false;
+  /** The jacks of the mixer. Nothing can be plugged in here, so they are not shown. */
+  let jacks: Piece['sockets'] = [];
+  function alone({ id }: Only): Piece[] {
+    const b = mirror.patch.blocks[id ?? ''];
+    if (!id || !b) return [];
+    const p = piece(mirror, id, [[id, b]]);
+    jacks = p.sockets;
+    return [{ ...p, sockets: [], words: p.words.filter((t) => !t.jack) }];
+  }
+  /** It can be taken to another workspace, or be gone. */
+  function stayWith(): void {
+    const id = only?.id;
+    const level = id && mirror.patch.blocks[id] ? levelOf(id) : null;
+    if (level !== floor.id) change(level);
+  }
+  /** Whether all of it is in view, as large as the window allows. Until somebody zooms in. */
+  let filled = true;
+  /** What is left free around it, in pixels. */
+  const AIR = 12;
+  const largest = (p: Piece, w: number, h: number) => Math.min((w - 2 * AIR) / p.w, (h - 2 * AIR) / p.h);
+  /** Keeps the mixer in the window, and says whether that changed anything. */
+  function fill(w: number, h: number): boolean {
+    const [p] = list;
+    if (!p) return false;
+    const least = largest(p, w, h);
+    if (view.scale <= least * 1.001) filled = true;
+    const scale = filled ? least : view.scale;
+    const along = (from: number, long: number, room: number, at: number) => {
+      const air = AIR / scale;
+      return long + 2 * air <= room / scale + 1e-6 ? from + long / 2 - room / 2 / scale : Math.max(from - air, Math.min(from + long + air - room / scale, at));
+    };
+    const [x, y] = [along(p.x, p.w, w, view.x), along(p.y, p.h, h, view.y)];
+    if (Math.abs(view.scale - scale) < 1e-6 && Math.abs(view.x - x) < 1e-3 && Math.abs(view.y - y) < 1e-3) return false;
+    view = { ...view, scale, x, y };
+    dirty.words = true;
+    return true;
+  }
   /** Gives all parameters that CV goes into their jacks. They stand in a row before the lower edge of each piece. */
   function seatCv(): void {
     const spots = [...(peeking ? [] : [...landing.values(), ...[...rewired.values()].map((w) => w.to)])].flatMap((s) => ('jack' in s ? [s.jack] : []));
@@ -646,8 +700,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const given = new Map(row.map((t) => [t.jack, t.cv]));
       for (const t of tabs(row, p.w)) {
         const socket: Socket = { id: t.jack, x: t.x, y: p.h + EDGE, dx: 0, dy: 0, output: false, front: true, tab: true };
-        p.sockets.push(socket);
-        p.words.push(nameTag(t, p.h));
+        if (!only) {
+          p.sockets.push(socket);
+          p.words.push(nameTag(t, p.h));
+        }
         sockets.set(t.jack, { piece: p, socket, cv: given.get(t.jack)! });
       }
     }
@@ -1355,6 +1411,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     return list.length ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: 800, h: 500 };
   }
   function fit(): void {
+    if (only) {
+      filled = true;
+      return touch('words');
+    }
     survey();
     route();
     const box = bounds();
@@ -1401,7 +1461,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   });
   // At the top of the window, or of the bench if that is all there is.
   if (around) around.tabs.replaceChildren(shelf.element);
-  else chrome.root.append(shelf.element);
+  else if (!only) chrome.root.append(shelf.element);
   /** Shows the bench of a workspace, as it was left. */
   function visit(id: string | null): void {
     if (hand || (id && !isPlace(mirror.patch.blocks[id]))) return;
@@ -1603,7 +1663,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const edits = await mirror.step(back);
     if (!edits) return;
     const places = touched(edits, [mirror.patch, before]);
-    if (places.size && !places.has(space)) visit([...places][0]!);
+    if (!only && places.size && !places.has(space)) visit([...places][0]!);
   }
   /** What to say on an empty bench. The inside of a custom block says nothing. */
   function bareness(): 'first' | 'more' | null {
@@ -1673,6 +1733,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       with room around, and only another push from there leaves the unit. `anew`: the wheel rested before this. */
   function zoom(by: number, at: Point, anew = false): void {
     const [w, h] = [across(), down()];
+    if (only) {
+      const next = Math.min(6, view.scale * by);
+      filled = false;
+      view = { ...view, scale: next, x: view.x + at.x * (1 / view.scale - 1 / next), y: view.y + at.y * (1 / view.scale - 1 / next) };
+      return touch('words');
+    }
     const plain = (next: number) => (view = { scale: next, x: view.x + at.x * (1 / view.scale - 1 / next), y: view.y + at.y * (1 / view.scale - 1 / next) });
     const area = by < 1 ? outlet() : null;
     if (by < 1) aim = null;
@@ -1795,6 +1861,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** Says in the bar on which level one is. */
   function where(): void {
+    if (only) return;
     const way: { name: string; go(): void }[] = [];
     let up = 0;
     for (let id = unitAt(mirror, floor.id); id; id = unitAt(mirror, mirror.patch.blocks[id]?.within ?? null)) {
@@ -2319,9 +2386,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     } else setUp(p, action.block);
   }
   const makeWay: Room = (piece, blocks) => {
+    wider = true;
     survey();
     const p = list.find((q) => q.id === piece);
-    return p ? grown(p, blocks) : [];
+    const edits = p ? grown(p, blocks) : [];
+    wider = false;
+    if (only) survey();
+    return edits;
   };
   const settings = (id: string, jack?: string) => blockSettings(mirror, id, makeWay, jack);
   /** The mixer at this place that has room for such an effect in its channels. */
@@ -2494,7 +2565,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       return s ? (s.id.split(':')[1] ?? null) : 'name';
     }
     if (p.kind === 'mixer') {
-      const s = p.sockets.find((q) => q.dy && Math.abs(q.x - x) < 40);
+      const s = (only ? jacks : p.sockets).find((q) => q.dy && Math.abs(q.x - x) < 40);
       return s ? (s.id.match(/strip\.([^/]+)/)?.[1] ?? null) : 'name';
     }
     return 'name';
@@ -2523,7 +2594,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const u = under(at, e.shiftKey);
     pressed = { at: mouse, under: u, moved: false, id: e.pointerId };
     canvas.setPointerCapture(e.pointerId);
-    if (e.button !== 0 && e.shiftKey) hand = { type: 'tilt', last: mouse, button: e.button };
+    if (only && u?.on !== 'control' && u?.on !== 'grip') hand = { type: 'pan', last: mouse, button: e.button };
+    else if (e.button !== 0 && e.shiftKey && !only) hand = { type: 'tilt', last: mouse, button: e.button };
     else if (e.button !== 0 || (!u && e.pointerType === 'touch')) hand = { type: 'pan', last: mouse, button: e.button };
     else if (!u) hand = { type: 'box', from: at, to: at, before: new Set(e.shiftKey ? chosen().map((p) => p.id) : []) };
     else if (u.on === 'gear') {
@@ -2573,7 +2645,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!pressed) {
       const u = under(at, e.shiftKey);
       const type = u?.on === 'control' ? control(u)?.type : null;
-      canvas.style.cursor = !u ? 'default' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? 'move' : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
+      canvas.style.cursor = !u ? 'default' : u.on === 'grip' ? { across: 'ew-resize', up: 'ns-resize', both: 'move' }[holdOf(u)?.grip.way ?? 'both'] : u.on === 'gear' ? (only ? 'default' : 'move') : u.on === 'control' ? (type === 'knob' || type === 'fader' || type === 'pedal' ? 'ns-resize' : 'pointer') : u.on === 'cable' ? 'pointer' : 'grab';
       if (!same(u, hover)) {
         hover = u;
         touch('marks', 'words');
@@ -2601,6 +2673,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     if (!hand) return;
     if (hand.type === 'pan') {
+      filled = false;
       view.x -= (mouse.x - hand.last.x) / view.scale;
       view.y -= (mouse.y - hand.last.y) / view.scale;
       hand.last = mouse;
@@ -3024,6 +3097,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   function menu(what: Under | null): void {
     const taken = what?.on === 'grip' ? ({ on: 'gear', piece: what.piece } as const) : what;
     const u = behindJack(taken);
+    if (only) return onlyMenu(taken);
     const items: Item[] = what?.on === 'grip' ? (holdOf(what)?.menu?.() ?? []).map(({ text, edits }) => ({ text, go: () => void mirror.edit(edits) })) : [];
     if (u?.on === 'gear' && isPack(u.piece) && !many.has(u.piece.id)) {
       const { id } = u.piece;
@@ -3084,6 +3158,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         items.push({ text: `Remove ${mirror.patch.blocks[key]?.name}`, go: () => void mirror.edit([{ edit: 'removeBlock', id: key }]) });
       }
       if (key && p.kind === 'mixer' && mirror.patch.blocks[p.blocks[0]!]?.strips?.some((s) => s.id === key)) items.push({ text: 'Remove this channel', go: () => void mirror.edit([{ edit: 'removeStrip', id: p.blocks[0]!, strip: key }]) });
+      if (around?.apart && p.kind === 'mixer') items.push({ text: 'Open in its own window', go: () => around.apart!(p.blocks[0]!) });
       if (around) {
         items.push({
           text: 'Customize',
@@ -3104,6 +3179,28 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!u && copied) items.push({ text: 'Paste', go: () => void paste() });
     const lost = u ? [] : [...wires].flatMap(([id, w]) => ('jack' in w.from && 'jack' in w.to ? [] : [id]));
     if (lost.length) items.push({ text: lost.length > 1 ? `Remove ${lost.length} loose cables` : 'Remove the loose cable', go: () => void mirror.edit([...pull(mirror, lost), ...idle(mirror, lost)]) });
+    chrome.menu(items, mouse.x, mouse.y);
+  }
+  /** What can be done with a mixer that is alone: all about its channels and controls, and nothing about the bench. */
+  function onlyMenu(u: Under | null): void {
+    if (u?.on !== 'gear' && u?.on !== 'control') return;
+    const { piece: p } = u;
+    const id = p.blocks[0]!;
+    const b = mirror.patch.blocks[id];
+    if (!b) return;
+    const here = bench(mouse);
+    const word = u.on === 'control' && p.names.get(u.id) ? u.id : named(p, here);
+    const key = word?.startsWith('scene ') && !scenesOf(b)[+word.slice(6) - 1] ? null : word;
+    const action = u.on === 'control' ? p.actions.get(u.id) : undefined;
+    const items: Item[] = [];
+    if (action?.does === 'param') {
+      if (cvInto(mirror, action).length) items.push({ text: 'What moves it…', go: () => swayPanel(action) });
+      items.push({ text: bindingsOf(mirror, action).length ? 'MIDI controller…' : 'Turn it with a MIDI controller…', go: () => controllerPanel(action) });
+    }
+    if (u.on === 'control') items.push(...adjust(p, u.id));
+    if (key) items.push({ text: 'Rename', go: () => rename(p.id, key, here) });
+    items.push({ text: 'Channels and mixes…', go: () => setUp(p) });
+    if (key && (b.strips?.length ?? 0) > 1 && b.strips!.some((s) => s.id === key)) items.push({ text: 'Remove this channel', go: () => void mirror.edit([{ edit: 'removeStrip', id, strip: key }]) });
     chrome.menu(items, mouse.x, mouse.y);
   }
   /** A further cable at a jack that has one. It hangs on the pointer until the next click. */
@@ -3192,7 +3289,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       else if (anew) spent = false;
       if (spent) return;
       if (wheelOn(e)) return;
-      if (e.altKey && !hand) return tiltTo(reached - e.deltaY * (e.deltaMode ? 33 : 1) * LEAN.wheel);
+      if (e.altKey && !hand && !only) return tiltTo(reached - e.deltaY * (e.deltaMode ? 33 : 1) * LEAN.wheel);
       chrome.hide();
       zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0015)), here(e), anew);
     },
@@ -3208,6 +3305,12 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const key = e.key.toLowerCase();
       const command = e.ctrlKey || e.metaKey;
       if (e.key === 'Escape') {
+        // With nothing to end here, it is for the window around it.
+        if (only && !hand && !chrome.open) {
+          if (!disarm()) return;
+          touch('gear', 'words');
+          return e.preventDefault();
+        }
         if (hand) cancel();
         else if (chrome.open) {
           chrome.hide();
@@ -3223,6 +3326,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           touch('marks', 'cables');
         }
       } else if (command && (key === 'z' || key === 'y')) hand || void step(key === 'z' && !e.shiftKey);
+      else if (only && key !== 'f') return;
       else if (command && e.key === 'Tab') {
         const all = workspaces(mirror);
         visit(all[(all.findIndex((w) => w.id === space) + (e.shiftKey ? all.length - 1 : 1)) % all.length]!.id);
@@ -3296,6 +3400,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     add: (kind, at) => void add(kind, at && onCanvas(at)),
     carry,
     show: (id) => {
+      if (only) {
+        hand = pressed = hover = null;
+        chrome.hide();
+        only.id = id;
+        stayWith();
+        return fit();
+      }
       const level = levelOf(id);
       if (level !== floor.id) {
         if (isPlace(mirror.patch.blocks[level ?? '']) || !level) visit(level);
@@ -3307,11 +3418,17 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       view = { ...view, x: p.x + p.w / 2 - canvas.clientWidth / 2 / view.scale, y: p.y + p.h / 2 - canvas.clientHeight / 2 / view.scale };
       touch('gear', 'cables', 'words');
     },
+    setUp: (id) => {
+      const p = list.find((q) => q.blocks.includes(id));
+      if (!p) return;
+      mouse = { x: canvas.clientWidth, y: 48 };
+      setUp(p);
+    },
     fit,
     get tilted() {
       return !!tilt;
     },
-    tilt: () => hand || tiltOver(),
+    tilt: () => hand || only || tiltOver(),
     settings: (id) => {
       const s = settings(id);
       if (!s) return null;
