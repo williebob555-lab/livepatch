@@ -427,10 +427,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     travel(now);
     const seconds = Math.min(0.05, gap / 1000);
     lean(seconds);
-    if (only) fill(w, h);
+    if (only) keepIn(w, h);
     build(seconds, ratio);
     // Its size may be another one only now.
-    if (only && fill(w, h)) touch('words');
+    if (only && keepIn(w, h)) touch('words');
     const panes = behind(w, h, ratio, seconds, now, 1);
     stage.draw(view, w, h, ratio);
     const sight = stage.sight(view);
@@ -670,7 +670,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const AIR = 12;
   const largest = (p: Piece, w: number, h: number) => Math.min((w - 2 * AIR) / p.w, (h - 2 * AIR) / p.h);
   /** Keeps the mixer in the window, and says whether that changed anything. */
-  function fill(w: number, h: number): boolean {
+  function keepIn(w: number, h: number): boolean {
     const [p] = list;
     if (!p) return false;
     const least = largest(p, w, h);
@@ -3282,13 +3282,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   // A sound file goes into the Sampler that it is dropped on, or into a new one.
   on('dragover', (e) => {
-    if (!e.dataTransfer?.types.includes('Files') || !knows(mirror, SAMPLER)) return;
+    if (only || !e.dataTransfer?.types.includes('Files') || !knows(mirror, SAMPLER)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
   });
   on('drop', (e) => {
     const file = e.dataTransfer?.files[0];
-    if (!file || !knows(mirror, SAMPLER)) return;
+    if (only || !file || !knows(mirror, SAMPLER)) return;
     e.preventDefault();
     const place = { x: e.clientX, y: e.clientY };
     const at = bench(here(e));

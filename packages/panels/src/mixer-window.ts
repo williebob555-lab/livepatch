@@ -80,6 +80,7 @@ export function openMixer(host: HTMLElement, core: Core, wanted: string | null):
   const filled = (now: boolean) => {
     isFull = now;
     root.toggleAttribute('data-full', now);
+    root.removeAttribute('data-bar');
     full.ariaPressed = String(now);
     full.title = full.ariaLabel = now ? 'Leave fullscreen (F11 or Esc)' : 'Fullscreen (F11)';
   };
@@ -89,7 +90,7 @@ export function openMixer(host: HTMLElement, core: Core, wanted: string | null):
   else document.addEventListener('fullscreenchange', () => filled(!!document.fullscreenElement), { signal });
   // In fullscreen the bar comes when the pointer is at the top, and goes when it has left it.
   root.addEventListener('pointermove', (e) => {
-    if (e.buttons) return;
+    if (e.buttons || !isFull) return;
     if (e.clientY < 4) root.toggleAttribute('data-bar', true);
     else if (e.clientY > 56) root.toggleAttribute('data-bar', false);
   }, { signal });

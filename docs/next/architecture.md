@@ -174,7 +174,7 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
 - **A mixer in a window of its own** (`panels/src/mixer-window.ts`). It is the same page with
   `?mixer=<id>`, or `?mixer=` for the one that was shown last, with a connection to the core of its own, so it
   works with the workspace closed and has its own undo. The bench draws it with `Only`: one
-  piece, no cables and no jacks, as large as the window allows (`fill`). Nothing about the
+  piece, no cables and no jacks, as large as the window allows (`keepIn`). Nothing about the
   bench can be changed there. What the mixer's size changes still makes room on the
   bench, so `makeWay` looks at the whole level for a moment (`wider`).
   In the app, `main.cjs` has at most one such window beside the workspace, and neither needs the other.

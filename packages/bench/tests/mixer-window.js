@@ -52,6 +52,6 @@ await S(b=>t.mirror.edit([{edit:'addBlock',id:'space',block:{kind:'group',name:'
 ok('with two there are names to choose from',(await w.locator('.pn-mixers button').allTextContents()).join()==='Desk,Second');
 await w.click('.pn-mixers button:has-text("Second")');await w.waitForTimeout(700);a=await seen();ok('the other one fills the window',fits(a)&&await W(()=>t.list()[0].id)==='two',JSON.stringify(a));ok('and the workspace stays where it was',await S(()=>t.floor().id)===null);
 await S(()=>t.mirror.edit([{edit:'removeBlock',id:'space'}]));await w.waitForTimeout(700);ok('when it is gone the first one comes back',await W(()=>t.list()[0]?.id)==='mix'&&fits(await seen()));
-await p.goto('about:blank');await W(()=>t.mirror.edit([{edit:'setParam',id:'mix',param:'strip.s3/mute',value:1}]));ok('it goes on without the workspace',await W(()=>t.mirror.up&&t.mirror.patch.blocks.mix.params['strip.s3/mute']===1));
+await p.goto(new URL('/none',p.url()).href);await W(()=>t.mirror.edit([{edit:'setParam',id:'mix',param:'strip.s3/mute',value:1}]));ok('it goes on without the workspace',await W(()=>t.mirror.up&&t.mirror.patch.blocks.mix.params['strip.s3/mute']===1));
 await W(()=>t.mirror.edit([{edit:'removeBlock',id:'mix'}]));await w.waitForTimeout(500);ok('without any mixer it says so',await w.locator('.pn-none').isVisible());
 await t.end()})().catch(e=>{console.log('ERR',e.message);process.exit(1)});
