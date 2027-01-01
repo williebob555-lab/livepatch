@@ -478,7 +478,7 @@ function callSettings(m: Mirror, id: string, b: Block, act: (...edits: Edit[]) =
     ];
   });
   const add = free[0] && button(list.length ? 'Add another app' : 'Switch scenes for Discord calls', 'The mixer changes its scene by itself when a call starts and when it ends', false, () => act(follow(id, [...list, guess(b, free[0]!)])));
-  const note = el('p', { className: 'lp-note', textContent: 'It switches when a call starts and back about 5 seconds after it ends, also with this window closed. If you pick another scene during the call, that one stays.' });
+  const note = el('p', { className: 'lp-note', textContent: 'It switches when a call starts and back a second after it ends, also with this window closed. If you pick another scene during the call, that one stays.' });
   return [el('strong', { textContent: 'Calls' }), ...rows, ...(list.length ? [note] : []), ...(add ? [add] : [])];
 }
 export const MIXER_STYLE = `
