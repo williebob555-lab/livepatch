@@ -32,7 +32,7 @@ export class Mirror {
   private layout: LevelsLayout | null = null;
   /** The channels in each cable. */
   wide = new Map<string, number>();
-  private index = indexLayout({ id: 0, cables: [], meters: [], readings: [], params: [], traces: [] });
+  private index = indexLayout({ id: 0, cables: [], meters: [], readings: [], params: [], traces: [], swings: false });
   /** The last picture of each block that has one, because there are no new ones while nothing sounds. */
   private traced = new Map<string, Float32Array>();
   private revision = 0;
@@ -332,6 +332,12 @@ export class Mirror {
   peaks(name: string): number[] {
     const at = this.index.cables.get(name) ?? this.index.meters.get(name);
     return at ? Array.from({ length: at.channels }, (_, i) => this.levels[at.start + i] ?? 0) : [];
+  }
+  /** The lowest and the highest sample of a cable since the last levels, in volts. Null while nothing sounds in it, and with a core that does not say. */
+  swing(cable: string): [number, number] | null {
+    const at = this.index.swings.get(cable) ?? -1;
+    const [low, high] = [this.levels[at] ?? NaN, this.levels[at + 1] ?? NaN];
+    return Number.isNaN(low + high) ? null : [low * 10, high * 10];
   }
   reading(block: string): number {
     return this.levels[this.index.readings.get(block) ?? -1] ?? NaN;

@@ -19,6 +19,8 @@ import { SKINS, skinOf } from './skins.ts';
 import { keyboardSettings } from './synth.ts';
 import { VIEWS } from './tuner.ts';
 import { buildPortal, buildUnit, isUnit } from './unit.ts';
+import { carries } from './signals.ts';
+import { inVolts, linearly } from './units.ts';
 import { buildPack, channelsOnAir, WIRELESS } from './wireless.ts';
 
 SKINS.set(POD_GO.id, POD_GO);
@@ -289,7 +291,7 @@ export function fitted(w: Word, most: number, least: number): Word {
 
 const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 /** Counted in semitones from middle C, which is C4. */
-const noteName = (value: number) => `${NOTES[((Math.round(value) % 12) + 12) % 12]}${4 + Math.floor(Math.round(value) / 12)}`;
+export const noteName = (value: number) => `${NOTES[((Math.round(value) % 12) + 12) % 12]}${4 + Math.floor(Math.round(value) / 12)}`;
 /** The notes that the echoes of a clocked Delay come in, and how many beats each is. As in `delay.rs`. */
 export const ECHOES: [name: string, beats: number][] = [
   ['1/32', 1 / 8], ['1/16 T', 1 / 6], ['1/16', 1 / 4], ['1/8 T', 1 / 3], ['1/16 D', 3 / 8], ['1/8', 1 / 2], ['1/4 T', 2 / 3], ['1/8 D', 3 / 4], ['1/4', 1], ['1/2 T', 4 / 3], ['1/4 D', 3 / 2], ['1/2', 2], ['1/2 D', 3], ['1/1', 4],
@@ -304,6 +306,7 @@ export function say(p: Param, value: number): string {
   const sign = (v: number) => (p.min < 0 && p.max > 0 && +digits(v) > 0 ? '+' : '');
   switch (p.unit) {
     case 'decibels':
+      if (inVolts()) return linearly(p, value);
       return `${sign(value)}${digits(value).replace('-0.0', '0.0')} dB`;
     case 'hertz':
       if (p.id === 'a4') return `${value.toFixed(1)} Hz`;
@@ -415,7 +418,11 @@ export function pieces(m: Mirror, within: string | null = null): Piece[] {
   }
   const all = [...units].map(([id, list]) => piece(m, id, list));
   const near = plugged(m);
-  for (const s of all.flatMap((p) => p.sockets)) if (!s.net) s.wide = wideOf(m, s.id, near);
+  for (const s of all.flatMap((p) => p.sockets)) {
+    if (s.net) continue;
+    s.wide = wideOf(m, s.id, near);
+    s.carries = carries(m, s.id);
+  }
   return all;
 }
 /** The gear on all levels: every workspace, and the inside of every custom block. */
@@ -670,8 +677,8 @@ export function glass(p: Piece, id: string, b: Block, m: Mirror, pane: Box): voi
   const middle = pane.x + pane.w - 23;
   if (side === 'reduction') {
     p.meters.push({ id: side, part: 'screen', x: middle - 13, y: box.y, w: 14, h: box.h, upright: true, reduction: true, step: 4.2 });
-    for (const down of [0, 12, 24]) say(down ? `−${down}` : '0', middle + 11, box.y + 3 + ((box.h - 6) * down) / 24);
-    say('dB', middle - 6, pane.y + pane.h - 7.5);
+    for (const down of [0, 12, 24]) say(inVolts() ? String(Math.round(100 * 10 ** (-down / 20))) : down ? `−${down}` : '0', middle + 11, box.y + 3 + ((box.h - 6) * down) / 24);
+    say(inVolts() ? '%' : 'dB', middle - 6, pane.y + pane.h - 7.5);
   } else if (side === 'gate') {
     p.meters.push({ id: side, part: 'screen', x: middle - 7, y: box.y + box.h / 2 - 12, w: 14, h: 14, upright: true });
     say('Open', middle, box.y + box.h / 2 + 12);

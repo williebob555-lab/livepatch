@@ -1,7 +1,7 @@
 //! What the audio thread works through. Built on the control thread, and freed there.
 
 use crate::graph::Sway;
-use crate::params::{AtomicF32, Range, Shared, SharedSway, Way};
+use crate::params::{AtomicF32, Range, Shared, SharedSway, Swing, Way};
 use crate::processor::{Midi, Place, Processor, Value};
 use std::sync::Arc;
 
@@ -43,7 +43,7 @@ pub struct PlanMidi {
     pub inputs: std::ops::Range<usize>,
     pub outputs: std::ops::Range<usize>,
     /// From an output to an input.
-    pub edges: Vec<(usize, usize)>,
+    pub edges: Vec<(usize, usize, Arc<Swing>)>,
     /// Inputs that have lost a cable. Notes that it held have to end.
     pub release: Vec<usize>,
 }
@@ -82,6 +82,7 @@ pub struct PlanEdge {
     pub gain_to: f32,
     pub amount: Option<Amount>,
     pub meter: Arc<[AtomicF32]>,
+    pub swing: Arc<Swing>,
 }
 
 /// Where a level is measured.

@@ -314,7 +314,8 @@ pub struct Status {
 
 /// The order of the numbers in a frame of levels: a peak for every channel of
 /// every cable and of every meter, then the readings, then for every parameter
-/// where it stands now with its CV, as travel from 0 to 1, and last the traces.
+/// where it stands now with its CV, as travel from 0 to 1, then the traces, and last
+/// the swings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 pub struct LevelsLayout {
     pub id: u32,
@@ -325,6 +326,11 @@ pub struct LevelsLayout {
     pub params: Vec<ParamPlace>,
     #[serde(default)]
     pub traces: Vec<Trace>,
+    /// Whether two numbers for each of `cables` follow: the lowest and the highest sample
+    /// since the last frame, in any of its channels and with the sign. NaN while nothing
+    /// sounds. A MIDI cable has 0 and 1 when something went through it, and else NaN.
+    #[serde(default)]
+    pub swings: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

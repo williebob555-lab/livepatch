@@ -1,6 +1,7 @@
 /* The Parametric EQ: eight bands, of which one at a time has the knobs. All of them are dots on the screen: across is the
    frequency, up is the gain, or for a cut how much it rings. The sums are those of parametric.rs in crates/lp-core/src/blocks,
    and so is the order of what the core tells. */
+import { inVolts } from './units.ts';
 import { rgb, type Mark, type Rgb, type Word } from '@livepatch/gear';
 import type { Block, Edit, Param } from '@livepatch/protocol';
 import type { Mirror } from './core.ts';
@@ -212,7 +213,7 @@ function screen(p: Piece, id: string, b: Block, m: Mirror, pane: Box, picked: nu
   };
   const say = (text: string, x: number, y: number) => p.words.push(word(p, text, x, y, 7.5, { part: 'screen', color: GLASS_INK }));
   for (const [text, f] of [['50', 50], ['100', 100], ['200', 200], ['500', 500], ['1k', 1000], ['2k', 2000], ['5k', 5000], ['10k', 10_000]] as const) say(text, box.x + X(along(f)), pane.y + pane.h - 7);
-  for (const d of [12, 6, 0, -6, -12]) say(d > 0 ? `+${d}` : String(d).replace('-', '−'), pane.x + pane.w - 11, box.y + Y(d));
+  for (const d of [12, 6, 0, -6, -12]) say(inVolts() ? `${Math.round(100 * 10 ** (d / 20))}%` : d > 0 ? `+${d}` : String(d).replace('-', '−'), pane.x + pane.w - 11, box.y + Y(d));
   // Without the core, as in the Library, some sound of its own.
   const sample = [1, ...set.flat(), ...Array.from({ length: 96 }, (_, i) => -38 - 9 * Math.sin(i * 0.7) ** 2 - 7 * Math.sin(i * 0.23 + 1) - ((i - 40) / 12) ** 2 - TILT * Math.log2(hertzAt((i + 0.5) / 96) / 1000))];
   p.moving = { part: 'screen', ...box, block: id, sample, draw: (told, time, past) => draw(told, time, past as Past | undefined) };

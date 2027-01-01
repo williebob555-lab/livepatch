@@ -1,5 +1,5 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
-import { dress, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, UPRIGHT, Page, Paint, seatOf, Stage, standing as standsOn, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
+import { dress, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, UPRIGHT, COLLAR, isSquare, SIGNAL, TAG, Page, Paint, seatOf, Stage, standing as standsOn, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
 import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Jack, type Loose, type Source, type Target } from '@livepatch/protocol';
 import { BODIES, bodyOf, type Body } from './bodies.ts';
 import { Calm } from './calm.ts';
@@ -22,6 +22,8 @@ import { carries, extract, insert, reachOf, throughOf, type Through } from './in
 import { besides, fan, place as onPath, tapsOf, without, type Tap, type Taps } from './share.ts';
 import { fill, nameOfSample, readSound, SAMPLER } from './sampler.ts';
 import { scenesOf } from './scenes.ts';
+import { brightness, Past, Scope, type Swing } from './signals.ts';
+import { inVolts, onUnits, setVolts } from './units.ts';
 import { typed } from './typed.ts';
 import { Motors } from './motors.ts';
 import { LEAN, steep } from './tilt.ts';
@@ -40,6 +42,7 @@ export type { Preset } from './workspaces.ts';
 export { isPoint } from './modulation.ts';
 export { PRESETS } from './presets.ts';
 export { onRack, setRack } from './rack.ts';
+export { inVolts, onUnits, setVolts } from './units.ts';
 export { isPortal } from './unit.ts';
 export { condition, Mirror } from './core.ts';
 export { load } from './fonts.ts';
@@ -647,7 +650,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     for (const [p, row] of rows) {
       const given = new Map(row.map((t) => [t.jack, t.cv]));
       for (const t of tabs(row, p.w)) {
-        const socket: Socket = { id: t.jack, x: t.x, y: p.h + EDGE, dx: 0, dy: 0, output: false, front: true, tab: true };
+        const socket: Socket = { id: t.jack, carries: 'cv', x: t.x, y: p.h + EDGE, dx: 0, dy: 0, output: false, front: true, tab: true };
         p.sockets.push(socket);
         p.words.push(nameTag(t, p.h));
         sockets.set(t.jack, { piece: p, socket, cv: given.get(t.jack)! });
@@ -827,6 +830,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     // What it moves can't be seen now.
     return from ? (from.socket.color ?? from.piece.look.cable) : GREY;
   };
+  /** What goes through a cable: what the jack is for that it comes from. */
+  const kindOf = (wire: Wire) => ('jack' in wire.from ? (sockets.get(wire.from.jack)?.socket.carries ?? 'audio') : 'jack' in wire.to ? (sockets.get(wire.to.jack)?.socket.carries ?? 'audio') : 'audio');
   /** The control of a piece that a cable in the hand would move, from the place where it is let go. */
   function controlAt(p: Point): { jack: string; d: number } | null {
     for (let i = list.length - 1; i >= 0; i--) {
@@ -947,6 +952,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const front: CableShape[] = [];
       const above: CableShape[] = [];
       const forks = new Map<string, number[]>();
+      const slots = new Map([...wires.keys()].map((id, i) => [id, i]));
+      lights.set(paint, { slots, glowed: '' });
       for (const id of wires.keys()) for (const side of ['from', 'to'] as const) {
         const tap = tapAt(id, side);
         if (tap) forks.set(tap.of, [...(forks.get(tap.of) ?? []), tap.at]);
@@ -955,7 +962,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const over = hangs(wire);
         // It goes into a Y on it, and comes out again behind that.
         const gaps = forks.get(id)?.map((at): [number, number] => [at, (TEE.body - 4) * (over ? TEE.thin : 1)]) ?? [];
-        for (const path of without(hung(shapeOf(id), id, wire), gaps)) (lit(id) ? front : over ? above : rest).push({ path, color: tone(wire), front: lit(id), thin: over, net: isNet(wire) });
+        for (const path of without(hung(shapeOf(id), id, wire), gaps)) (lit(id) ? front : over ? above : rest).push({ path, color: tone(wire), front: lit(id), thin: over, net: isNet(wire), carries: kindOf(wire), slot: slots.get(id) ?? 0 });
       }
       paint.cables('cables', rest);
       paint.cables('over', above);
@@ -970,6 +977,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (dirty.marks && !peeking) tellPicked();
     if (dirty.gear) fallen = true;
     levels(ratio);
+    if (!peeking) tellSignal();
     dirty.gear = dirty.cables = dirty.words = dirty.marks = false;
     if (driving) touch('gear');
     if ([...aside.values()].some((a) => a.now !== a.to)) touch('gear', 'cables');
@@ -1119,10 +1127,44 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
 
   // ------------------------------------------------------------------- levels
   let hearing = false;
+  /** Where each cable is in `Paint.glow`, and what was last put there. */
+  const lights = new WeakMap<Paint, { slots: Map<string, number>; glowed: string }>();
+  const past = new Past();
+  // ------------------------------------------------------ what goes through it
+  const scope = new Scope(chrome.root);
+  signal.addEventListener('abort', onUnits(() => { touch('gear', 'words', 'marks', 'cables'); stale(); news('patch'); }));
+  /** How long the pointer rests on something before it is told, in milliseconds. */
+  const REST = 350;
+  let asked: { what: Under; since: number; at: Point; timer: number } | null = null;
+  /** Tells what goes through the jack or cable under the pointer. */
+  function tellSignal(): void {
+    const what = !hand && !pressed && !chrome.open && over && (hover?.on === 'socket' || hover?.on === 'plug' || hover?.on === 'cable') ? hover : null;
+    if (!what) {
+      if (asked) clearTimeout(asked.timer);
+      asked = null;
+      return scope.hide();
+    }
+    if (!asked || !same(asked.what, what)) {
+      if (asked) clearTimeout(asked.timer);
+      // From one to the next it goes at once.
+      const shows = scope.shows;
+      asked = { what, since: shows ? 0 : performance.now(), at: { ...mouse }, timer: window.setTimeout(() => touch(), REST + 20) };
+    }
+    if (performance.now() - asked.since < REST) return;
+    const wire = what.on === 'socket' ? null : wires.get(what.id);
+    const end = what.on === 'plug' ? wire?.[what.side] : null;
+    const jack = what.on === 'socket' ? what.jack : end && 'jack' in end ? end.jack : null;
+    if (wire ? isNet(wire) : jack && sockets.get(jack)?.socket.net) return scope.hide();
+    const cable = wire && what.on !== 'socket' ? what.id : [...wires].find(([, q]) => [q.from, q.to].some((s) => 'jack' in s && s.jack === jack))?.[0];
+    const through = cable && wires.get(cable);
+    scope.show(through ? kindOf(through) : (jack && sockets.get(jack)?.socket.carries) || 'audio', cable ? past.of(cable) : null, { x: canvas.offsetLeft + asked.at.x, y: canvas.offsetTop + asked.at.y }, [chrome.root.clientWidth, chrome.root.clientHeight]);
+  }
   async function hear(): Promise<void> {
     if (hearing || document.hidden || signal.aborted || !mirror.up) return;
     hearing = true;
     while (!document.hidden && !signal.aborted && mirror.up && mirror.status?.running && (await mirror.listen())) {
+      for (const id of wires.keys()) past.add(id, mirror.swing(id));
+      past.keep(wires);
       touch();
       shelf.light(mirror);
       if (hands.changed()) touch('gear');
@@ -1332,6 +1374,47 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (covered(p, p.x + c.x, p.y + c.y)) continue;
       const raised = up(p, c.x, c.y);
       for (const q of ghost(c, span, count < 0 ? null : now, color, view.scale)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
+    }
+    // How much goes through each cable: on the sleeves and chevrons of it, and on the collars of its jacks.
+    const light = lights.get(paint);
+    const bright = new Uint8Array(light?.slots.size ?? 0);
+    const jacks = new Map<string, number>();
+    for (const [id, wire] of wires) {
+      if (isNet(wire)) continue;
+      const key = `${id} light`;
+      const before = shown.get(key);
+      const swing = mirror.levels.length ? mirror.swing(id) : null;
+      const told = before?.past as { swing: Swing; of: Float32Array } | undefined;
+      // The same levels are only counted once, or lights would go out sooner with more pictures a second.
+      const level = told?.of === mirror.levels && mirror.levels.length ? before!.level : brightness(kindOf(wire), swing, before?.level ?? 0, told?.swing ?? null);
+      const count = Math.round(level * 24);
+      if (before?.lamps !== count) changed = true;
+      live.add(key);
+      shown.set(key, { lamps: count, level, peak: 0, since: 0, clipped: 0, past: { swing: swing ?? told?.swing ?? null, of: mirror.levels } });
+      const slot = light?.slots.get(id);
+      if (slot !== undefined) bright[slot] = (count * 255) / 24;
+      for (const s of [wire.from, wire.to]) if ('jack' in s) jacks.set(s.jack, Math.max(jacks.get(s.jack) ?? 0, count / 24));
+    }
+    const glows = bright.join();
+    if (light && glows !== light.glowed) {
+      paint.glow(bright);
+      light.glowed = glows;
+    }
+    for (const [jack, level] of jacks) {
+      const q = sockets.get(jack);
+      const kind = q?.socket.carries;
+      if (!q || !kind || !level || q.socket.tab || q.cv || q.socket.free || q.piece.form === 'unit') continue;
+      const { piece: p, socket: s } = q;
+      const back = s.front ? 0 : 15 + (s.neck ?? 0);
+      const [x, y] = [s.x - s.dx * back, s.y - s.dy * back];
+      if (covered(p, p.x + x, p.y + y)) continue;
+      const half = s.front ? (isSquare(kind) ? COLLAR.edge - 0.6 : COLLAR.edge) : TAG;
+      const color = SIGNAL[kind].map((v) => v + (1 - v) * 0.25) as [number, number, number];
+      const [raised, lies] = [up(p, x, y), high(p, x, y)];
+      const ring = (r: number, line: number, alpha: number) => fresh.push({ kind: 'ring', x: p.x + x - r, y: p.y + y - r - raised, w: 2 * r, h: 2 * r, r: isSquare(kind) ? Math.max(2, r * 0.28) : r, line, color, alpha: alpha * level, high: lies });
+      // The heads of several plugs in one jack cover its collar.
+      if (s.front && !sharing(jack)) ring((half + COLLAR.hole) / 2, (half - COLLAR.hole) / 2, 0.95);
+      for (const [r, line, alpha] of s.front ? [[1.2, 1, 0.6], [2.8, 1, 0.26], [4.4, 1, 0.1]] as const : [[0.4, 0.9, 0.9], [2, 0.8, 0.35]] as const) ring(half + r, line, alpha);
     }
     for (const key of shown.keys()) if (!live.has(key)) shown.delete(key);
     // When the sound has stopped, the lamps still fall, and held ones go out.
@@ -3035,7 +3118,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (value === null) chrome.say(`${text} is no value for ${spec.title}.`);
       else set(value === spec.default ? null : value);
     }, spec.title);
-    return [{ text: `${spec.title}: type a value`, go: type }, ...(valueOf(target, param, spec) === spec.default ? [] : [{ text: `Back to ${say(spec, spec.default)}`, go: () => set(null) }])];
+    const units: Item[] = spec.unit === 'decibels' ? [{ text: inVolts() ? 'Show levels in dB' : 'Show levels in volts and percent', go: () => setVolts(!inVolts()) }] : [];
+    return [...units, { text: `${spec.title}: type a value`, go: type }, ...(valueOf(target, param, spec) === spec.default ? [] : [{ text: `Back to ${say(spec, spec.default)}`, go: () => set(null) }])];
   }
   /** A jack on a unit's back answers for the unit: its name and what it carries are chosen there. */
   const behindJack = (u: Under | null): Under | null => {

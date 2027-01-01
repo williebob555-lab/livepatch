@@ -1,4 +1,4 @@
-use crate::params::{AtomicF32, Range, Shared, SharedSway, Target, Way};
+use crate::params::{AtomicF32, Range, Shared, SharedSway, Swing, Target, Way};
 use crate::plan::{Amount, Late, Plan, PlanEdge, PlanMidi, PlanNode, PlanParam, PlanTap, Work};
 use crate::processor::{Effect, MOST_MIDI, Midi, Place, Value};
 use crate::render::{self, Renderer};
@@ -117,6 +117,7 @@ pub struct Graph {
     params: HashMap<String, Vec<Arc<Shared>>>,
     amounts: HashMap<String, Arc<SharedSway>>,
     meters: HashMap<String, Arc<[AtomicF32]>>,
+    swings: HashMap<String, Arc<Swing>>,
     readings: HashMap<String, Arc<AtomicF32>>,
     traces: HashMap<String, Arc<[AtomicF32]>>,
     seen: (u64, Instant),
@@ -217,6 +218,7 @@ impl Graph {
             params: HashMap::new(),
             amounts: HashMap::new(),
             meters: HashMap::new(),
+            swings: HashMap::new(),
             readings: HashMap::new(),
             traces: HashMap::new(),
             seen: (0, Instant::now()),
@@ -254,6 +256,9 @@ impl Graph {
             if let End::Param { sway, .. } = edge.to {
                 self.amounts.entry(edge.name.clone()).or_insert_with(|| Arc::new(SharedSway::new(sway))).store(sway);
             }
+        }
+        for edge in resolved.edges.values() {
+            self.swings.entry(edge.name.clone()).or_default();
         }
         let edges = resolved.edges.values().map(|e| (e.name.clone(), Wire { channels: e.channels, lags: e.lags }));
         let taps = resolved.taps.iter().map(|(name, (node, port))| {
@@ -311,6 +316,11 @@ impl Graph {
     /// Highest level since the last call, per channel.
     pub fn take_peaks(&self, name: &str) -> impl Iterator<Item = f32> + '_ {
         self.meters.get(name).into_iter().flat_map(|m| m.iter().map(AtomicF32::take))
+    }
+
+    /// The lowest and the highest sample of an edge since the last call, or `None` while nothing was computed.
+    pub fn take_swing(&self, edge: &str) -> Option<(f32, f32)> {
+        self.swings.get(edge)?.take()
     }
 
     /// What an effect says of its work, or NaN while it rests.
@@ -401,6 +411,7 @@ impl Graph {
         self.traces.retain(|name, _| names.contains(name));
         let mut names: BTreeSet<_> = self.now.edges.values().map(|e| e.name.clone()).collect();
         self.amounts.retain(|name, _| names.contains(name));
+        self.swings.retain(|name, _| names.contains(name));
         names.extend(self.now.taps.keys().cloned());
         self.meters.retain(|name, _| names.contains(name));
     }
@@ -506,6 +517,7 @@ impl Graph {
                             }),
                         },
                         meter: self.meters.get(&edge.name).cloned().unwrap_or_else(|| Arc::new([])),
+                        swing: self.swings.get(&edge.name).cloned().unwrap_or_default(),
                     });
                 }
                 start..plan.edges.len()
@@ -573,7 +585,8 @@ impl Graph {
         let edges = arriving.iter().filter_map(|(_, edge)| {
             let End::Midi(_, input) = edge.to else { return None };
             let from = edge.from.0.as_str();
-            Some((jacks_of[from] + next.nodes[from].what.midi().0 + edge.from.1, first + input))
+            let swing = self.swings.get(&edge.name).cloned().unwrap_or_default();
+            Some((jacks_of[from] + next.nodes[from].what.midi().0 + edge.from.1, first + input, swing))
         });
         let lost = self.taken.edges.iter().filter_map(|(name, edge)| match &edge.to {
             End::Midi(node, input) if node == id && !next.edges.contains_key(name) => Some(first + input),

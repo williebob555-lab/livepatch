@@ -65,7 +65,7 @@ const TOLD: usize = 4;
 impl KindOf for Tuner {
     fn kind(&self) -> Kind {
         let cv = |id: &str, title: &str| port(id, title, Direction::Out, Signal::Cv);
-        module(TUNER, "Tuner", vec![jack("in", Direction::In), jack("out", Direction::Out), cv("pitch", "Pitch"), cv("cents", "Cents"), cv("lock", "Lock")], vec![
+        module(TUNER, "Tuner", vec![jack("in", Direction::In), jack("out", Direction::Out), cv("pitch", "1V/Oct"), cv("cents", "Cents"), cv("lock", "Lock")], vec![
             linear("a4", "A4", Unit::Hertz, REFERENCES, 440.0),
             linear("tolerance", "In tune", Unit::None, TOLERANCES, 5.0),
             linear("transpose", "Transpose", Unit::None, SEMITONES, 0.0),

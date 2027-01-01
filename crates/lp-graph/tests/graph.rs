@@ -521,6 +521,12 @@ fn levels_are_measured_when_asked_for() {
     bench.graph.set_metering(true);
     bench.run(5);
     assert_eq!(bench.graph.take_peaks("in-out").collect::<Vec<_>>(), [0.25, 0.5]);
+    // With the sign, and nothing until there is something new.
+    assert_eq!(bench.graph.take_swing("in-out"), Some((0.25, 0.5)));
+    assert_eq!(bench.graph.take_swing("in-out"), None);
+    bench.input[0].fill(-0.75);
+    bench.run(1);
+    assert_eq!(bench.graph.take_swing("in-out"), Some((-0.75, 0.5)));
 }
 
 /// Edits while nothing runs must neither pile up nor get lost.

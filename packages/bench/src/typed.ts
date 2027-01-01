@@ -2,6 +2,7 @@
 import type { Param } from '@livepatch/protocol';
 import { ECHOES } from './gear.ts';
 import { ROOTS } from './modulation.ts';
+import { toDecibels } from './units.ts';
 
 /** What `text` means for this parameter, or null when it means nothing. `shown` is how its value reads now: a number
     without a unit is in the unit that stands there. */
@@ -29,6 +30,11 @@ export function typed(p: Param, text: string, shown: string): number | null {
   if (number === undefined) return null;
   const unit = (rest || shown.toLowerCase().replace(/^[^a-z]*/, '')).trim();
   let value = Number(number);
+  if (p.unit === 'decibels') {
+    // Below 0 there are only decibels.
+    const given = rest ? rest.trim() : value < 0 ? 'db' : (shown.toLowerCase().match(/(%|m?v)$/)?.[0] ?? 'db');
+    value = toDecibels(p, value, given) ?? value;
+  }
   if (p.unit === 'hertz' && unit.startsWith('k')) value *= 1000;
   if (p.unit === 'seconds' && unit.startsWith('ms')) value /= 1000;
   if (p.id === 'pan' && rest?.startsWith('l')) value = -Math.abs(value);

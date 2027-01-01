@@ -4,6 +4,7 @@ import { ShapeUtils, Vector2 } from 'three';
 import { JACK, lift } from './gear.ts';
 import type { Line } from './outline.ts';
 import { MM, type Rgb } from './looks.ts';
+import { CARRIED, SIGNAL, type Carries } from './signals.ts';
 import { program, SIGHT, type Sight, type View } from './stage.ts';
 
 export type Path = [number, number][];
@@ -16,6 +17,10 @@ export interface CableShape {
   thin?: boolean;
   /** A network cable: thicker, with a light stripe along each side. */
   net?: boolean;
+  /** What goes through it. All but sound has sleeves in the color of that. */
+  carries?: Carries;
+  /** Where `Paint.glow` has how much goes through it now. */
+  slot?: number;
 }
 export interface Mark {
   kind: 'ring' | 'bar';
@@ -65,20 +70,26 @@ const MARK_F = `in vec2 at; flat in vec4 B, F, C; flat in float px; out vec4 o; 
 void main(){ if (behind(abs(F.x) - 1.)) discard; vec2 q = abs(at) - B.zw * .5 + F.y; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - F.y; if (F.x > 0.) d = abs(d) - max(F.z, px * .8);
   float a = clamp(.5 - d / px, 0., 1.) * C.a; o = vec4(C.rgb * a, a); }`;
 const CABLE_V = `layout(location=0) in vec4 pos; layout(location=1) in vec4 tone; layout(location=2) in vec4 more;
-${VIEW} uniform vec2 shift; uniform float grow; out vec3 V; flat out vec4 T; out vec2 N; flat out float px, K;
-void main(){ K = more.w; float w = max(more.z, 1.7 / view.z) * grow; V = vec3(more.x, more.y, w); T = tone; N = pos.zw; px = 1. / view.z; gl_Position = put(pos.xy + pos.zw * more.y * (w * .5 + px) + shift); }`;
-const CABLE_F = `in vec3 V; flat in vec4 T; in vec2 N; flat in float px, K; uniform float shade, high; out vec4 o; ${SIGHT}
+${VIEW} uniform vec2 shift; uniform float grow; uniform sampler2D glow; out vec3 V; flat out vec4 T; out vec2 N; flat out float px, K, G;
+void main(){ K = more.w; int slot = int(tone.a) / 2; G = texelFetch(glow, ivec2(slot % 256, slot / 256), 0).r; float w = max(more.z, 1.7 / view.z) * grow; V = vec3(more.x, more.y, w); T = vec4(tone.rgb, mod(tone.a, 2.)); N = pos.zw; px = 1. / view.z; gl_Position = put(pos.xy + pos.zw * more.y * (w * .5 + px) + shift); }`;
+const CABLE_F = `in vec3 V; flat in vec4 T; in vec2 N; flat in float px, K, G; uniform float shade, high; out vec4 o; ${SIGHT}
 const vec3 L = normalize(vec3(-.46, -.62, .64));
+const vec3 SLEEVE[${CARRIED.length}] = vec3[](${CARRIED.map((c) => `vec3(${SIGNAL[c].map((v) => v.toFixed(3)).join(', ')})`).join(', ')});
 void main(){ if (behind(high)) discard; float r = V.z * .5, d = abs(V.y) * (r + px);
   if (shade > 0.) { float a = (1. - smoothstep(r * .15, r + px, d)) * shade; o = vec4(0., 0., 0., a); return; }
   float y = clamp(V.y * (r + px) / r, -1., 1.); vec3 n = vec3(normalize(N) * y, sqrt(max(1. - y * y, 0.)));
   // Two chevrons every so often, printed on the jacket in the way the sound goes: white, or dark on a pale cable.
   float every = 96., m = mod(V.x, every) - every * .5, k = abs(y) * r * 1.15, chevron = min(abs(m + k), abs(m + 6.4 + k)) - 1.4;
   vec3 ink = dot(T.rgb, vec3(.3, .6, .1)) > .8 ? vec3(.2, .22, .25) : vec3(1.);
-  vec3 b = mix(T.rgb, ink, .92 * step(abs(y), .72) * clamp(.5 - chevron / px, 0., 1.));
+  vec3 b = T.rgb, lit = vec3(0.);
+  // What is no sound has the chevrons on a sleeve, in the color of its jacks.
+  if (K > 2.5) { vec3 tone = SLEEVE[int(K + .5) - 2]; float far = abs(m + 3.2 + .4 * r) - 5.5 - .6 * r, sleeve = clamp(.5 - far / px, 0., 1.);
+    b = mix(b, vec3(.05, .06, .07), clamp(.5 - (far - 1.4) / px, 0., 1.)); b = mix(b, tone * (.62 + .38 * G), sleeve); lit = tone * sleeve * G * .3; ink = vec3(.05, .06, .07); }
+  // They are bright while something goes through.
+  b = mix(b, ink, (K > 2.5 ? .92 : mix(.5, 1., G)) * step(abs(y), .72) * clamp(.5 - chevron / px, 0., 1.));
   // A network cable has a light stripe along each side, so that it can be told from the others from afar.
-  if (K > .5) b = mix(b, ink, .85 * clamp(.5 - (abs(abs(y) - .8) * r - 1.1) / px, 0., 1.));
-  float s = pow(max(dot(n, normalize(L + vec3(0, 0, 1))), 0.), 30.); vec3 c = b * (.32 + .8 * max(dot(n, L), 0.) + T.a * .14) + .32 * s;
+  if (abs(K - 1.) < .5) b = mix(b, ink, .85 * clamp(.5 - (abs(abs(y) - .8) * r - 1.1) / px, 0., 1.));
+  float s = pow(max(dot(n, normalize(L + vec3(0, 0, 1))), 0.), 30.); vec3 c = b * (.32 + .8 * max(dot(n, L), 0.) + T.a * .14) + .32 * s + lit;
   float a = clamp(.5 + (r - d) / px, 0., 1.); o = vec4(c * a, a); }`;
 /** What cables pass behind: only the depth of it is drawn. */
 const HIDE_V = `layout(location=0) in vec4 pos;
@@ -178,6 +189,7 @@ export class Paint {
   private readonly programs: Record<'mark' | 'cable' | 'text' | 'hide', { program: WebGLProgram; at: Map<string, WebGLUniformLocation> }>;
   private readonly corners: WebGLBuffer;
   private readonly letters: Letters;
+  private readonly glowing: WebGLTexture;
   /** What was written last. When the letters no longer fit they are all drawn anew, elsewhere, and then the other list has to be written again. */
   private readonly written = new Map<'words' | 'live', [Text[], number]>();
 
@@ -185,7 +197,7 @@ export class Paint {
     const make = (vertex: string, fragment: string) => {
       const made = program(gl, vertex, fragment);
       const at = new Map<string, WebGLUniformLocation>();
-      for (const name of ['view', 'size', 'shade', 'shift', 'grow', 'sight', 'lean', 'high']) {
+      for (const name of ['glow', 'view', 'size', 'shade', 'shift', 'grow', 'sight', 'lean', 'high']) {
         const place = gl.getUniformLocation(made, name);
         if (place) at.set(name, place);
       }
@@ -196,8 +208,28 @@ export class Paint {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
     this.letters = new Letters(gl);
+    this.glowing = gl.createTexture();
+    this.glow(new Uint8Array(0));
   }
 
+  /** How much goes through each cable now, 0 to 255, by its `slot`. So the cables themselves need not be made anew. */
+  glow(now: Uint8Array): void {
+    const { gl } = this;
+    const rows = Math.max(1, Math.ceil(now.length / 256));
+    const all = new Uint8Array(rows * 256);
+    all.set(now);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.glowing);
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, rows, 0, gl.RED, gl.UNSIGNED_BYTE, all);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.activeTexture(gl.TEXTURE0);
+  }
   private fill(name: List, data: number[] | Float32Array, fields: number, corner: boolean): void {
     const { gl } = this;
     let list = this.lists.get(name);
@@ -238,7 +270,8 @@ export class Paint {
     // anything moves, so it is written straight into place.
     const data = new Float32Array(list.reduce((n, { path }) => n + Math.max(0, path.length - 1), 0) * 6 * 12);
     let k = 0;
-    for (const { path, color, front, thin, net } of list) {
+    for (const { path, color, front, thin, net, carries = 'audio', slot = 0 } of list) {
+      const kind = net ? 1 : 2 + CARRIED.indexOf(carries);
       const wide = net ? NET_WIDTH : thin ? THIN_CABLE : CABLE_WIDTH;
       const corner = (x: number, y: number, nx: number, ny: number, far: number, side: number) => {
         data[k] = x;
@@ -248,11 +281,11 @@ export class Paint {
         data[k + 4] = color[0];
         data[k + 5] = color[1];
         data[k + 6] = color[2];
-        data[k + 7] = front ? 1 : 0;
+        data[k + 7] = 2 * slot + (front ? 1 : 0);
         data[k + 8] = far;
         data[k + 9] = side;
         data[k + 10] = wide;
-        data[k + 11] = net ? 1 : 0;
+        data[k + 11] = kind;
         k += 12;
       };
       let [x0, y0, nx0, ny0, far0] = [0, 0, 0, 0, 0];
@@ -366,6 +399,10 @@ export class Paint {
       const list = this.lists.get(name);
       if (!list?.count) return;
       const at = use('cable');
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.glowing);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(at.get('glow') ?? null, 2);
       gl.uniform1f(at.get('shade') ?? null, shade);
       gl.uniform2f(at.get('shift') ?? null, ...shift);
       gl.uniform1f(at.get('grow') ?? null, grow);

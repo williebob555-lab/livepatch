@@ -2,6 +2,7 @@
    one for what the effect makes of it, and between the two, filled, what it changes. Only a dot moves, where the sound is
    right now. The sums are those of the core's effects (crates/lp-core/src/blocks), so a change there belongs here too.
    A new effect gets a screen with one more entry in `SCREENS`. */
+import { inVolts, size } from './units.ts';
 import { rgb, type Mark, type Rgb } from '@livepatch/gear';
 import { ECHOES } from './gear.ts';
 
@@ -193,7 +194,7 @@ function levels(box: Box, color: Rgb, floor: number, threshold: number, out: (de
   if (threshold > floor && threshold < 0) for (let y = 0; y < box.h; y += 5) marks.push({ kind: 'bar', x: box.x + at(threshold) * box.w - 0.5, y: box.y + y, w: 1, h: Math.min(2.8, box.h - y), color: [1, 1, 1], alpha: 0.6 });
   return marks;
 }
-const marksAt = (floor: number) => [-60, -40, -20, 0].filter((d) => d > floor).map((d) => ({ text: String(d).replace('-', '−'), at: 1 - d / floor }));
+const marksAt = (floor: number) => [-60, -40, -20, 0].filter((d) => d > floor).map((d) => ({ text: inVolts() ? size(10 * 10 ** (d / 20)) : String(d).replace('-', '−'), at: 1 - d / floor }));
 const compressor: Draw = (read, box, color) => {
   const floor = -60;
   const [threshold, ratio, makeUp] = [read('threshold'), read('ratio'), read('makeUp')];

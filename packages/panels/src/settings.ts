@@ -1,5 +1,5 @@
 /* What holds for all of LivePatch. A change counts at once, and the core keeps it. */
-import { el, onRack, setRack, type Bench } from '@livepatch/bench';
+import { el, inVolts, onRack, onUnits, setRack, setVolts, type Bench } from '@livepatch/bench';
 import type { Card, Settings as Kept } from '@livepatch/protocol';
 import { onOff } from './parts.ts';
 
@@ -71,7 +71,9 @@ export class SettingsPanel {
     const again = el('button', { type: 'button', className: 'pn-button', textContent: 'Reset' });
     again.onclick = reset;
     const rack = onOff('Rack for synth modules', onRack(), setRack);
-    const workspace = section('Workspace', row('Rack for synth modules', 'They line up in rows, as in a real case. Hold Shift while you move one to do the opposite.', rack));
+    const volts = onOff('Levels in volts and percent', inVolts(), setVolts);
+    this.stops.push(onUnits(() => (volts.ariaChecked = String(inVolts()))));
+    const workspace = section('Workspace', row('Levels in volts and percent', 'In place of decibels, so that they match CV: 10 V is the loudest, and 100% leaves a sound as it is. Nothing sounds different.', volts), row('Rack for synth modules', 'They line up in rows, as in a real case. Hold Shift while you move one to do the opposite.', rack));
     const computer = section('Computer', row('Windows', 'Puts the panels back where they were at first.', again));
     this.element.append(section('Sound', this.now, this.loadRow, ...this.rows), this.cardsAll, workspace, computer);
     this.updates();

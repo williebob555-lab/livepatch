@@ -20,6 +20,37 @@ impl AtomicF32 {
     }
 }
 
+/// The lowest and the highest sample of a cable since somebody asked, with their signs: a peak does not say
+/// whether CV is above or below 0. What goes through a MIDI cable counts as 1.
+#[derive(Debug)]
+pub struct Swing {
+    low: AtomicF32,
+    high: AtomicF32,
+}
+
+impl Default for Swing {
+    fn default() -> Self {
+        Self { low: AtomicF32::new(f32::INFINITY), high: AtomicF32::new(f32::NEG_INFINITY) }
+    }
+}
+
+impl Swing {
+    pub fn add(&self, low: f32, high: f32) {
+        if low < self.low.load() {
+            self.low.store(low);
+        }
+        if high > self.high.load() {
+            self.high.store(high);
+        }
+    }
+    /// `None` while nothing was computed.
+    pub fn take(&self) -> Option<(f32, f32)> {
+        let low = f32::from_bits(self.low.0.swap(f32::INFINITY.to_bits(), Relaxed));
+        let high = f32::from_bits(self.high.0.swap(f32::NEG_INFINITY.to_bits(), Relaxed));
+        (low <= high).then_some((low, high))
+    }
+}
+
 /// Where a parameter goes, and how many seconds it would take from one end to the
 /// other. With 0 it goes there as fast as it can without a click. Both are in one number, so that the audio
 /// thread never sees one without the other.

@@ -87,6 +87,8 @@ export function indexLayout(layout: LevelsLayout): {
   params: Map<string, number>;
   /** By block. */
   traces: Map<string, { start: number; count: number }>;
+  /** Where the lowest sample of a cable is. The highest follows it. */
+  swings: Map<string, number>;
 } {
   const cables = new Map<string, { start: number; channels: number }>();
   const meters = new Map<string, { start: number; channels: number }>();
@@ -109,5 +111,7 @@ export function indexLayout(layout: LevelsLayout): {
     traces.set(block, { start: at, count });
     at += count;
   }
-  return { cables, meters, readings, params, traces };
+  const swings = new Map<string, number>();
+  if (layout.swings) layout.cables.forEach(({ cable }, i) => swings.set(cable, at + 2 * i));
+  return { cables, meters, readings, params, traces, swings };
 }
