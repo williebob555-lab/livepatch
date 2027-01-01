@@ -21,10 +21,12 @@ ok('drawn as one cable',(await wires()).join()===`net ${rack.id} m`,(await wires
 await undo();ok('one undo brings back all four',JSON.stringify((await patch()).blocks)===JSON.stringify(before.blocks)&&(await wires()).length===3);
 await p.keyboard.press('Control+y');await wait(900);await S(()=>t.fit());await wait(300);
 
-// The one that was not in the mixer comes along when the cable is plugged in again.
-const net=`${rack.id}:net`;{const to=await jack('m:net');await drag(await jack('m:net',20),to)}q=await patch();
+// The one that was not in the mixer comes along when the cable is plugged in again. That takes three answers of the core,
+// and a busy page is slow to hear them, so this waits for the result and not for a time.
+const until=async f=>{for(let k=0;k<40&&!await f();k++)await wait(250)};
+const net=`${rack.id}:net`;{const to=await jack('m:net');await drag(await jack('m:net',20),to)}await until(async()=>!!into(await patch(),'m').d);await wait(300);q=await patch();
 ok('a new strip for the one that had none',q.blocks.m.strips.length===4&&!!into(q,'m').d&&(await wires()).length===1,JSON.stringify(into(q,'m')));
-await S(()=>t.fit());await wait(300);const n=q.blocks.m.strips.length;await p.mouse.click(...await ctl(rack.id,'more'));await wait(1200);q=await patch();l=await list();const five=l.find(q=>q.id===rack.id);
+await S(()=>t.fit());await wait(300);const n=q.blocks.m.strips.length;await p.mouse.click(...await ctl(rack.id,'more'));await until(async()=>Object.keys(into(await patch(),'m')).length===5);await wait(1200);q=await patch();l=await list();const five=l.find(q=>q.id===rack.id);
 ok('+ adds a channel with a strip',five.blocks.length===5&&q.blocks.m.strips.length===n+1&&Object.keys(into(q,'m')).length===5&&(await wires()).length===1);
 ok('nothing lies on another',l.every((a,i)=>l.every((b,k)=>i===k||a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y)),JSON.stringify(l));
 const fresh=five.blocks[4];await S(()=>t.fit());await wait(300);const last=await at(rack.id,40,60+40*4+20);await p.mouse.dblclick(...last);await wait(300);await p.keyboard.press('Control+a');await p.keyboard.type('Synth');await p.keyboard.press('Enter');await wait(700);
