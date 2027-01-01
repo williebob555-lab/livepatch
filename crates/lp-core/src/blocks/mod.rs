@@ -24,6 +24,7 @@ pub mod oscillator;
 pub mod reverb;
 pub mod sample_hold;
 pub mod sequencer;
+pub mod tuner;
 pub mod vca;
 
 use crate::kinds::KindOf;
@@ -56,6 +57,7 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(delay::Delay),
         Box::new(reverb::Reverb),
         Box::new(looper::Looper),
+        Box::new(tuner::Tuner),
     ]
 }
 

@@ -10,6 +10,7 @@ import { buildKeyboard } from './piano.ts';
 import { rings, type Box } from './screens.ts';
 import { buildSequencer } from './sequencer.ts';
 import { buildModule, PANELS } from './synth.ts';
+import { buildTuner } from './tuner.ts';
 
 export interface Body {
   id: string;
@@ -169,6 +170,7 @@ export const BODIES: Record<string, Body[]> = {
   delay: [screened, rack],
   reverb: [screened, rack],
   looper: [pedal(buildLooper), rack],
+  tuner: [pedal((...all) => buildTuner(...all, true)), module((...all) => buildTuner(...all))],
   ...Object.fromEntries(['midi-in', 'oscillator', 'filter', 'envelope', 'vca', 'lfo', 'noise', 'sample-hold', 'math', 'logic', 'display'].map((kind) => [kind, [rack, stomp]])),
   keyboard: [module((...all) => buildKeyboard(...all)), pedal((...all) => buildKeyboard(...all, true))],
   keypad: [module((...all) => buildKeypad(...all)), pedal((...all) => buildKeypad(...all, true))],

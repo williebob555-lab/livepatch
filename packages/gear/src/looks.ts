@@ -53,6 +53,7 @@ export const LOOKS = {
   glow: { body: '#1b1c1e', metal: false, ink: WHITE, soft: rgb('#c3c7cb'), knob: 'black', cable: rgb('#ff3b2f') },
   sky: { body: '#4db3d6', metal: false, ink: DARK, soft: rgb('#0f3442'), knob: 'black', cable: rgb('#7fdcf7') },
   violet: { body: '#7a55e0', metal: true, ink: WHITE, soft: rgb('#e3d8ff'), knob: 'black', cable: rgb('#a98bff') },
+  navy: { body: '#24406e', metal: true, ink: WHITE, soft: rgb('#c5d8f7'), knob: 'black', cable: rgb('#7fb4ff') },
   red: { body: '#cf2f26', metal: true, ink: WHITE, soft: rgb('#ffd2cd'), knob: 'black', cable: rgb('#ff5a48') },
 } satisfies Record<string, Look>;
 export type LookName = keyof typeof LOOKS;
