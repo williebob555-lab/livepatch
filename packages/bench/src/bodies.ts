@@ -11,6 +11,7 @@ import { buildParametric } from './parametric.ts';
 import { rings, type Box } from './screens.ts';
 import { buildSequencer } from './sequencer.ts';
 import { buildModule, PANELS } from './synth.ts';
+import { buildTracker } from './tracker.ts';
 import { buildTuner } from './tuner.ts';
 
 export interface Body {
@@ -183,6 +184,7 @@ export const BODIES: Record<string, Body[]> = {
   shifter: [screened, rack],
   comb: [screened, rack],
   tuner: [pedal((...all) => buildTuner(...all, true)), module((...all) => buildTuner(...all))],
+  tracker: [module((...all) => buildTracker(...all)), pedal((...all) => buildTracker(...all, true))],
   ...Object.fromEntries(['midi-in', 'oscillator', 'filter', 'envelope', 'vca', 'lfo', 'noise', 'sample-hold', 'math', 'logic', 'display', 'follower', 'beat'].map((kind) => [kind, [rack, stomp]])),
   keyboard: [module((...all) => buildKeyboard(...all)), pedal((...all) => buildKeyboard(...all, true))],
   keypad: [module((...all) => buildKeypad(...all)), pedal((...all) => buildKeypad(...all, true))],

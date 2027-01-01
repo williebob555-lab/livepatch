@@ -20,7 +20,7 @@ fn main() {
             println!("{channels:>8} {mixes:>5}  {:<28} {:5.2} %", modules.join(" "), cost(&kinds, channels, mixes, modules));
         }
     }
-    for (kind, params) in [("parametric-eq", json!((1..=8).flat_map(|i| [(format!("band{i}"), 1.0), (format!("gain{i}"), 3.0)]).collect::<std::collections::BTreeMap<_, _>>())), ("maths", json!({ "cycle1": 1.0 })), ("sto", json!({})), ("ripples", json!({})), ("pamela", json!({})), ("follower", json!({})), ("beat", json!({})), ("wavefolder", json!({})), ("vowel", json!({})), ("shifter", json!({})), ("comb", json!({})), ("clouds", json!({ "density": 100.0, "size": 1.0, "texture": 100.0 }))]
+    for (kind, params) in [("parametric-eq", json!((1..=8).flat_map(|i| [(format!("band{i}"), 1.0), (format!("gain{i}"), 3.0)]).collect::<std::collections::BTreeMap<_, _>>())), ("maths", json!({ "cycle1": 1.0 })), ("sto", json!({})), ("ripples", json!({})), ("pamela", json!({})), ("follower", json!({})), ("tracker", json!({})), ("beat", json!({})), ("wavefolder", json!({})), ("vowel", json!({})), ("shifter", json!({})), ("comb", json!({})), ("clouds", json!({ "density": 100.0, "size": 1.0, "texture": 100.0 }))]
         .into_iter()
         .chain((0..16).map(|model| ("plaits", json!({ "model": model }))))
     {
