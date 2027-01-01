@@ -28,14 +28,14 @@ await undo();ok('which is one undo',(await points('curve')).join()===was.join())
 await p.keyboard.down('Shift');const path=[[.1,.5],[.4,.95],[.7,.05],[.9,.5]];for(const [i,[x,y]] of path.entries()){await p.mouse.move(...await on('curve',x,y));if(!i)await p.mouse.down()}await p.mouse.up();await p.keyboard.up('Shift');await wait(400);
 now=await points('curve');ok('with Shift it is a straight line',now.slice(8,57).every(v=>Math.abs(v)<.2),now.slice(8,57).join());
 await p.mouse.move(...await on('curve',.2,.8));await p.mouse.down();await p.mouse.move(...await on('curve',.6,.2));await p.keyboard.press('Escape');await p.mouse.up();await wait(400);ok('Escape takes a stroke back',(await points('curve')).join()===now.join());
-await p.mouse.click(...await on('curve',.5,.5),{button:'right'});await wait(200);await p.getByText('Start from a ramp up').click();await wait(400);now=await points('curve');ok('its menu has shapes to start from',now[0]===-5&&now[63]===5&&near(now[32],0,.2),[now[0],now[32],now[63]]);
+await p.mouse.click(...await on('curve',.5,.5),{button:'right'});await wait(200);await p.getByText('Start from a ramp up').click();ok('its menu has shapes to start from',await soon(async()=>{now=await points('curve');return now[0]===-5&&now[63]===5&&near(now[32],0,.2)}),[now[0],now[32],now[63]]);
 ok('the light runs along it',await seen('curve',1200)>8);
 ok('time is in seconds',await S(()=>t.list().find(q=>q.id==='curve').actions.has('time')));
 await S(e=>t.mirror.edit(e),[C('k',['l','square'],['curve','clock'])]);await wait(400);ok('and in ticks with a clock',await S(()=>{const a=t.list().find(q=>q.id==='curve').actions;return a.has('length')&&!a.has('time')}));
 
 ok('Chance shows its gates',await seen('coin')>6);ok('Dice shows its throws',await seen('die')>6);ok('the Quantizer its notes',await seen('notes')>6);
 await S(()=>t.mirror.edit([{edit:'removeCable',id:'d'}]));await wait(1200);const count=()=>S(()=>t.mirror.trace('die')[0]);const n0=await count();
-for(let i=0;i<2;i++){await p.mouse.click(...await ctl('die','roll'));await wait(400)}await wait(800);ok('the hand rolls once each time',await count()-n0===2,[n0,await count()]);
+for(let i=0;i<2;i++){await p.mouse.click(...await ctl('die','roll'));await wait(400)}await soon(async()=>await count()-n0>=2);await wait(500);ok('the hand rolls once each time',await count()-n0===2,[n0,await count()]);
 
 const tones=()=>S(()=>{const b=t.mirror.patch.blocks.notes,all=t.mirror.kind('quantizer').params;return Array.from({length:12},(_,i)=>b.params?.['tone'+(i+1)]??all.find(q=>q.id==='tone'+(i+1)).default).join('')});
 const title=()=>S(()=>{t.survey();return t.list().find(q=>q.id==='notes').words.find(w=>w.part==='screen'&&w.text.length>2).text});
