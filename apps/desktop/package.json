@@ -1,7 +1,7 @@
 {
   "name": "livepatch",
   "productName": "LivePatch",
-  "version": "0.2.38",
+  "version": "0.2.41",
   "private": true,
   "description": "Patch every sound on the computer through your own gear",
   "main": "main.cjs",

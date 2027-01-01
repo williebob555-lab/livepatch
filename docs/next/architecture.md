@@ -270,7 +270,13 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   no neighbour. Its plug has the bands and rings of its jack's width, as the plugs of
   cables have.
 - **CV limits.** `lowest` and `highest` on a cable are the values, in the
-  parameter's own unit, that it may not move the parameter beyond.
+  parameter's own unit, that it may not move the parameter beyond. `only` is `up` or `down`
+  and keeps it to one side of where the parameter is set, which goes along when a hand
+  turns it. That counts before the two limits: with the knob past a limit, such a cable
+  moves nothing. Each cable is limited by itself, so a second one still adds to it.
+- **Ways to what CV does** (`swayPanel`): a click on a control that CV moves, on its plug or
+  on the name beside that, C over any control, or its menu. A second click closes the panel, so that
+  a double click still sets a control back. `packages/bench/tests/cv-limits.js` tests this.
 - **Wide mixes.** A mix has 1 to 64 channels. `routes` in a strip says to which of
   them each of its channels goes. Without a route it goes straight through. Pan
   works between exactly two channels.
