@@ -510,6 +510,25 @@ looks in `packages/bench/src/tuner.ts`, tested by `packages/bench/tests/tuner.js
   what it returned before. Its words are a list of their own (`live` in `Paint.words`), so the rest is not written anew
   for each frame. `look` has to say all that can be seen, or a change is not drawn. `still` draws it for the Library and Customize.
 
+## Pitch Tracker
+
+`tracker.rs` in `crates/lp-core/src/blocks`, for playing a synth from a string or a voice. Tested by
+`crates/lp-core/tests/tracker.rs`, its looks (`packages/bench/src/tracker.ts`) by `packages/bench/tests/tracker.js`.
+`crates/lp-core/examples/track.rs` plays recordings to it, which shows far more than made-up tones do.
+
+- **Each period is compared over its own length only**, every millisecond, so a note is known after two periods of it.
+  The Tuner compares over 43 ms for every note, which is exact and takes about 0.2 s.
+- **Long periods are searched at a half and a quarter of the rate**, which took the cost from 8 to about 2 % of a core.
+  The period found is then refined at the full rate, and for a held note a few periods later.
+- **The gate opens with the pitch, not before it**, or each note would begin with the pitch of the last. A stroke (the
+  level grows to 1.6 times) makes it forget all sound before, and shuts the gate until the new pitch is known.
+- **A jump to an overtone or a part of the note needs 14 looks instead of 3**, and so does a period of which a half or
+  a third fits nearly as well. That took away all false notes of the electric guitar and the bass.
+- A period that fits exactly leaves 0. Comparing that with `<` against a share of itself skipped it, and a pure 150 Hz
+  was heard as 50.
+- Recordings of 71 single notes, and of phrases, in the middle: electric guitar 16 ms, bass 20 ms, acoustic guitar 36 ms. On the
+  acoustic about one note in eight is first heard as another for 15 to 70 ms, because its body sounds before the string does.
+
 ## Modules of a synthesizer
 
 MIDI In, Keyboard, Sequencer, Oscillator, Noise, Filter, Envelope, VCA, LFO, Sample & Hold and Math (`crates/lp-core/src/blocks`, shared
