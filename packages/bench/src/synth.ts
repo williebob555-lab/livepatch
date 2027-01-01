@@ -7,7 +7,7 @@ import { el } from './chrome.ts';
 import type { Mirror } from './core.ts';
 import { digitStages, drawDigit, drawGate, gateStages } from './logic.ts';
 import { asTape } from './bodies.ts';
-import { fitted, glass, gripsOf, key, knob, part, valueOf, word, type Piece } from './gear.ts';
+import { clocked, fitted, glass, gripsOf, key, knob, part, valueOf, word, type Piece } from './gear.ts';
 import { rings, type Box, type Grip, type Read } from './screens.ts';
 
 type Place = [id: string, x: number, y: number, r?: number];
@@ -132,7 +132,7 @@ export const PANELS: Record<string, Panel> = {
   vca: { w: 80, knobs: [['level', 40, ONE], ['amount', 40, TWO]], jacks: [['in', 22, UPPER], ['cv', 58, UPPER], ['out', 58, LOWER]], level: 'out' },
   eq: { w: 180, high: 60, glass: true, knobs: [['lowCut', 35, FIRST], ['low', 90, FIRST], ['mid', 145, FIRST], ['midFreq', 35, SECOND], ['high', 90, SECOND]], jacks: [['in', 35, LOWER], ['out', 145, LOWER]], switch: [145, SECOND] },
   compressor: { w: 180, high: 60, glass: true, knobs: [['threshold', 35, FIRST], ['ratio', 90, FIRST], ['attack', 145, FIRST], ['release', 35, SECOND], ['makeUp', 90, SECOND]], jacks: [['in', 35, LOWER], ['out', 145, LOWER]], switch: [145, SECOND] },
-  'noise-gate': { w: 160, high: 60, glass: true, knobs: [['threshold', 40, FIRST], ['depth', 120, FIRST], ['hold', 40, SECOND], ['release', 120, SECOND]], jacks: [['in', 40, LOWER], ['out', 120, LOWER]], switch: [80, 232] },
+  'noise-gate': { w: 160, high: 60, glass: true, knobs: [['threshold', 40, FIRST], ['depth', 120, FIRST], ['hold', 40, SECOND], ['release', 120, SECOND]], jacks: [['in', 24, LOWER], ['gate', 100, LOWER], ['out', 136, LOWER]], switch: [62, 232] },
   gain: { w: 60, knobs: [['gain', 30, ONE + 4, 15]], jacks: [['in', 30, UPPER], ['out', 30, LOWER]], level: 'out', switch: [30, 160] },
   mix: { w: 120, knobs: [['level1', 23, MID, 12], ['level2', 60, MID, 12], ['level3', 97, MID, 12]], jacks: [['in1', 23, UPPER], ['in2', 60, UPPER], ['in3', 97, UPPER], ['out', 97, LOWER]], level: 'out' },
   noise: {
@@ -232,7 +232,7 @@ export const PANELS: Record<string, Panel> = {
     high: 64,
     glass: true,
     knobs: row('time', 'repeats', 'tone', 'wobble', 'mix'),
-    jacks: [['in', 26, LOWER], ['out', 174, LOWER]],
+    jacks: [['in', 26, LOWER], ['clock', 66, LOWER], ['out', 174, LOWER]],
     keys: [['on', 100, 196]],
   },
   reverb: {
@@ -306,7 +306,9 @@ export function buildModule(p: Piece, id: string, b: Block, m: Mirror): void {
     }
     if (panel.text) p.words.push(fitted(word(p, panel.text(b, m, id), w / 2, pane.y + pane.h / 2, 10, { color: lit }), pane.w - 10, 6));
   }
-  for (const [param, x, y, r = R] of panel.knobs) {
+  const beat = b.kind === 'delay' && clocked(m, id);
+  for (const [place, x, y, r = R] of panel.knobs) {
+    const param = beat && place === 'time' ? 'note' : place;
     const spec = kind?.params.find((q) => q.id === param);
     if (!spec) continue;
     knob(p, id, b, param, spec, x, y, r, Math.min(['envelope', 'mix', 'math', 'delay', 'reverb', 'looper'].includes(b.kind) ? 36 : 44, w - 10));

@@ -144,6 +144,44 @@ fn echoes_come_when_they_should_and_get_quieter() {
     near(echo(4.0) - echo(3.0), -6.0, 0.3);
 }
 
+/// When something begins after silence, in seconds.
+fn begins(samples: &[f32]) -> Vec<f64> {
+    let loud: Vec<usize> = samples.iter().enumerate().filter(|(_, s)| s.abs() > 0.003).map(|(i, _)| i).collect();
+    loud.iter().enumerate().filter(|(k, i)| *k == 0 || **i - loud[k - 1] > 960).map(|(_, i)| *i as f64 / RATE as f64).collect()
+}
+
+#[test]
+fn a_clock_sets_the_time_of_a_delay() {
+    let mut delay = Bench::new("delay", &[("time", 0.1), ("repeats", 60.0), ("tone", 20_000.0), ("mix", 100.0), ("note", 7.0)]);
+    let click = |at: f64| move |t: f64| if t >= at && t < at + 0.01 { tone(1000.0)(t) } else { 0.0 };
+    let apart = |delay: &mut Bench| {
+        delay.play(6.0, |_| 0.0);
+        let at = delay.at as f64 / RATE as f64;
+        begins(&delay.play(1.1, click(at))[0])
+    };
+    near(apart(&mut delay)[0], 0.1, 0.001);
+    let clock = Block { kind: "sequencer".into(), ..delay.patch.blocks["fx"].clone() };
+    delay.edit(Edit::AddBlock { id: "clock".into(), block: Block { params: serde_json::from_value(json!({ "tempo": 120.0 })).unwrap(), ..clock } });
+    delay.edit(Edit::AddCable { id: "3".into(), cable: serde_json::from_value(json!({ "from": { "block": "clock", "port": "clockOut" }, "to": { "block": "fx", "port": "clock" } })).unwrap() });
+    // Dotted eighths, triplets, and a quarter: four pulses are a beat.
+    for (note, seconds) in [(7.0, 0.375), (3.0, 0.5 / 3.0), (8.0, 0.5)] {
+        delay.turn("note", note);
+        let heard = apart(&mut delay);
+        println!("note {note}: {heard:?}");
+        near(heard[0], seconds, 0.0005);
+        near(heard[1], 2.0 * seconds, 0.0005);
+    }
+    // A pulse is a beat now, and a beat twice as long.
+    delay.turn("pulses", 1.0);
+    near(apart(&mut delay)[0], 0.125, 0.0005);
+    // While it runs it stays in tune.
+    delay.turn("repeats", 0.0);
+    delay.play(1.0, tone(1000.0));
+    near(hertz(&delay.play(4.0, tone(1000.0))[0]), 1000.0, 0.3);
+    delay.edit(Edit::RemoveCable { id: "3".into() });
+    near(apart(&mut delay)[0], 0.1, 0.001);
+}
+
 #[test]
 fn a_delay_bends_and_never_clicks() {
     let mut delay = Bench::new("delay", &[("time", 0.5), ("repeats", 0.0), ("mix", 100.0)]);
