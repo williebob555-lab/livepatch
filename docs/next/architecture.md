@@ -491,6 +491,24 @@ Each is a pedal or a Eurorack module. They are no modules of a mixer, because th
   bars. `Piece.wave` draws it.
 - `packages/bench/tests/pedals.js` drags on their screens and records a loop, with `BODY=module` as Eurorack modules.
 
+## Wavefolder, Vowel, Frequency Shifter and Comb
+
+`wavefolder.rs`, `vowel.rs`, `shifter.rs` and `comb.rs` in `crates/lp-core/src/blocks`, measured by
+`crates/lp-core/tests/manglers.rs`. Each is a pedal or a Eurorack module, and no module of a mixer. Their screens are in
+`screens.ts` and repeat the sums of the core, tested by `packages/bench/tests/manglers.js` (`BODY=module` for the modules).
+
+- **The Wavefolder** turns the sound back at 5 volts, so a folded oscillator is as loud as a plain one. It takes the average of the
+  fold between two samples, or its corners would make tones that nobody played. Direct current is taken out only when
+  Symmetry is off its middle, so that an LFO can be folded too.
+- **In the Vowel every second resonance is turned over.** Otherwise two neighbours cancel each other between them.
+- **The Frequency Shifter** makes its filters for the rate that the core runs at: coefficients from a table for 44.1 kHz
+  would lose the bass at 96 kHz. What goes the wrong way is 80 dB down from 40 Hz up. Its Mirror jack goes the other way.
+  It is never neutral, since Mirror would be silent then.
+- **The Comb is in tune** within a cent, because its length allows for the time that its tone filter takes. Its 1V/Oct jack counts from
+  the Tune knob. With Ring below 0 it sounds an octave lower and hollow.
+- Modules whose jacks are less than about 50 apart across a seam get a cable with a wide loop below them. Jacks 26 from
+  both sides avoid it.
+
 ## Tuner
 
 `tuner.rs` in `crates/lp-core/src/blocks`, measured in cents by `crates/lp-core/tests/tuner.rs`, and its
