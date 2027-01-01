@@ -140,6 +140,15 @@ export const polySettings = (m: Mirror, id: string) => (): HTMLElement[] => {
 };
 
 // --------------------------------------------------------- what they have in common
+/** The name of each footswitch, under it. */
+function named(on: Face, plan: Plan): void {
+  on.lay(plan);
+  for (const [param, x, y, r] of plan.feet ?? []) {
+    const usual = on.spec(param)?.title ?? param;
+    on.p.names.set(`label ${param}`, { block: on.id, label: { id: param, usual } });
+    on.p.words.push(word(on.p, on.p.style.labels?.[param] ?? usual, x, y + r + 9, 9.5, { part: param, names: `label ${param}` }));
+  }
+}
 /** So many notes at once the core tells of, as `SHOWN` in `notes.rs`. */
 const SHOWN = 16;
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -195,9 +204,9 @@ export function buildMidiCv(p: Piece, id: string, b: Block, m: Mirror, pedal = f
   const on = new Face(p, id, b, m);
   const numbers = ['number1', 'number2', 'number3', 'number4'];
   const plan: Plan = pedal
-    ? { w: 320, h: 430, pane: { x: 54, y: 14, w: 212, h: 110 }, knobs: [['channel', 110, 164, 15, 60], ['glide', 210, 164, 15, 60], ...numbers.map((q, i): Plan['knobs'][number] => [q, 85 + 50 * i, 236, 12, 46])], jacks: [['midi', 200], ...OUTS.map(([port], i): [string, number] => [port, 30 + 34 * i]), ['notes', 376]], name: [14, 402, 250, 28], most: 40 }
+    ? { w: 320, h: 430, pane: { x: 14, y: 14, w: 224, h: 112 }, knobs: [['channel', 100, 166, 15, 60], ['glide', 190, 166, 15, 60], ...numbers.map((q, i): Plan['knobs'][number] => [q, 78 + 46 * i, 240, 12, 44])], jacks: [['midi', 200], ...OUTS.map(([port], i): [string, number] => [port, 30 + 34 * i]), ['notes', 376]], name: [14, 402, 250, 28], most: 40 }
     : { w: 220, h: HIGH, pane: { x: 10, y: 34, w: 200, h: 62 }, knobs: [['channel', 28, 120, 10, 36], ['glide', 64, 120, 10, 36], ...numbers.map((q, i): Plan['knobs'][number] => [q, 100 + 32 * i, 120, 10, 31])], jacks: [['midi', 20, 243], ...OUTS.slice(0, 6).map(([port], i): [string, number, number] => [port, 20 + 36 * i, 191]), ['notes', 56, 243], ...OUTS.slice(6).map(([port], i): [string, number, number] => [port, 92 + 36 * i, 243])] };
-  on.lay(plan);
+  named(on, plan);
   const { pane } = plan;
   const box: Box = { x: pane.x + 7, y: pane.y + 7, w: pane.w - 14, h: pane.h - 14 };
   const { w, h } = box;
@@ -220,7 +229,7 @@ export function buildMidiCv(p: Piece, id: string, b: Block, m: Mirror, pedal = f
       if (long > 0.3) marks.push(bar(i * each + 2, top + (v > 0 ? from - long : from), each - 4, long, lit, 1, 1.5));
     });
     const last = told[0] ?? -1;
-    if (pedal) words.push({ text: last >= 0 ? `Last moved: CC ${last}` : values[1]! > 0.5 ? nameOfNote(Math.round(60 + values[0]! * 120)) : 'No controller moved yet', x: 1, y: 5, size: 9, font: 'heavy', color: last >= 0 ? WHITE : GREY });
+    if (pedal) words.push({ text: last >= 0 ? `Last moved: CC ${last}` : values[1]! > 0.5 ? nameOfNote(Math.round(60 + values[0]! * 120)) : 'No controller moved yet', x: 1, y: 5, size: 9, font: 'heavy', align: 'left', color: last >= 0 ? WHITE : GREY });
     return { marks, words, past: null, look: [last, ...values.map((v) => Math.round(v * 200))].join() };
   });
 }
@@ -244,7 +253,7 @@ export function buildCvMidi(p: Piece, id: string, b: Block, m: Mirror, pedal = f
   const plan: Plan = pedal
     ? { w: 240, h: 320, pane: { x: 14, y: 14, w: 212, h: 84 }, knobs: [['channel', 84, 142, 16, 56], ['loudness', 148, 142, 16, 56]], keys: [['bend', 116, 218]], jacks: [['pitch', 130], ['gate', 170], ['velocity', 210], ['mod', 250], ['midi', 190]], name: [14, 294, 210, 28], most: 34 }
     : { w: 140, h: HIGH, pane: { x: 10, y: 34, w: 120, h: 60 }, knobs: [['channel', 30, 120, 12, 44], ['loudness', 76, 120, 12, 44]], keys: [['bend', 118, 119]], jacks: [['pitch', 20, 191], ['gate', 53, 191], ['velocity', 87, 191], ['mod', 120, 191], ['midi', 120, 243]] };
-  on.lay(plan);
+  named(on, plan);
   noteScreen(on, plan.pane, sampleOf(64), 0, (notes) => (notes.length ? nameOfNote(notes[0]!) : ''));
 }
 /** A keyboard with what sounds, under its name. */
@@ -274,14 +283,14 @@ export function buildMidiOut(p: Piece, id: string, b: Block, m: Mirror, pedal = 
   const plan: Plan = pedal
     ? { w: 200, h: 260, pane: { x: 14, y: 14, w: 172, h: 84 }, knobs: [['channel', 100, 146, 20, 70]], jacks: [['midi', 140]], name: [14, 234, 172, 26], most: 30 }
     : { w: 110, h: HIGH, pane: { x: 8, y: 36, w: 94, h: 56 }, knobs: [['channel', 55, 134, 17, 70]], jacks: [['midi', 55, 235]] };
-  on.lay(plan);
+  named(on, plan);
   const to = instrumentOf(b);
   const there = m.instruments.find((q) => q.id === to)?.name;
   noteScreen(on, plan.pane, [5, ...sampleOf(55, 60, 64)], 1, () => (to ? there ?? 'Unplugged' : 'Ableton, apps'));
-  p.moving!.draw = named(p.moving!.draw, p.moving!.w, !to || !!there);
+  p.moving!.draw = fits(p.moving!.draw, p.moving!.w, !to || !!there);
 }
 /** With a name that always fits. */
-const named = (draw: NonNullable<Piece['moving']>['draw'], most: number, there: boolean): typeof draw => (told, time, past) => {
+const fits = (draw: NonNullable<Piece['moving']>['draw'], most: number, there: boolean): typeof draw => (told, time, past) => {
   const now = draw(told, time, past);
   return { ...now, words: now.words.map((q) => ({ ...fitted({ ...q, size: Math.min(q.size, 14) }, most, 7), color: there ? WHITE : GREY })) };
 };
@@ -302,9 +311,9 @@ const NOBODY = 'livepatch:nobody';
 export function buildClock(p: Piece, id: string, b: Block, m: Mirror, pedal = false): void {
   const on = new Face(p, id, b, m);
   const plan: Plan = pedal
-    ? { w: 260, h: 340, pane: { x: 14, y: 14, w: 232, h: 104 }, knobs: [['tempo', 98, 166, 19, 64], ['clocks', 162, 166, 15, 60]], feet: [['run', 214, 290, 18]], jacks: [['midi', 150], ['clock', 190], ['notes', 150], ['clockOut', 190], ['reset', 230], ['gate', 250 + 20]], name: [14, 314, 160, 30], most: 34 }
+    ? { w: 260, h: 340, pane: { x: 14, y: 14, w: 232, h: 104 }, knobs: [['tempo', 98, 166, 19, 64], ['clocks', 162, 166, 15, 60]], feet: [['run', 190, 282, 18]], jacks: [['midi', 150], ['clock', 190], ['notes', 150], ['clockOut', 190], ['reset', 230], ['gate', 270]], name: [14, 314, 130, 30], most: 34 }
     : { w: 150, h: HIGH, pane: { x: 10, y: 34, w: 130, h: 72 }, knobs: [['tempo', 32, 133, 15, 50], ['clocks', 84, 133, 11, 50]], keys: [['run', 126, 131]], jacks: [['midi', 24, 200], ['clock', 62, 200], ['notes', 24, 243], ['clockOut', 58, 243], ['reset', 92, 243], ['gate', 126, 243]] };
-  on.lay(plan);
+  named(on, plan);
   const { pane } = plan;
   const box: Box = { x: pane.x + 8, y: pane.y + 7, w: pane.w - 16, h: pane.h - 14 };
   const { w, h } = box;
@@ -316,9 +325,9 @@ export function buildClock(p: Piece, id: string, b: Block, m: Mirror, pedal = fa
     const from = source === 1 ? (goes || bpm ? 'FROM MIDI' : 'WAITS FOR MIDI') : source === 2 ? 'FROM THE CLOCK JACK' : 'ITS OWN TEMPO';
     const text = bpm > 0 ? bpm.toFixed(source ? 1 : 0) : '– –';
     const words: Print[] = [
-      { text, x: 0, y: h * 0.36, size: h * 0.56, font: 'heavy', color: goes ? WHITE : GREY },
+      { text, x: 0, y: h * 0.36, size: h * 0.56, font: 'heavy', align: 'left', color: goes ? WHITE : GREY },
       { text: 'BPM', x: w, y: h * 0.48, size: h * 0.15, font: 'heavy', align: 'right', color: GREY },
-      { text: from, x: 0, y: h - 2.5, size: pedal ? 8 : 6.5, font: 'heavy', color: source ? lit : GREY },
+      { text: from, x: 0, y: h - 2.5, size: pedal ? 8 : 6.5, font: 'heavy', align: 'left', color: source ? lit : GREY },
     ];
     for (let i = 0; i < 4; i++) {
       const now = goes > 0.5 && Math.floor(beat) === i;
@@ -351,7 +360,7 @@ export function buildArp(p: Piece, id: string, b: Block, m: Mirror, pedal = fals
   const plan: Plan = pedal
     ? { w: 300, h: 340, pane: { x: 14, y: 14, w: 272, h: 104 }, knobs: [['order', 84, 156, 15, 60], ['octaves', 150, 156, 15, 60], ['gate', 216, 156, 15, 60], ...(own ? [['tempo', 150, 226, 15, 60] as Plan['knobs'][number]] : [])], feet: [['hold', 254, 290, 18]], jacks: [['midi', 170], ['clock', 210], ['notes', 190]], name: [14, 314, 200, 28], most: 30 }
     : { w: 190, h: HIGH, pane: { x: 10, y: 34, w: 170, h: 74 }, knobs: [['order', 30, 136, 12, 50], ['octaves', 74, 136, 12, 42], ['gate', 118, 136, 12, 42], ...(own ? [['tempo', 30, 196, 12, 50] as Plan['knobs'][number]] : [])], keys: [['hold', 162, 134]], jacks: [['midi', 84, 243], ['clock', 124, 243], ['notes', 166, 243]] };
-  on.lay(plan);
+  named(on, plan);
   const { pane } = plan;
   const box: Box = { x: pane.x + 8, y: pane.y + 8, w: pane.w - 16, h: pane.h - 16 };
   const { w, h } = box;
@@ -386,9 +395,8 @@ export function buildChord(p: Piece, id: string, b: Block, m: Mirror, pedal = fa
   const first = inKey ? 'root' : 'chord';
   const plan: Plan = pedal
     ? { w: 260, h: 330, pane: { x: 14, y: 14, w: 232, h: 100 }, knobs: [['key', 80, 156, 15, 56], [first, 180, 156, 15, 60], ['inversion', 80, 226, 15, 56], ['strum', 180, 226, 15, 56]], jacks: [['midi', 190], ['notes', 190]], name: [14, 304, 232, 28], most: 30 }
-    : { w: 160, h: HIGH, pane: { x: 10, y: 34, w: 140, h: 78 }, knobs: [['key', 36, 140, 12, 60], [first, 104, 140, 12, 60], ['inversion', 36, 198, 12, 60], ['strum', 104, 198, 12, 60]], jacks: [['midi', 60, 243], ['notes', 126, 243]] };
-  if (!pedal) plan.knobs = [['key', 24, 140, 12, 38], [first, 72, 140, 12, 46], ['inversion', 120, 140, 12, 46], ['strum', 24, 200, 12, 38]];
-  on.lay(plan);
+    : { w: 160, h: HIGH, pane: { x: 10, y: 34, w: 140, h: 78 }, knobs: [['key', 30, 140, 12, 46], [first, 82, 140, 12, 48], ['inversion', 30, 206, 12, 48], ['strum', 82, 206, 12, 46]], jacks: [['midi', 134, 170], ['notes', 134, 243]] };
+  named(on, plan);
   noteScreen(on, plan.pane, sampleOf(60, 64, 67, 71), 0, called, 'Press a key');
 }
 
@@ -411,7 +419,7 @@ export function buildRoll(p: Piece, id: string, b: Block, m: Mirror, pedal = fal
   const plan: Plan = pedal
     ? { w: 560, h: 400, pane: { x: 14, y: 14, w: 532, h: 236 }, knobs: knobs(90, 288, 15, 62), feet: [['record', 420, 340, 18], ['run', 490, 340, 18]], jacks: [['midi', 290], ['clock', 325], ['reset', 360], ['notes', 290]], name: [60, 372, 280, 30], most: 30 }
     : { w: 500, h: HIGH, pane: { x: 10, y: 32, w: 480, h: 162 }, knobs: knobs(186, 212, 11, 52), keys: [['record', 350, 216], ['run', 396, 216]], jacks: [['midi', 30, 236], ['clock', 74, 236], ['reset', 118, 236], ['notes', 466, 236]] };
-  on.lay(plan);
+  named(on, plan);
   const { pane } = plan;
   const lit = p.look.cable;
   const strip = pedal ? 30 : 24;
