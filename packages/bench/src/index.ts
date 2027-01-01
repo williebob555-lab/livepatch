@@ -27,7 +27,8 @@ import { LEAN, steep } from './tilt.ts';
 import { Lay, limb, PIN, type Box, type Strand } from './lie.ts';
 import { load } from './fonts.ts';
 import { SKINS, skinOf, type Skin } from './skins.ts';
-import { carryOver, contents, fillWith, freshWorkspace, isPlace, placeWorkspace, renameWorkspace, Tabs, TABS, touched, unitAt, workspaceOf, workspaces, type Preset } from './workspaces.ts';
+import { belongs, cameFrom, savedList, vacant } from './saved.ts';
+import { carryOver, contents, fillWith, freshWorkspace, isPlace, packed, placeWorkspace, renameWorkspace, replaceWith, Tabs, TABS, touched, unitAt, workspaceOf, workspaces, type Preset } from './workspaces.ts';
 import { choices, darkJack, freshPortal, idle, isPortal, isUnit, placesOf, portalPlace, portalsOf, retied, seat, signalOf, targetName, tie, tiesOf, turnPage, wear } from './unit.ts';
 
 export { blockSettings } from './block-settings.ts';
@@ -142,7 +143,7 @@ const FIRST = 'livepatch.first-patch';
 /** The workspace that was shown last. */
 const LAST = 'livepatch.workspace';
 /** `returning`: what is held over the `bay` changed. */
-export type News = 'patch' | 'values' | 'status' | 'settings' | 'picked' | 'levels' | 'returning' | 'tilt';
+export type News = 'patch' | 'values' | 'status' | 'settings' | 'picked' | 'levels' | 'returning' | 'tilt' | 'saved';
 /** What the panels around the bench can do with it. */
 export interface Bench {
   /** The copy of the patch that the bench works on, with its undo. Null until it has started. */
@@ -174,6 +175,12 @@ export interface Bench {
   /** Opens a patch in a new tab, beside the workspaces that are there. One undo takes all of it back. Gives the id of
       the workspace, or null when the core refused it. */
   openTab(name: string, preset: Preset): Promise<string | null>;
+  /** Saves the workspace that is shown under the name on its tab. */
+  save(): void;
+  /** Opens a saved workspace in a new tab, or goes to its tab when it is open. */
+  openSaved(name: string): Promise<void>;
+  /** Shows the list of the saved ones. */
+  saved(): void;
   /** Undo, or redo. Shows the workspace where it changed something. */
   step(back: boolean): void;
   on(listener: (what: News) => void): () => void;
@@ -232,6 +239,9 @@ export function openBench(host: HTMLElement, core: Core, around?: Around): Bench
     },
     enter: (group) => now?.enter(group),
     openTab: async (name, preset) => now?.openTab(name, preset) ?? null,
+    save: () => now?.save(),
+    openSaved: async (name) => now?.openSaved(name),
+    saved: () => now?.saved(),
     step: (back) => now?.step(back),
     on: (listener) => {
       listeners.add(listener);
@@ -344,6 +354,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const mirror = new Mirror(
     core,
     (what) => {
+      if (what === 'saved') return news(what);
       if (what === 'patch' && floor.id && !mirror.patch.blocks[floor.id]) climb();
       else if (what === 'patch' || what === 'values') where();
       if (what !== 'status') stale();
@@ -1319,6 +1330,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     go: (id) => visit(id),
     add: () => void addWorkspace(),
     close: (id) => void removeWorkspace(id),
+    menu: (id, x, y) => tabMenu(id, x, y),
+    saved: (x, y) => savedMenu(x, y),
     rename: (id, name) => void mirror.edit(renameWorkspace(mirror, id, name)),
     put: (id, place) => {
       const edits = placeWorkspace(mirror, id, place);
@@ -1362,6 +1375,138 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const { name } = mirror.patch.blocks[id]!;
     const n = contents(mirror, id).length;
     if (await mirror.edit([{ edit: 'removeBlock', id }])) chrome.say(`Closed ${name}${n ? ` with ${n} block${n > 1 ? 's' : ''}` : ''}. Ctrl+Z brings it back.`);
+  }
+  /** The name on a tab. */
+  const nameAt = (id: string | null) => workspaces(mirror).find((w) => w.id === id)?.name ?? '';
+  const isSaved = (name: string) => !!mirror.saved?.some((q) => q.name === name);
+  /** How a workspace looks as a whole, for the list of the saved ones. */
+  function portrait(id: string | null): string | undefined {
+    const [w, h] = [canvas.clientWidth, canvas.clientHeight];
+    if (!w || !h || trip) return undefined;
+    const ratio = Math.min(2, devicePixelRatio || 1);
+    // As much of the canvas as has the shape of the picture.
+    const wide = Math.min(w, h * 1.6);
+    const high = wide / 1.6;
+    const small = el('canvas', { width: 320, height: 200 });
+    const f = floorOf(id);
+    const was = f === floor ? view : f.view;
+    through(f, () => {
+      survey();
+      route();
+      view = { ...whole(bounds(), wide, high, 0), lean: 0 };
+      dirty = all();
+      build(0, ratio);
+      const panes = behind(w, h, ratio, 0, performance.now(), 1);
+      stage.draw(view, w, h, ratio);
+      for (const p of panes) p.draw();
+      paint.draw(view, canvas.width, canvas.height, ratio);
+      const to = small.getContext('2d')!;
+      to.imageSmoothingQuality = 'high';
+      const k = canvas.width / w;
+      to.drawImage(canvas, 0, 0, wide * k, high * k, 0, 0, small.width, small.height);
+      view = was;
+      dirty = all();
+    });
+    touch('gear', 'cables', 'words', 'marks');
+    return small.toDataURL('image/webp', 0.85);
+  }
+  /** Saves the workspace that is shown, with its custom blocks, under the name on its tab. */
+  async function save(sure = false): Promise<void> {
+    if (hand || !mirror.up) return;
+    const id = space;
+    const name = nameAt(id);
+    const preset = packed(mirror, id);
+    if (!Object.keys(preset.blocks).length) return chrome.say('This workspace is empty, so there is nothing to save yet.');
+    const taken = isSaved(name) && cameFrom(id) !== name;
+    if (taken && !sure) {
+      const { x, y } = shelf.below(id);
+      const other = vacant(name, new Set([...mirror.saved!.map((q) => q.name), ...workspaces(mirror).map((w) => w.name)]));
+      return chrome.float(x, y, el('p', { textContent: `Another workspace is already saved as “${name}”.` }), ...chrome.items([
+        { text: `Save this one as “${other}”`, go: async () => void ((await mirror.edit(renameWorkspace(mirror, id, other))) && save()) },
+        { text: 'Replace the saved one', go: () => void save(true) },
+      ]));
+    }
+    const picture = portrait(id);
+    const patch = { format: mirror.patch.format, version: mirror.patch.version, ...preset };
+    if (!(await mirror.keep({ command: 'saveWorkspace', name, patch, ...(picture ? { picture } : {}) }))) return;
+    belongs(id, name);
+    chrome.say(`Saved ${name}.`);
+  }
+  async function saved(name: string): Promise<{ preset: Preset; left: string } | null> {
+    const a = await mirror.keep({ command: 'openWorkspace', name });
+    if (a?.answer !== 'opened') return null;
+    return { preset: a.patch, left: a.leftOut.length ? ` ${a.leftOut.join(' ')}` : '' };
+  }
+  let opening = false;
+  async function openSaved(name: string): Promise<void> {
+    const there = workspaces(mirror).find((w) => w.name === name && cameFrom(w.id) === name);
+    if (there) {
+      visit(there.id);
+      return chrome.say(`${name} is open. Right-click its tab to go back to how it was saved.`);
+    }
+    if (opening || hand) return;
+    opening = true;
+    try {
+      const got = await saved(name);
+      const id = got && (await openTab(name, got.preset));
+      if (!id) return;
+      belongs(id, name);
+      if (got.left) chrome.say(`Opened ${name}.${got.left}`);
+    } finally {
+      opening = false;
+    }
+  }
+  /** Everything in a workspace as it was saved, as one step to undo. */
+  async function goBack(id: string | null): Promise<void> {
+    const name = nameAt(id);
+    const got = await saved(name);
+    if (!got || hand || !(await mirror.edit(replaceWith(mirror, got.preset, id)))) return;
+    belongs(id, name);
+    picked = hover = null;
+    many = new Set();
+    chrome.say(`${name} is as it was saved. Ctrl+Z takes that back.${got.left}`);
+  }
+  function tabMenu(id: string | null, x: number, y: number): void {
+    visit(id);
+    if (hand || space !== id) return;
+    chrome.float(x, y, ...chrome.items([
+      { text: 'Save', go: () => void save() },
+      ...(isSaved(nameAt(id)) ? [{ text: 'Go back to how it was saved', go: () => void goBack(id) }] : []),
+      { text: 'Rename', go: () => shelf.name(id) },
+      ...(id ? [{ text: 'Close', go: () => void removeWorkspace(id) }] : []),
+    ]));
+  }
+  function savedMenu(x?: number, y?: number): void {
+    if (hand || !mirror.up) return;
+    const at = x === undefined || y === undefined ? shelf.below() : { x, y };
+    const open = new Set(workspaces(mirror).flatMap((w) => (cameFrom(w.id) === w.name ? [w.name] : [])));
+    const again = () => savedMenu(at.x, at.y);
+    chrome.float(at.x, at.y, ...savedList({
+      here: contents(mirror, space).length ? nameAt(space) : null,
+      all: mirror.saved ?? [],
+      open,
+      save: () => {
+        chrome.hide();
+        void save();
+      },
+      go: (name) => {
+        chrome.hide();
+        void openSaved(name);
+      },
+      rename: async (name, to) => {
+        if (!(await mirror.keep({ command: 'renameWorkspace', name, to }))) return;
+        // Its tab goes by the same name.
+        for (const w of workspaces(mirror)) if (w.name === name && cameFrom(w.id) === name && (await mirror.edit(renameWorkspace(mirror, w.id, to)))) belongs(w.id, to);
+        again();
+      },
+      remove: async (name) => {
+        const was = await mirror.keep({ command: 'openWorkspace', name });
+        if (!(await mirror.keep({ command: 'removeWorkspace', name }))) return;
+        again();
+        if (was?.answer !== 'opened') return;
+        chrome.say(`Removed ${name}.`, { text: 'Put it back', go: () => void mirror.keep({ command: 'saveWorkspace', name, patch: was.patch, ...(was.picture ? { picture: was.picture } : {}) }) });
+      },
+    }));
   }
   /** Takes gear to another workspace. What it was connected to stays connected, through wireless modules. */
   async function moveTo(picks: Piece[], to: string | null): Promise<void> {
@@ -2934,6 +3079,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const all = workspaces(mirror);
         visit(all[(all.findIndex((w) => w.id === space) + (e.shiftKey ? all.length - 1 : 1)) % all.length]!.id);
       } else if (command && key === 't') void addWorkspace();
+      else if (command && key === 's' && !e.altKey && !e.shiftKey) void save();
+      else if (command && key === 'o' && !e.altKey && !e.shiftKey) savedMenu();
       else if (command && !e.altKey && /^[1-9]$/.test(e.key)) {
         const to = workspaces(mirror)[+e.key - 1];
         if (to) visit(to.id);
@@ -3032,6 +3179,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       fit();
     },
     openTab,
+    save: () => void save(),
+    openSaved,
+    saved: () => savedMenu(),
     step: (back) => void step(back),
     levels: (id) => {
       const read = () => {

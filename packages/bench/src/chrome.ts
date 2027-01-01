@@ -6,9 +6,10 @@ import { LEARN_STYLE } from './learn.ts';
 import { MIXER_STYLE } from './mixer.ts';
 import { isPortal } from './unit.ts';
 import { STYLE } from './style.ts';
+import { SAVED_STYLE } from './saved.ts';
 import { TABS, TABS_STYLE } from './workspaces.ts';
 
-type Child = Node | string;
+export type Child = Node | string;
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
   const made = Object.assign(document.createElement(tag), props);
   made.append(...children);
@@ -44,7 +45,7 @@ export class Chrome {
     const more = el('button', { className: 'lp-main', textContent: '+ Add block', title: 'A' });
     more.onclick = () => this.blocks();
     this.empty = el('div', { className: 'lp-empty', hidden: true }, this.hint, this.start);
-    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE + CV_STYLE + LEARN_STYLE + TABS_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.tilt, this.way, this.status)] : [this.way]), this.empty, this.said);
+    this.root = el('div', { className: 'lp-bench' }, el('style', { textContent: STYLE + MIXER_STYLE + CV_STYLE + LEARN_STYLE + TABS_STYLE + SAVED_STYLE }), this.canvas, ...(bar ? [el('div', { className: 'lp-bar' }, more, this.undo, this.redo, this.fit, this.tilt, this.way, this.status)] : [this.way]), this.empty, this.said);
     host.append(this.root);
   }
   tell(text: string, bad: boolean): void {
@@ -68,11 +69,12 @@ export class Chrome {
     this.start.hidden = is !== 'first';
     this.hint.textContent = is === 'more' ? 'This workspace is empty. It plays along with the others. Press A to add a block, and use wireless modules to send sound from one workspace to another.' : 'The bench is empty. While LivePatch is on, apps are only heard through a cable to an output.';
   }
-  say(text: string): void {
-    this.said.textContent = text;
+  /** With something to do about it, if there is. */
+  say(text: string, act?: Item): void {
+    this.said.replaceChildren(text, ...(act ? this.items([act]) : []));
     this.said.hidden = false;
     clearTimeout(this.quiet);
-    this.quiet = window.setTimeout(() => (this.said.hidden = true), 5000);
+    this.quiet = window.setTimeout(() => (this.said.hidden = true), act ? 12000 : 5000);
   }
 
   get open(): boolean {
@@ -143,14 +145,42 @@ export class Chrome {
   }
   menu(items: Item[], x: number, y: number): void {
     if (!items.length) return;
-    this.show(el('div', { className: 'lp-pop' }, ...items.map(({ text, go }) => {
+    this.show(el('div', { className: 'lp-pop' }, ...this.items(items)), x, y);
+  }
+  /** The same above everything, also outside of the bench. The place is in pixels of the page. A click elsewhere or Escape closes it. */
+  float(x: number, y: number, ...children: Child[]): void {
+    this.hide();
+    const pop = el('div', { className: 'lp-pop' }, ...children);
+    const cover = el('div', { className: 'lp-bench lp-free' }, pop);
+    this.pop = cover;
+    document.body.append(cover);
+    pop.style.left = `${Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, x))}px`;
+    pop.style.top = `${Math.max(8, Math.min(innerHeight - pop.offsetHeight - 8, y + 2))}px`;
+    const gone = new AbortController();
+    const { signal } = gone;
+    this.closed = () => gone.abort();
+    addEventListener('pointerdown', (e) => pop.contains(e.target as Node) || this.hide(), { signal, capture: true });
+    cover.addEventListener('keydown', (e) => {
+      const all = [...pop.querySelectorAll<HTMLElement>('button, input')];
+      const at = all.indexOf(document.activeElement as HTMLElement);
+      if (e.key === 'Escape') this.hide();
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') all[(at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, { signal });
+    pop.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+  }
+  /** Buttons for a menu. Each closes it. */
+  items(items: Item[]): HTMLElement[] {
+    return items.map(({ text, go }) => {
       const button = el('button', { textContent: text });
       button.onclick = () => {
         this.hide();
         go();
       };
       return button;
-    })), x, y);
+    });
   }
   panel(x: number, y: number, closed: () => void, ...children: Child[]): void {
     this.show(el('div', { className: 'lp-pop lp-jack' }, ...children), x, y);
