@@ -130,6 +130,7 @@ ipcMain.on('fullscreen', ({ sender }) => {
   const window = BrowserWindow.fromWebContents(sender);
   window?.setFullScreen(!window.isFullScreen());
 });
+ipcMain.on('close', ({ sender }) => BrowserWindow.fromWebContents(sender)?.close());
 ipcMain.handle('window', ({ sender }) => ({ full: !!BrowserWindow.fromWebContents(sender)?.isFullScreen() }));
 
 /** Tells `lp-start` that this version of the window works: the page has loaded and talks to the core. */

@@ -164,14 +164,6 @@
   width: 1rem;
   height: 1rem;
 }
-.pn-mixers {
-  display: flex;
-  gap: var(--space-1);
-  margin-right: var(--space-2);
-}
-.pn-toggle:disabled {
-  opacity: 0.5;
-}
 .pn-alone {
   flex: 1;
   min-height: 0;
@@ -188,20 +180,34 @@
 .pn-none[hidden] {
   display: none;
 }
-.pn-mixer-window[data-full] > .pn-bar {
+.pn-trouble {
   position: absolute;
   z-index: 3;
-  top: 0;
-  right: 0;
-  left: 0;
-  background: var(--frame);
-  box-shadow: var(--shadow);
-  transform: translateY(-110%);
-  transition: transform 140ms ease-out;
+  top: 6px;
+  left: 50%;
+  max-width: 90%;
+  padding: 4px 14px;
+  border-radius: 99px;
+  background: #5a1712ee;
+  color: #ffe2dc;
+  pointer-events: none;
+  transform: translateX(-50%);
 }
-.pn-mixer-window[data-full][data-bar] > .pn-bar,
-.pn-mixer-window[data-full] > .pn-bar:focus-within:has(:focus-visible) {
-  transform: none;
+.pn-trouble[hidden] {
+  display: none;
+}
+.pn-mixer-window .lp-pop {
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  box-sizing: border-box;
+}
+.pn-mixer-window[data-finger] .lp-pop :is(button, select, input:not([type='checkbox'])) {
+  min-height: 42px;
+  font-size: 15px;
+}
+.pn-mixer-window[data-finger] .lp-pop input[type='checkbox'] {
+  width: 24px;
+  height: 24px;
 }
 
 /* Controls */

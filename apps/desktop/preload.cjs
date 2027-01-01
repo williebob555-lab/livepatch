@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('livepatchWindow', {
   openMixer: (id) => ipcRenderer.send('open-mixer', id),
   openWorkspace: () => ipcRenderer.send('open-workspace'),
   fullscreen: () => ipcRenderer.send('fullscreen'),
+  close: () => ipcRenderer.send('close'),
   watch: (changed) => {
     ipcRenderer.on('window', (_, now) => changed(now));
     ipcRenderer.invoke('window').then(changed);

@@ -110,6 +110,8 @@ export interface Gear {
   look: Look;
   /** Its shape, when it is not the standard one of its form. */
   outline?: Line;
+  /** Of a console that fills a window: it has no cheeks, its channels are this wide, and its faders this much longer. */
+  bare?: { strip: number; bed: number };
   x: number;
   y: number;
   w: number;

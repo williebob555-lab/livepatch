@@ -1,7 +1,7 @@
 /* A window with one mixer in it, and nothing else. It works by itself: the other window need not be open. */
-import { condition, el, openBench, type Bench, type Only } from '@livepatch/bench';
+import { condition, el, openBench, type Bench, type Item, type Only } from '@livepatch/bench';
 import type { Core } from '@livepatch/protocol';
-import { icon, iconButton } from './parts.ts';
+import { icon } from './parts.ts';
 import { dress } from './style.ts';
 
 /** What the app does for a window of a mixer. In a browser it is a page of its own. */
@@ -12,6 +12,7 @@ declare global {
       openMixer(id: string): void;
       openWorkspace(): void;
       fullscreen(): void;
+      close(): void;
       /** Both call `changed` at once, and then after each change. */
       watch(changed: (now: { full: boolean }) => void): void;
       /** Another mixer is asked for. */
@@ -40,11 +41,12 @@ function kept(): string | null {
   }
 }
 
-/** Fills `host` with a mixer: this one, or without a name the one that was shown last. */
+/** Fills `host` with a mixer: this one, or without a name the one that was shown last. There is nothing around it, so that
+    all of a small touchscreen is for the mixer. What a bar would have is in the menu behind its Menu key. */
 export function openMixer(host: HTMLElement, core: Core, wanted: string | null): { readonly bench: Bench; close(): void } {
   const sheet = dress();
   const app = window.livepatchWindow;
-  const only: Only = { id: wanted || kept() };
+  const only: Only = { id: wanted || kept(), more: () => items() };
   const middle = el('div', { className: 'pn-host' });
   const none = el('div', { className: 'pn-none', hidden: true },
     el('p', { textContent: 'There is no mixer in your patch.' }),
@@ -52,17 +54,9 @@ export function openMixer(host: HTMLElement, core: Core, wanted: string | null):
   const centre = el('main', { className: 'pn-centre pn-alone' }, middle, none);
   const bench = openBench(middle, core, undefined, only);
 
-  const names = el('div', { className: 'pn-mixers' });
-  const status = el('div', { className: 'pn-condition', role: 'status' });
-  const channels = el('button', { type: 'button', className: 'pn-toggle', textContent: 'Channels and mixes' });
-  channels.onclick = () => only.id && bench.setUp(only.id);
-  const full = iconButton('full', 'Fullscreen (F11)', () => fullscreen());
-  const bar = el('header', { className: 'pn-bar' },
-    el('div', {}, names, iconButton('undo', 'Undo (Ctrl+Z)', () => bench.step(true)), iconButton('redo', 'Redo (Ctrl+Shift+Z)', () => bench.step(false)), iconButton('all', 'Show all of it (F)', () => bench.fit())),
-    status,
-    el('div', {}, channels, ...(app ? [workspace('pn-toggle')] : []), full),
-  );
-  const root = el('div', { className: 'pn-frame pn-mixer-window' }, bar, centre);
+  // Only while something is wrong.
+  const status = el('div', { className: 'pn-trouble', role: 'status', hidden: true });
+  const root = el('div', { className: 'pn-frame pn-mixer-window' }, centre, status);
   host.append(root);
 
   function workspace(className: string): HTMLButtonElement {
@@ -77,23 +71,17 @@ export function openMixer(host: HTMLElement, core: Core, wanted: string | null):
     else if (isFull) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen().catch(() => {});
   };
-  const filled = (now: boolean) => {
-    isFull = now;
-    root.toggleAttribute('data-full', now);
-    root.removeAttribute('data-bar');
-    full.ariaPressed = String(now);
-    full.title = full.ariaLabel = now ? 'Leave fullscreen (F11 or Esc)' : 'Fullscreen (F11)';
-  };
+  const items = (): Item[] => [
+    ...mixersOf(bench).filter((q) => q.id !== only.id).map(({ id, name }) => ({ text: `Show ${name}`, go: () => show(id) })),
+    { text: isFull ? 'Leave fullscreen' : 'Fullscreen', go: fullscreen },
+    ...(app ? [{ text: 'Workspace', go: () => app.openWorkspace() }, { text: 'Close the mixer', go: () => app.close() }] : []),
+  ];
   const gone = new AbortController();
   const { signal } = gone;
-  if (app) app.watch(({ full }) => filled(full));
-  else document.addEventListener('fullscreenchange', () => filled(!!document.fullscreenElement), { signal });
-  // In fullscreen the bar comes when the pointer is at the top, and goes when it has left it.
-  root.addEventListener('pointermove', (e) => {
-    if (e.buttons || !isFull) return;
-    if (e.clientY < 4) root.toggleAttribute('data-bar', true);
-    else if (e.clientY > 56) root.toggleAttribute('data-bar', false);
-  }, { signal });
+  if (app) app.watch(({ full }) => (isFull = full));
+  else document.addEventListener('fullscreenchange', () => (isFull = !!document.fullscreenElement), { signal });
+  // Menus get larger for a finger.
+  root.addEventListener('pointerdown', (e) => root.toggleAttribute('data-finger', e.pointerType === 'touch'), { signal, capture: true });
   root.addEventListener('keydown', (e) => {
     if (e.defaultPrevented) return;
     const key = e.key.toLowerCase();
@@ -113,29 +101,18 @@ export function openMixer(host: HTMLElement, core: Core, wanted: string | null):
     bench.show(id);
     tell();
   };
-  let listed = '';
   const tell = () => {
     const { mirror } = bench;
     if (!mirror) return;
     const { text, bad } = condition(mirror);
-    status.textContent = status.title = text;
-    status.toggleAttribute('data-bad', bad);
+    status.textContent = text;
+    status.hidden = !bad;
     if (!mirror.up) return;
     const all = mixersOf(bench);
     if (all.length && !all.some((q) => q.id === only.id)) return show(all[0]!.id);
     none.hidden = all.length > 0;
-    channels.disabled = !all.length;
-    const key = JSON.stringify([all, only.id]);
-    if (key === listed) return;
-    listed = key;
-    document.title = `${all.find((q) => q.id === only.id)?.name ?? 'Mixer'} – LivePatch`;
-    names.replaceChildren(...(all.length > 1
-      ? all.map(({ id, name }) => {
-        const button = el('button', { type: 'button', className: 'pn-toggle', textContent: name, ariaPressed: String(id === only.id) });
-        button.onclick = () => show(id);
-        return button;
-      })
-      : all.map(({ name }) => el('span', { className: 'pn-brand', textContent: name }))));
+    const title = `${all.find((q) => q.id === only.id)?.name ?? 'Mixer'} – LivePatch`;
+    if (document.title !== title) document.title = title;
   };
   app?.onMixer((id) => id && show(id));
   const stop = bench.on((what) => (what === 'status' || what === 'patch') && tell());
