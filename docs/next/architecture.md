@@ -156,6 +156,19 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   `group-out` and the same for MIDI), so they have a place and a name there. A
   group computes nothing. A CV cable may go from anywhere right to a parameter
   inside, but a jack is only reached from its own level.
+- **Workspaces are groups without jacks** (`bench/src/workspaces.ts`), marked with
+  `look.workspace: 'workspace'` and shown as tabs at the top of the window. All of them
+  are in the one patch, so they play at once and the core needs to know nothing of them. The
+  first workspace is the top level, which has no block, so older patches open in it
+  unchanged. Once it is renamed, a group with `look.workspace: 'first'` holds its name.
+  The order of the tabs is `at.x`. So a level (`floor.id`) that is not null can be
+  the bench of a workspace: ask `unitAt` for the custom block that one is inside of,
+  `isPlace` for what is no gear, and `allPieces` for the gear on every level. Sound goes
+  between workspaces by wireless modules. Gear that moves to another one
+  (`carryOver`) gets a pair of them for each cable that it would lose; MIDI can't
+  go along. `Bench.openTab` opens a ready patch in a tab of its own, with new ids.
+  Undo is one list for all of them and shows the workspace where it changed something, so
+  use `Bench.step` and not `Mirror.step`. `packages/bench/tests/workspaces.js` tests this.
 - **A custom block is not its body.** What it is: the blocks inside it, its
   portals, and what its controls are for (`look.board`, under the names `k1`…,
   `s1`… and `pedal`). What it wears is a skin (`look.skin`, `bench/src/skins.ts`):
@@ -163,6 +176,14 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   portal's `look.port` is only the jack it would like; a skin without that one
   gives it another. So the skin can change and nothing inside does. Keep anything
   that belongs to one skin alone out of the patch and out of `unit.ts`.
+- **Out of a custom block only on purpose.** Zooming in goes through the glass, but
+  zooming out stops inside, at half the size where the glass would end or less
+  (`zoom` in `bench/src/index.ts`). Leaving takes a second turn of the wheel that
+  begins there. From so far out the glass would show less than one just saw, so
+  on the way out it shows as much at first (`Floor.slack`) and shrinks back to normal.
+  A piece that is still being carried has a glass too, but nothing may go through it
+  (`isOpen`): the core doesn't know it. `bench/tests/custom-block-place.js` tests
+  this, on a page built with `PANELS=1`.
 - **Feedback is allowed.** In every circle one cable arrives 32 frames late
   (`LOOP_DELAY`), whatever the buffer size, so a patch sounds the same on every
   machine. `layout` says which one (`lags`). What goes round is held below +12 dB

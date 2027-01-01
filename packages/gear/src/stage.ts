@@ -160,7 +160,16 @@ export class Stage {
   private cover?: { x: number; z: number; r: number };
   private copy?: { page: WebGLTexture; frame: WebGLFramebuffer; w: number; h: number; show: WebGLProgram; none: WebGLVertexArrayObject };
 
-  /** A second stage on the same canvas shares its renderer, and stands on the dark mat that lies inside of units. */
+  private below: THREE.Object3D | null = null;
+  /** What everything lies on: the dark mat inside of units, and the blue one everywhere else. */
+  lay(dark: boolean): void {
+    if (this.below?.userData['dark'] === dark) return;
+    if (this.below) this.scene.remove(this.below);
+    this.below = mat(dark);
+    this.below.userData['dark'] = dark;
+    this.scene.add(this.below);
+  }
+  /** A second stage on the same canvas shares its renderer. */
   constructor(on: HTMLCanvasElement | Stage) {
     const inside = on instanceof Stage;
     this.shared = inside ? on.shared : { size: '' };
@@ -172,7 +181,7 @@ export class Stage {
     r.toneMappingExposure = 1.02;
     this.gl = r.getContext() as WebGL2RenderingContext;
     this.lamp = shapes.light(r, this.scene);
-    this.scene.add(mat(inside));
+    this.lay(inside);
     this.controls = {
       black: new Lot(coated(shapes.pointerKnob(10)), 300, true),
       white: new Lot(shapes.pointerKnob(10), 1),

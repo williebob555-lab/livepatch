@@ -22,8 +22,8 @@ await S(()=>t.leave());await p.waitForTimeout(200);const back=await S(()=>t.view
 // nested
 await S(()=>{t.enter(t.list().find(q=>q.screen));t.fit()});await p.waitForTimeout(400);
 await S(()=>t.go('v'));await p.waitForTimeout(2600);ok('unit in a unit',await S(()=>t.floor().id)==='v');
-await S(()=>t.go('w'));await p.waitForTimeout(2300);ok('and one more',await S(()=>t.floor().id)==='w');ok('way',(await p.locator('.lp-way').innerText()).replace(/\s+/g,' ')==='Bench Night Shift Tiny Tinier',await p.locator('.lp-way').innerText());
-await p.click('.lp-way button:has-text("Bench")');await p.waitForTimeout(2300);ok('back to the bench at once',await S(()=>t.floor().id)===null);
+await S(()=>t.go('w'));await p.waitForTimeout(2300);ok('and one more',await S(()=>t.floor().id)==='w');ok('way',(await p.locator('.lp-way').innerText()).replace(/\s+/g,' ')==='Main Night Shift Tiny Tinier',await p.locator('.lp-way').innerText());
+await p.click('.lp-way button:has-text("Main")');await p.waitForTimeout(2300);ok('back to the bench at once',await S(()=>t.floor().id)===null);
 // nothing is drawn while nothing changes
 // A real status, such as after a slow cycle, says again that it plays, so it gets three tries.
 let rests=false;for(let i=0;i<3&&!rests;i++){await S(()=>{t.mirror.status.running=false});await p.waitForTimeout(700);const a=await S(()=>t.frames());await p.waitForTimeout(800);rests=await S(()=>t.frames())===a}ok('rests',rests);

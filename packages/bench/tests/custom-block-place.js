@@ -1,4 +1,4 @@
-// Needs the page with the panels (openLivePatch), not the bench alone: blocks come out of the Library as by hand.
+// Needs the page with the panels (PANELS=1 sh build.sh ...): blocks come out of the Library as by hand.
 (async()=>{const {p,S,reset,jack,drag,ok,end}=await require('./lib.js')({width:1500,height:900});
 const B=(id,kind,name,x,y,m={})=>({edit:'addBlock',id,block:{kind,name,at:{x,y},...m}});
 const floor=()=>S(()=>t.floor().id),blocks=()=>S(()=>Object.entries(t.mirror.patch.blocks).map(([id,b])=>({id,...b}))),said=()=>S(()=>document.querySelector('.lp-say').textContent);
@@ -8,7 +8,7 @@ const pull=async(k,to)=>{const a=await tile(k);await p.mouse.move(...a);await p.
 const glass=()=>S(()=>{const q=t.list().find(q=>q.screen),v=t.view,r=document.querySelector('.lp-bench canvas').getBoundingClientRect();return [r.x+(q.x+q.screen.x+q.screen.w/2-v.x)*v.scale,r.y+(q.y+q.screen.y+q.screen.h/2-v.y)*v.scale]});
 const wheel=async(n,by,gap=10)=>{for(let i=0;i<n;i++){await p.mouse.wheel(0,by);await p.waitForTimeout(gap)}};
 const settle=()=>p.waitForFunction(()=>!t.trip(),null,{timeout:15000});
-const start=async()=>{await S(()=>lp.bench.enter(null));await reset([B('q','eq','Q',-400,0)]);await p.waitForFunction(()=>Object.keys(t.mirror.patch.blocks).join()==='q');await S(()=>{t.view={x:-600,y:-300,scale:1}});await p.waitForTimeout(300)};
+const start=async()=>{await S(()=>lp.bench.enter(null));await reset([B('q','eq','Q',3000,0)]);await p.waitForFunction(()=>Object.values(t.mirror.patch.blocks).every(b=>b.kind==='eq')&&!!t.mirror.patch.blocks.q);await S(()=>{t.view={x:-600,y:-300,scale:1}});await p.waitForTimeout(300)};
 
 // The way it failed: into the glass in the moment in which the new block is not there yet.
 await start();await pull('group',[700,450]);await p.mouse.up();await p.mouse.move(...await glass());await wheel(40,-120,0);await p.waitForTimeout(600);
