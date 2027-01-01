@@ -209,17 +209,17 @@ fn one(patch: &mut Patch, kinds: &Kinds, edit: &Edit) -> Result<Vec<Edit>, Probl
             let mut undo = vec![Edit::Replug { id: id.clone(), from: old.from.clone(), to: old.to.clone() }];
             if check_limits(patch, kinds, &new).is_err() {
                 (new.lowest, new.highest) = (None, None);
-                undo.push(Edit::SetLimits { id: id.clone(), lowest: old.lowest, highest: old.highest });
+                undo.push(Edit::SetLimits { id: id.clone(), lowest: old.lowest, highest: old.highest, only: old.only });
             }
             check_cable(patch, kinds, &new)?;
             patch.cables.insert(id.clone(), new);
             undo
         }
-        Edit::SetLimits { id, lowest, highest } => {
+        Edit::SetLimits { id, lowest, highest, only } => {
             let old = patch.cables.get(id).ok_or_else(|| no_such("cable", id))?;
-            let new = Cable { lowest: *lowest, highest: *highest, ..old.clone() };
+            let new = Cable { lowest: *lowest, highest: *highest, only: *only, ..old.clone() };
             check_limits(patch, kinds, &new)?;
-            let undo = Edit::SetLimits { id: id.clone(), lowest: old.lowest, highest: old.highest };
+            let undo = Edit::SetLimits { id: id.clone(), lowest: old.lowest, highest: old.highest, only: old.only };
             patch.cables.insert(id.clone(), new);
             vec![undo]
         }

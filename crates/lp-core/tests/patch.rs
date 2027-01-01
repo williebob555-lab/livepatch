@@ -385,7 +385,7 @@ fn a_cable_can_lie_there_and_be_plugged_in_again() {
     let kinds = kinds();
     let mut patch = Patch::default();
     apply(&mut patch, &kinds, &studio()).unwrap();
-    let limits = |lowest, highest| Edit::SetLimits { id: "cv".into(), lowest, highest };
+    let limits = |lowest, highest| Edit::SetLimits { id: "cv".into(), lowest, highest, only: Some(OneWay::Up) };
     apply(&mut patch, &kinds, &[limits(Some(0.5), Some(1.5))]).unwrap();
     let before = patch.clone();
     for wrong in [limits(Some(1.5), Some(0.5)), limits(None, Some(2.5)), limits(Some(f64::NAN), None)] {
@@ -408,7 +408,7 @@ fn a_cable_can_lie_there_and_be_plugged_in_again() {
     assert_eq!(patch, before);
     let wiring = compiled(&patch).wiring;
     let End::Param { sway, .. } = &wiring.edges["cable cv"].to else { panic!() };
-    assert_eq!((sway.amount, sway.lowest, sway.highest), (1.0, 0.25, 0.75), "in travel");
+    assert_eq!((sway.amount, sway.lowest, sway.highest, sway.only), (1.0, 0.25, 0.75, Some(OneWay::Up)), "in travel");
     // The way back from a file goes through text.
     let text = serde_json::to_string(&patch).unwrap();
     assert_eq!(serde_json::from_str::<Patch>(&text).unwrap(), patch);

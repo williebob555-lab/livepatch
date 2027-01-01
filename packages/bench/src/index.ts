@@ -7,7 +7,7 @@ import { Chrome, el, type Item } from './chrome.ts';
 import { fresh, nextJack, unused } from './blocks.ts';
 import { behind as beyond, channelsOnAir, colorOf, isPack, nextChannel, packPiece, put as plugPack, WIRELESS, wirelessPanel } from './wireless.ts';
 import { condition, type Lifted, Mirror, newId } from './core.ts';
-import { amountFor, around as ringOf, controlFor, cvInto, cvJack, cvOf, cvPanel, EDGE, nameTag, onControl, placeText, reach, ghost, tabs, type Place, type Tab } from './cv.ts';
+import { amountFor, around as ringOf, controlFor, cvInto, cvJack, cvOf, cvPanel, EDGE, nameTag, onControl, onName, placeText, reach, ghost, tabs, type Place, type Tab } from './cv.ts';
 import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
 import { caught, freed, notch, twoWay } from './detent.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
@@ -30,6 +30,7 @@ import { load } from './fonts.ts';
 import { SKINS, skinOf, type Skin } from './skins.ts';
 import { belongs, cameFrom, savedList, vacant } from './saved.ts';
 import { carryOver, contents, fillWith, freshWorkspace, isPlace, packed, placeWorkspace, renameWorkspace, replaceWith, Tabs, TABS, touched, unitAt, workspaceOf, workspaces, type Preset } from './workspaces.ts';
+import { buildTray, ownerOf, trayId } from './tray.ts';
 import { choices, darkJack, freshPortal, idle, isPortal, isUnit, placesOf, portalPlace, portalsOf, retied, seat, signalOf, targetName, tie, tiesOf, turnPage, wear } from './unit.ts';
 
 export { blockSettings } from './block-settings.ts';
@@ -105,7 +106,7 @@ interface Seated {
   socket: Socket;
   pack?: string;
   /** It is no jack of its own, but stands beside a control for as long as CV moves that. */
-  cv?: Place & { control: Control | null; hidden: boolean };
+  cv?: Place & { control: Control | null; hidden: boolean; /** What has that control. The jack can be in its tray. */ piece: Piece };
 }
 /** One level of the patch, with all that is needed to draw it: the bench itself, or the inside of a unit. */
 interface Floor {
@@ -483,7 +484,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** How high that place is, in millimetres. */
   const high = (p: Piece, x: number, y: number) => seatOf(p, x, y).high + raise(p.id) + (view.lean ? standsOn(p, x, y) : 0);
   /** Gear in the hand hangs above the other. */
-  const raise = (id: string | undefined) => (!peeking && (carried?.id === id || inHand().some((q) => q.id === id)) ? RAISED : 0);
+  const raise = (id: string | undefined) => (!peeking && (carried?.id === id || (id !== undefined && (trayed.has(id) || inHand().some((q) => q.id === ownerOf(id))))) ? RAISED : 0);
 
   /** The glass of a unit on this level, in units of the bench. */
   const glassOf = (p: Piece): Rect => ({ x: p.x + p.screen!.x, y: p.y + p.screen!.y, w: p.screen!.w, h: p.screen!.h });
@@ -632,6 +633,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       list.push(carried);
     }
   }
+  /** The gear whose tray was taken out over what stands below it, and the trays that lie on something now. */
+  let out: string | null = null;
+  const trayed = new Set<string>();
   /** Gives all parameters that CV goes into their jacks. They stand in a row before the lower edge of each piece. */
   function seatCv(): void {
     const spots = [...(peeking ? [] : [...landing.values(), ...[...rewired.values()].map((w) => w.to)])].flatMap((s) => ('jack' in s ? [s.jack] : []));
@@ -642,10 +646,22 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const found = at && controlFor(mirror, list, at);
       if (!at || !found) continue;
       const { piece: p, control, hidden } = found;
-      rows.set(p, [...(rows.get(p) ?? []), { jack, want: control?.x ?? p.w / 2, name: targetName(mirror, at), cv: { ...at, control, hidden } }]);
+      rows.set(p, [...(rows.get(p) ?? []), { jack, want: control?.x ?? p.w / 2, name: targetName(mirror, at), cv: { ...at, control, hidden, piece: p } }]);
     }
+    trayed.clear();
     for (const [p, row] of rows) {
       const given = new Map(row.map((t) => [t.jack, t.cv]));
+      const tray = buildTray(mirror, p, row.map((t) => ({ place: t.cv, want: t.want })));
+      const taken = list.some((q) => q !== p && !q.of && !isPack(q) && q.x < tray.x + tray.w - 1 && tray.x < q.x + q.w - 1 && q.y < tray.y + tray.h && tray.y < q.y + q.h);
+      if (!taken || out === p.id) {
+        if (taken) {
+          trayed.add(tray.id);
+          tray.round = 0;
+        }
+        list.push(tray);
+        for (const s of tray.sockets) sockets.set(s.id, { piece: tray, socket: s, cv: given.get(s.id)! });
+        continue;
+      }
       for (const t of tabs(row, p.w)) {
         const socket: Socket = { id: t.jack, x: t.x, y: p.h + EDGE, dx: 0, dy: 0, output: false, front: true, tab: true };
         p.sockets.push(socket);
@@ -767,7 +783,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** Is this cable plugged into any of these pieces? */
   const ends = (id: string, those: ReadonlySet<string>) => {
     const wire = wires.get(id)!;
-    return [wire.from, wire.to].some((s) => 'jack' in s && those.has(sockets.get(s.jack)?.piece.id ?? ''));
+    return [wire.from, wire.to].some((s) => 'jack' in s && those.has(ownerOf(sockets.get(s.jack)?.piece.id ?? '')));
   };
   // ------------------------------------------- several cables at one jack
   /** The plugs in each jack that has several, from below, with the way of each cable. Made anew after each `survey`. */
@@ -892,12 +908,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!what) return !hand && many.size > 0 && ends(id, many);
     if (what.on === 'cable' || what.on === 'plug') return what.id === id;
     const wire = wires.get(id)!;
-    return [wire.from, wire.to].some((s) => 'jack' in s && (what.on === 'socket' ? s.jack === what.jack : what.on === 'gear' && sockets.get(s.jack)?.piece.id === what.piece.id));
+    return [wire.from, wire.to].some((s) => 'jack' in s && (what.on === 'socket' ? s.jack === what.jack : what.on === 'gear' && ownerOf(sockets.get(s.jack)?.piece.id ?? '') === what.piece.id));
   }
 
   function build(seconds: number, ratio: number): void {
-    const lifted = new Set([...inHand(), ...(carried ? [carried] : [])].map((q) => q.id));
+    const lifted = new Set([...inHand(), ...(carried ? [carried] : [])].flatMap((q) => [q.id, trayId(q.id)]));
     if (dirty.gear || dirty.cables) survey();
+    for (const id of trayed) lifted.add(id);
     if (dirty.gear) {
       stage.gear(list, lifted);
       paint.hide(list.map((p) => ({ x: p.x, y: p.y, w: p.w, h: p.h, high: formOf(p).tall ?? formOf(p).high, outline: p.outline })));
@@ -976,8 +993,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** Gear in the hand covers what lies below it. */
   function covered(p: Piece, x: number, y: number): boolean {
-    const held = inHand();
-    return !held.some((q) => q.id === p.id) && held.some((q) => x > q.x && x < q.x + q.w && y > q.y && y < q.y + q.h);
+    const held = trayed.size ? [...inHand(), ...list.filter((q) => trayed.has(q.id))] : inHand();
+    return !held.some((q) => q.id === p.id || q.id === ownerOf(p.id)) && held.some((q) => x > q.x && x < q.x + q.w && y > q.y && y < q.y + q.h);
   }
   /** Close up, letters are so large that only those in the window are worth drawing. */
   const LARGE = 3;
@@ -988,7 +1005,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** What the control under the pointer, or in the hand, is set to, where its face doesn't say so. */
   function valueBeside(): void {
-    const [id, name] = hand?.type === 'value' ? [hand.piece, hand.control] : !hand && hover?.on === 'control' ? [hover.piece.id, hover.id] : [];
+    const [id, name] = hand?.type === 'grip' ? [hand.piece, hand.held.id] : hand?.type === 'value' ? [hand.piece, hand.control] : !hand && hover?.on === 'control' ? [hover.piece.id, hover.id] : [];
     const p = id && list.find((q) => q.id === id);
     const c = p && p.controls.find((q) => q.id === name);
     const text = c && p.tells?.get(c.id);
@@ -1031,7 +1048,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const q = sockets.get(jack);
       if (!q) return;
       // With the jack of a control, the control too.
-      if (q.cv?.control && !q.cv.hidden) ringed(q.piece, q.cv.control, line);
+      if (q.cv?.control && !q.cv.hidden) ringed(q.cv.piece, q.cv.control, line);
       const x = q.piece.x + q.socket.x + q.socket.dx * 6;
       const y = q.piece.y + q.socket.y + q.socket.dy * 6 - (q.socket.front ? up(q.piece, q.socket.x, q.socket.y) : 0);
       if (q.socket.front) return void all.push({ kind: 'ring', x: x - 12, y: y - 12, w: 24, h: 24, r: 12, color: WHITE, line });
@@ -1311,12 +1328,13 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       for (const q of words) if (!covered(p, left + q.x, top + q.y) && inView(left + q.x, top + q.y, q.size)) says.push({ ...q, x: left + q.x, y: top + q.y - raised, high: lies, px: q.size * view.scale * shorter(p, x + w / 2, y + h / 2) });
     }
     // How far CV moves each control, and where it has it now.
-    for (const [jack, { piece: p, cv }] of sockets) {
+    for (const [jack, { cv }] of sockets) {
       const c = cv?.control;
-      const action = c && p.actions.get(c.id);
+      const action = c && cv.piece.actions.get(c.id);
       if (!cv || !c || cv.hidden || action?.does !== 'param') continue;
       const into = cvInto(mirror, cv);
       if (!into.length) continue;
+      const p = cv.piece;
       const span = reach(mirror, cv, action.spec, c.value);
       const now = mirror.moved(cv.block, cv.param);
       const newest = into[into.length - 1]!;
@@ -1858,7 +1876,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const room = (q: Piece): Box[] => q.sockets.filter((s) => !s.front).map(({ x: sx, y: sy, dx, dy }) => ({ x: q.x + sx + (dx < 0 ? -ahead : dx ? 0 : -50), y: q.y + sy + (dy < 0 ? -ahead : dy ? 0 : -50), w: dx ? ahead : 100, h: dy ? ahead : 100 }));
     const lump = (q: Piece): Lump => ({ module: q.form === 'module', boxes: [body(q), ...room(q)] });
     const own = new Set([p, ...along].map((q) => q.id));
-    const near = list.filter((q) => !own.has(q.id) && !leaving.has(q.id) && q !== carried && !isPack(q));
+    const near = list.filter((q) => !own.has(q.id) && !leaving.has(q.id) && q !== carried && !isPack(q) && !q.of);
     return {
       here: [p, ...along].map((q) => lump({ ...q, x: q === p ? 0 : q.x - p.x, y: q === p ? 0 : q.y - p.y })),
       // What only stands aside for now is measured where it belongs.
@@ -2191,8 +2209,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   /** An update can make a kind of gear larger. When an older patch opens, such a piece goes where it does not lie on others. */
   async function makeRoom(): Promise<void> {
     survey();
-    for (const p of list.filter((q) => !isPack(q))) {
-      if (!list.some((q) => q !== p && !isPack(q) && q.w * q.h < p.w * p.h && q.x < p.x + p.w && p.x < q.x + q.w && q.y < p.y + p.h && p.y < q.y + q.h)) continue;
+    for (const p of list.filter((q) => !isPack(q) && !q.of)) {
+      if (!list.some((q) => q !== p && !isPack(q) && !q.of && q.w * q.h < p.w * p.h && q.x < p.x + p.w && p.x < q.x + q.w && q.y < p.y + p.h && p.y < q.y + q.h)) continue;
       const at = free(p, p.x, p.y);
       Object.assign(p, at);
       await mirror.edit(p.blocks.map((id) => ({ edit: 'moveBlock', id, at })));
@@ -2307,6 +2325,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   function act(p: Piece, id: string): void {
     const action = p.actions.get(id);
+    if (action?.does === 'hold') return;
+    if (p.of && action?.does === 'view') return action.go(makeWay);
     const block = p.blocks[0]!;
     if (!action || !mirror.patch.blocks[block]) return;
     if (action.does === 'param') {
@@ -2410,7 +2430,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       // What hangs over a face is in front of it, and so is what lies before its side.
       const before = !shut && (low < 0 || low > q.h);
       const over = isPack(q) ? null : cableNear(p, Math.max(6, 5 / view.scale), (id) => before || hangs(wires.get(id)!));
-      return over ? { on: 'cable', id: over } : { on: 'gear', piece: q };
+      return over ? { on: 'cable', id: over } : { on: 'gear', piece: q.of ?? q };
     }
     const id = cableNear(p, Math.max(9, 7 / view.scale));
     return id ? { on: 'cable', id } : null;
@@ -2520,20 +2540,21 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const here = (e: MouseEvent): Point => onCanvas({ x: e.clientX, y: e.clientY });
   const on = <K extends keyof HTMLElementEventMap>(name: K, f: (e: HTMLElementEventMap[K]) => void, options: AddEventListenerOptions = {}) => canvas.addEventListener(name, f, { ...options, signal });
   /** Where the press began. It counts as a drag only a little away from there. */
-  let pressed: { at: Point; under: Under | null; moved: boolean; id: number } | null = null;
+  let pressed: { at: Point; under: Under | null; moved: boolean; id: number; /** The panel that this press has closed. */ shut?: string | null } | null = null;
   let pointer = 1;
 
   on('pointerdown', (e) => {
     if (pressed || trip) return;
     endWheel();
     pointer = e.pointerId;
+    const shut = chrome.open ? swaying : null;
     chrome.hide();
     canvas.focus();
     mouse = here(e);
     const at = bench(mouse);
     survey();
     const u = under(at, e.shiftKey);
-    pressed = { at: mouse, under: u, moved: false, id: e.pointerId };
+    pressed = { at: mouse, under: u, moved: false, id: e.pointerId, shut };
     canvas.setPointerCapture(e.pointerId);
     if (e.button !== 0 && e.shiftKey) hand = { type: 'tilt', last: mouse, button: e.button };
     else if (e.button !== 0 || (!u && e.pointerType === 'touch')) hand = { type: 'pan', last: mouse, button: e.button };
@@ -2579,6 +2600,11 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       } else if (action?.does === 'play') {
         hand = { type: 'keys', piece: u.piece.id };
         strike(u, at);
+      } else if (action?.does === 'hold') {
+        // As far to turn as the amount with Ctrl, at any zoom.
+        const held: Hold = { ...action.hold, h: SWAY / view.scale };
+        const { at: [x, y], zero } = held.grip;
+        hand = { type: 'grip', piece: u.piece.id, held, x, y, reach: zero ? freed(y, zero(x), notch(SWAY)) : y, last: mouse, was: held.now(), path: [] };
       } else hand = { type: 'press', go: () => act(u.piece, u.id) };
     }
     touch('marks');
@@ -2634,7 +2660,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       hand.to = at;
       const { before } = hand;
       const f = frameOf(hand);
-      choose([...before, ...list.filter((p) => p.x < f.x + f.w && p.x + p.w > f.x && p.y < f.y + f.h && p.y + p.h > f.y).map((p) => p.id)]);
+      choose([...before, ...list.filter((p) => !p.of && p.x < f.x + f.w && p.x + p.w > f.x && p.y < f.y + f.h && p.y + p.h > f.y).map((p) => p.id)]);
     } else if (hand.type === 'gear') {
       // A module turns when it leaves its jack, so it hangs by its middle.
       const off = isPack(hand.piece) ? { x: lying.w / 2, y: lying.h / 2 } : hand.off;
@@ -2754,7 +2780,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   on('pointerup', (e) => {
     if (!pressed || e.pointerId !== pressed.id) return;
-    const { moved, under: u } = pressed;
+    const { moved, under: u, shut } = pressed;
+    let pull: string | null = null;
     const h = hand;
     hands.release('mouse');
     pressed = hand = null;
@@ -2768,8 +2795,14 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         choose(ids);
       } else if (h?.type !== 'value' && h?.type !== 'sway' && h?.type !== 'grip' && h?.type !== 'pan' && h?.type !== 'tilt' && !(e.shiftKey && !u)) many = new Set();
       if (h?.type !== 'value' && h?.type !== 'sway' && h?.type !== 'grip' && h?.type !== 'pan' && h?.type !== 'press' && !e.shiftKey) picked = !u || same(u, picked) || u.on === 'control' || u.on === 'grip' || u.on === 'socket' ? null : u.on === 'plug' ? { on: 'cable', id: u.id } : u;
-      const at = !h && u?.on === 'plug' && e.button === 0 ? placeOf(wires.get(u.id)?.[u.side]) : null;
-      if (at) swayPanel(at);
+      // A click on a control that CV moves, or on the plug or the name of that CV, opens what it does. A second one closes it, as does a double click.
+      const at = e.button || e.shiftKey ? null : !h && u?.on === 'plug' ? placeOf(wires.get(u.id)?.[u.side]) : h?.type === 'value' || h?.type === 'sway' ? movedAt(u) : !u || u.on === 'cable' ? cvNameAt(bench(mouse)) : null;
+      // Without room for its tray, that comes out first, over what stands there.
+      const tray = at && sockets.get(cvJack(at));
+      if (tray && !tray.piece.of && tray.cv) pull = tray.cv.piece.id;
+      else if (at && cvJack(at) !== shut) swayPanel(at);
+      const there = bench(mouse);
+      if (!list.some((q) => q.of && q.of.id === out && there.x > q.x && there.x < q.x + q.w && there.y > q.y && there.y < q.y + q.h)) out = pull;
       if (h?.type === 'gear' && isPack(h.piece) && !e.shiftKey) {
         picked = u;
         packPanel(h.piece.id);
@@ -2956,7 +2989,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     const mixes = !into && [...wires].some(([id, w]) => id !== h.id && 'jack' in wire.to && isIn(w.to, wire.to.jack));
     const done = await mirror.finish(h.pulled?.lifted, [...more, ...plugs, ...sets, ...(h.fresh ? [] : idle(h.pulled?.from ?? mirror, [h.id], staying))]);
     if (done && into && h.side === 'to') {
-      swayPanel(into);
+      // All of it is in the tray, if that has room.
+      survey();
+      if (!sockets.get(cvJack(into))?.piece.of) swayPanel(into);
       const control = controlFor(mirror, list, into);
       const action = control?.control && control.piece.actions.get(control.control.id);
       if (action && action.does === 'param' && action.also?.length) chrome.say(`This knob turns several things. The cable moves only ${placeText(mirror, into)}.`);
@@ -2975,15 +3010,30 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   /** The parameter that a cable ends at. */
   const placeOf = (s: Spot | undefined): Place | null => (s && 'jack' in s ? cvOf(s.jack) : null);
-  /** What moves a control, and how far, beside the pointer. */
+  /** What moves a control, how far, and its limits, beside the pointer. */
   function swayPanel(at: Place): void {
     const where = { ...mouse };
     const show = () => {
       const parts = cvPanel(mirror, at, () => chrome.open && show());
-      if (parts) chrome.panel(where.x + 34, where.y - 60, () => {}, ...parts);
-      else chrome.hide();
+      if (parts) chrome.panel(where.x + 34, where.y - 60, () => (swaying = null), ...parts);
+      else return chrome.hide();
+      swaying = cvJack(at);
     };
     show();
+  }
+  /** What that panel is about while it is open. */
+  let swaying: string | null = null;
+  /** The parameter of this control that CV moves, if there is one. */
+  function movedAt(u: Under | null): Place | null {
+    const action = u?.on === 'control' ? u.piece.actions.get(u.id) : undefined;
+    return action?.does === 'param' ? ([action, ...(action.also ?? [])].find((q) => cvInto(mirror, q).length) ?? null) : null;
+  }
+  /** The parameter whose name stands here beside its CV, before the lower edge of its gear. */
+  function cvNameAt(at: Point): Place | null {
+    for (const { piece: p, socket: s, cv } of sockets.values()) {
+      if (cv && s.tab && onName(targetName(mirror, cv), s.x, p.h, { x: at.x - p.x, y: at.y - p.y })) return cv;
+    }
+    return null;
   }
   /** Which controls of a MIDI controller turn a control. Without one, it waits for something to be moved. */
   function controllerPanel(action: Extract<Action, { does: 'param' }>): void {
@@ -3043,6 +3093,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     return owner && isUnit(owner.kind) ? { on: 'gear', piece: owner } : u;
   };
   function menu(what: Under | null): void {
+    const tray = what?.on === 'control' ? what.piece.trays?.get(what.id) : undefined;
+    if (tray) return swayPanel(tray);
     const taken = what?.on === 'grip' ? ({ on: 'gear', piece: what.piece } as const) : what;
     const u = behindJack(taken);
     const items: Item[] = what?.on === 'grip' ? (holdOf(what)?.menu?.() ?? []).map(({ text, edits }) => ({ text, go: () => void mirror.edit(edits) })) : [];
@@ -3086,7 +3138,9 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const about = { block: action.block, param: action.param, steps: action.spec.unit === 'switch' };
         items.push({ text: `Put on ${mirror.patch.blocks[unit]?.name}`, go: () => tiesPanel(unit, about) });
       }
-      if (action?.does === 'param') items.push({ text: cvInto(mirror, action).length ? 'What moves it…' : 'Move it with CV…', go: () => swayPanel(action) });
+      const sways = movedAt(u);
+      if (sways) items.unshift({ text: 'What moves it…', go: () => swayPanel(sways) });
+      else if (action?.does === 'param') items.push({ text: 'Move it with CV…', go: () => swayPanel(action) });
       if (action?.does === 'param') items.push({ text: bindingsOf(mirror, action).length ? 'MIDI controller…' : 'Turn it with a MIDI controller…', go: () => controllerPanel(action) });
       if (action?.does === 'param' && channelsOnAir(mirror) && !sockets.get(cvJack(action))?.pack) items.push({ text: 'Plug in a wireless module', go: () => void plugModule(newId('w'), { jack: cvJack(action) }) });
       if (u.on === 'control') items.push(...adjust(p, u.id));
@@ -3157,6 +3211,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       if (held) void mirror.release().then(() => mirror.edit(held.twice?.() ?? held.now().map((q) => (q.edit === 'setParam' ? { ...q, value: null } : q))));
     } else if (u?.on === 'control') {
       const action = u.piece.actions.get(u.id);
+      if (action?.does === 'hold') return void mirror.release().then(() => mirror.edit(action.hold.twice!()));
       const type = control(u)?.type;
       if (action?.does === 'param' && (type === 'knob' || type === 'fader' || type === 'pedal')) void mirror.edit([action, ...(action.also ?? [])].map((q) => ({ edit: 'setParam', id: q.block, param: q.param, value: null })));
     } else if (u?.on === 'gear' && addsAt(u.piece, at)) {
@@ -3167,7 +3222,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     else if (u?.on === 'gear') {
       const key = named(u.piece, at);
       if (key) rename(u.piece.id, key);
-    } else if (!u) fit();
+    } else if (!u && !cvNameAt(at)) fit();
   });
   /** What a double click there adds, if it is such a place. */
   function addsAt(p: Piece, at: Point): (() => Edit[] | null) | null {
@@ -3294,6 +3349,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       else if (key === 'a') around ? around.open('library') : chrome.blocks();
       else if (key === 'f') fit();
       else if (key === 't') hand || tiltOver();
+      else if (key === 'c') {
+        // For the control under the pointer, also when nothing moves it yet.
+        if (hand || !over) return;
+        survey();
+        const u = under(bench(mouse));
+        const action = u?.on === 'control' ? u.piece.actions.get(u.id) : undefined;
+        const at = movedAt(u) ?? (action?.does === 'param' ? action : u?.on === 'plug' ? placeOf(wires.get(u.id)?.to) : cvNameAt(bench(mouse)));
+        if (!at) return;
+        swayPanel(at);
+      }
       else if (e.key === 'Enter') {
         const unit = [picked, hover].find((u): u is Extract<Under, { piece: Piece }> => !!u && 'piece' in u && isUnit(u.piece.kind));
         if (!unit) return;

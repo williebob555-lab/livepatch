@@ -270,7 +270,20 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   no neighbour. Its plug has the bands and rings of its jack's width, as the plugs of
   cables have.
 - **CV limits.** `lowest` and `highest` on a cable are the values, in the
-  parameter's own unit, that it may not move the parameter beyond.
+  parameter's own unit, that it may not move the parameter beyond. `only` is `up` or `down`
+  and keeps it to one side of where the parameter is set, which goes along when a hand
+  turns it. That counts before the two limits: with the knob past a limit, such a cable
+  moves nothing. Each cable is limited by itself, so a second one still adds to it.
+- **The tray of CV** (`bench/src/tray.ts`). When CV goes into a knob, fader or switch, a tray
+  slides out of the lower edge of its gear with the jack of that CV, the amount, Min, Max, and
+  Up only and Down only (`only`). Every cable has a cell of its own, and the cells get narrower with
+  the gear. A tray is a piece without blocks (`of` names its owner). Its jack moves into it, so
+  what needs the gear that has the control takes `cv.piece`, not the piece of the socket. Nothing is
+  pushed aside: with something right below, the tray stays in and the old tab is there, until a click on the
+  control takes the tray out over its neighbours (`trayed`). `tests/tray.js` tests this.
+- **Ways to what CV does** (`swayPanel`): a click on a control that CV moves, on its plug or
+  on the name beside that, C over any control, or its menu. A second click closes the panel, so that
+  a double click still sets a control back. `packages/bench/tests/cv-limits.js` tests this.
 - **Wide mixes.** A mix has 1 to 64 channels. `routes` in a strip says to which of
   them each of its channels goes. Without a route it goes straight through. Pan
   works between exactly two channels.

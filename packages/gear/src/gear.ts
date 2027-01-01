@@ -183,8 +183,10 @@ export interface Form {
 }
 /** How high the panel of a synth module lies. */
 export const MODULE = 26;
+/** How high a tray lies that slides out of gear. It is lower than any, so that it seems to come from under it. */
+export const TRAY = 20;
 /** The kinds of cases there are. Others can be added. */
-export const FORMS = new Map<string, Form>([['pedal', { high: 34 }], ['rack', { high: 30 }], ['module', { high: MODULE }]]);
+export const FORMS = new Map<string, Form>([['pedal', { high: 34 }], ['rack', { high: 30 }], ['tray', { high: TRAY }], ['module', { high: MODULE }]]);
 export const formOf = (g: Gear): Form => FORMS.get(g.form) ?? { high: 30 };
 /** How high a tab at the lower edge of gear is, where CV for its controls goes in. */
 export const TAB = 12;
