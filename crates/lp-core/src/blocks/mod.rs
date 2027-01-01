@@ -26,6 +26,7 @@ pub mod modular;
 pub mod noise;
 pub mod oscillator;
 pub mod parametric;
+pub mod poly;
 pub mod quantizer;
 pub mod reverb;
 pub mod sample_hold;
@@ -63,6 +64,7 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(gain::Gain),
         Box::new(midi_in::MidiIn),
         Box::new(keyboard::Keyboard),
+        Box::new(poly::Poly),
         Box::new(oscillator::Oscillator),
         Box::new(filter::Filter),
         Box::new(envelope::Envelope),
