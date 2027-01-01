@@ -8,7 +8,7 @@ import { pressed } from './keys.ts';
 import { screenOf } from './screens.ts';
 import { changed, fold, foldedIn, offered, put, shortOf } from './modules.ts';
 import { TRAVEL_SECONDS } from './motors.ts';
-import { MOST_SCENES, recall, safeIn, scenesOf, stands, store, swap } from './scenes.ts';
+import { drop, follow, followsOf, guess, MOST_SCENES, recall, safeIn, scenesOf, stands, store, swap } from './scenes.ts';
 import { senderOf } from './wireless.ts';
 import { fitted, gripsOf, KINDS, lookOf, say, socket, valueOf, word, type Piece } from './gear.ts';
 
@@ -308,7 +308,7 @@ export function mixerMenu(m: Mirror, id: string, b: Block, control: string): { t
   const s = scenesOf(b)[at];
   return [
     { text: s ? `Store over ${s.name}` : 'Store here', go: () => void m.edit([store(id, b, at, (name) => m.kind(name))]) },
-    ...(s ? [{ text: `Remove ${s.name}`, go: () => void m.edit([swap(id, b, at, null)]) }] : []),
+    ...(s ? [{ text: `Remove ${s.name}`, go: () => void m.edit(drop(id, b, at)) }] : []),
   ];
 }
 /** Channels and mixes of a mixer: how many there are, and their names. */
@@ -368,7 +368,7 @@ export function mixerSettings(m: Mirror, id: string, room: Room): () => HTMLElem
     };
     const kept: HTMLElement[] = scenes.flatMap((s, i) =>
       s
-        ? [el('div', { className: 'lp-row' }, name(s.name, `Scene ${i + 1}`, `Name of scene ${i + 1}`, (to) => act(swap(id, b, i, { ...s, name: to || `Scene ${i + 1}` }))), ...keyOf(`scene-${i + 1}`, s.name), button('×', `Remove ${s.name}`, false, () => act(swap(id, b, i, null))))]
+        ? [el('div', { className: 'lp-row' }, name(s.name, `Scene ${i + 1}`, `Name of scene ${i + 1}`, (to) => act(swap(id, b, i, { ...s, name: to || `Scene ${i + 1}` }))), ...keyOf(`scene-${i + 1}`, s.name), button('×', `Remove ${s.name}`, false, () => act(...drop(id, b, i))))]
         : [],
     );
     if (kept.length) {
@@ -382,6 +382,7 @@ export function mixerSettings(m: Mirror, id: string, room: Room): () => HTMLElem
         kept.push(button('Use the shortcuts for this mixer', `They are for ${m.patch.blocks[m.shortcuts[0]!.mixer]?.name} now`, false, take));
       }
     }
+    const calls = kept.length && m.programs ? callSettings(m, id, b, act, button) : [];
     const modules = b.modules ?? [];
     const effects = [
       ...modules.map((q, i) =>
@@ -446,8 +447,39 @@ export function mixerSettings(m: Mirror, id: string, room: Room): () => HTMLElem
     let n = mixes.length + 1;
     while (taken.has(`Mix ${n}`)) n++;
     const more = button('Add a mix', `A mixer has up to ${MOST_MIXES} mixes`, mixes.length >= MOST_MIXES, () => act({ edit: 'addMix', id, mix: { id: newId('m'), name: `Mix ${n}`, channels: 2 }, index: mixes.length }));
-    return [el('div', { className: 'lp-mixer' }, count, el('div', { className: 'lp-rows' }, ...channels), ...(effects.length ? [el('strong', { textContent: 'In every channel' }), ...effects] : []), el('strong', { textContent: 'Mixes' }), ...mixed, more, ...(kept.length ? [el('strong', { textContent: 'Scenes' }), ...kept] : []))];
+    return [el('div', { className: 'lp-mixer' }, count, el('div', { className: 'lp-rows' }, ...channels), ...(effects.length ? [el('strong', { textContent: 'In every channel' }), ...effects] : []), el('strong', { textContent: 'Mixes' }), ...mixed, more, ...(kept.length ? [el('strong', { textContent: 'Scenes' }), ...kept] : []), ...calls)];
   };
+}
+/** Which scene a call brings, and which one comes after it. */
+function callSettings(m: Mirror, id: string, b: Block, act: (...edits: Edit[]) => void, button: (text: string, label: string, off: boolean, go: () => void) => HTMLElement): HTMLElement[] {
+  const list = followsOf(b);
+  const scenes = scenesOf(b).filter((s) => !!s);
+  const discord = { id: 'discord', name: 'Discord' };
+  const apps = [discord, ...m.programs!.filter((q) => q.id !== 'discord')];
+  const free = apps.filter((q) => !list.some((f) => f.app === q.id));
+  const pick = (label: string, options: { id: string; name: string }[], value: string, done: (id: string) => void) => {
+    const made = el('select', { ariaLabel: label }, ...options.map((q) => el('option', { value: q.id, textContent: q.name })));
+    made.value = value;
+    made.onchange = () => done(made.value);
+    return made;
+  };
+  const rows = list.flatMap((f, i) => {
+    const change = (to: Partial<typeof f>) => act(follow(id, list.map((q, k) => (k === i ? { ...q, ...to } : q))));
+    const others = [...(apps.some((q) => q.id === f.app) ? [] : [{ id: f.app, name: f.name }]), ...apps.filter((q) => q.id === f.app || free.includes(q))];
+    const after = (then: string) => {
+      const { then: _, ...rest } = f;
+      act(follow(id, list.map((q, k) => (k === i ? (then ? { ...rest, then } : rest) : q))));
+    };
+    const calling = m.programs!.some((q) => q.id === f.app && q.calls);
+    return [
+      el('div', { className: 'lp-row' }, pick('App whose calls count', others, f.app, (app) => change({ app, name: others.find((q) => q.id === app)!.name })), el('span', { className: calling ? 'lp-calling' : '', textContent: calling ? 'On a call' : 'No call now' }), button('×', `Stop switching for ${f.name}`, false, () => act(follow(id, list.filter((_, k) => k !== i))))),
+      el('label', { className: 'lp-when' }, 'During a call', pick(`Scene during a call in ${f.name}`, scenes, f.scene, (scene) => change({ scene }))),
+      el('label', { className: 'lp-when' }, 'Afterwards', pick(`Scene after a call in ${f.name}`, [{ id: '', name: 'As it was before' }, ...scenes], f.then ?? '', after)),
+    ];
+  });
+  const add = free[0] && button(list.length ? 'Add another app' : 'Switch scenes for Discord calls', 'The mixer changes its scene by itself when a call starts and when it ends', false, () => act(follow(id, [...list, guess(b, free[0]!)])));
+  const note = el('p', { className: 'lp-note', textContent: 'It switches when a call starts and back about 5 seconds after it ends, also with this window closed. If you pick another scene during the call, that one stays.' });
+  return [el('strong', { textContent: 'Calls' }), ...rows, ...(list.length ? [note] : []), ...(add ? [add] : [])];
 }
 export const MIXER_STYLE = `
 .lp-mixer { display: grid; gap: 7px; }
@@ -457,6 +489,10 @@ export const MIXER_STYLE = `
 .lp-mixer .lp-row > span { flex: 1; }
 .lp-mixer .lp-row > .lp-key { width: 142px; font-variant-numeric: tabular-nums; }
 .lp-mixer .lp-key.lp-on { outline: 2px solid #1f7ae0; }
+.lp-mixer .lp-row > select { flex: 1; min-width: 0; }
+.lp-mixer .lp-row > select + span { flex: none; opacity: .75; }
+.lp-mixer .lp-row > span.lp-calling { opacity: 1; font-weight: 600; color: #35c27a; }
+.lp-mixer .lp-when { display: grid; grid-template-columns: 110px 1fr; align-items: center; margin: 0; }
 .lp-mixer .lp-note { margin: 0; opacity: .75; max-width: 320px; }
 .lp-mixer output { width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
 .lp-mixer .lp-rows { display: grid; gap: 5px; max-height: 260px; overflow: auto; padding: 2px; margin: -2px; }
