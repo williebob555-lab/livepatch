@@ -100,26 +100,28 @@ export const padKey = (key: string): number => (/^\d$/.test(key) ? Number(key) :
 const [DARK, GREY, RED] = [rgb('#25282d'), rgb('#59626c'), rgb('#c22f2a')];
 
 export function buildKeypad(p: Piece, id: string, b: Block, m: Mirror, pedal = false): void {
-  const [W, LEFT, TOP, PITCH] = pedal ? [240, 16, 40, 44] : [180, 30, 56, 34];
+  // The pedal is as tall as its nine jacks need, so its keys are larger.
+  const [W, LEFT, TOP, PITCH, size] = pedal ? [320, 20, 56, 66, 1.5] : [180, 30, 56, 34, 1];
+  const wideKey = KEY * size;
   const kind = m.kind(KEYPAD);
   const hands = handsOf(m);
   if (pedal) {
     Object.assign(p, { w: W, h: 400, round: 4.5 });
     heading(p, id, b.name, KINDS[b.kind]!.title, 16, 376, 200, 26);
-    part(p, 'name', 'Name', [16, 376], [12, 350, 220, 392]);
-    part(p, 'keys', 'Keys', [LEFT, TOP], [LEFT - 6, TOP - 20, LEFT + 4 * KEY - 2, TOP + 3 * PITCH + 20]);
+    part(p, 'name', 'Name', [16, 376], [12, 350, 300, 392]);
+    part(p, 'keys', 'Keys', [LEFT, TOP], [LEFT - 6, TOP - 28, LEFT + 4 * wideKey, TOP + 3 * PITCH + 28]);
     sides(p, id, kind, [['bit1', 40], ['bit2', 80], ['bit4', 120], ['bit8', 160], ['digit', 200], ['plus', 240], ['minus', 280], ['equals', 320], ['clear', 360]], 34);
   } else {
     Object.assign(p, { form: 'module', w: W, h: HIGH });
     p.names.set('name', { block: id });
     p.words.push(fitted(word(p, b.name, W / 2, 21, 17, { font: 'heavy', names: 'name', part: 'name' }), W - 50, 8));
   }
-  const first = pedal ? LEFT + KEY / 2 - 4 : LEFT;
+  const first = pedal ? LEFT + wideKey / 2 - 4 : LEFT;
   const sounds = m.reading(id);
   const key = (name: string, print: string, x: number, y: number, wide: number, color: Rgb, down: boolean) => {
-    const at = { x: first + (x + (wide - 1) / 2) * KEY, y: TOP + y * PITCH };
-    p.controls.push({ id: name, type: 'key', ...at, r: (wide * KEY - 7) / 2, length: 27, value: 1, lit: color, model: wide > 1 ? 'widePad' : 'padKey', part: 'keys', ...(down ? { sunk: SINK } : {}) });
-    p.words.push(word(p, print, at.x, at.y, print.length > 1 ? 10 : 17, { font: 'heavy', part: 'keys', color: WHITE }));
+    const at = { x: first + (x + (wide - 1) / 2) * wideKey, y: TOP + y * PITCH };
+    p.controls.push({ id: name, type: 'key', ...at, r: ((wide * KEY - 7) / 2) * size, length: 27 * size, scale: size, value: 1, lit: color, model: wide > 1 ? 'widePad' : 'padKey', part: 'keys', ...(down ? { sunk: SINK } : {}) });
+    p.words.push(word(p, print, at.x, at.y, (print.length > 1 ? 10 : 17) * size, { font: 'heavy', part: 'keys', color: WHITE }));
   };
   KEYS.forEach(([print, x, y, wide = 1], i) => {
     const down = hands.down(id, i) || sounds === i;

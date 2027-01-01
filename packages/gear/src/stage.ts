@@ -296,7 +296,7 @@ export class Stage {
           else this.controls.fader.add({ ...at(c.x, c.y), move: motion.makeTranslation(0, 0, (0.75 - c.value) * FADER * MM) });
         } else if (c.type === 'key') {
           const seat = at(c.x, c.y);
-          (own ?? this.controls.key).add({ ...seat, y: seat.y - (c.sunk ?? 0), size: own ? 1 : (c.r * 2 * MM) / 9.8, color: c.value && c.lit ? tint(c.lit) : RUBBER });
+          (own ?? this.controls.key).add({ ...seat, y: seat.y - (c.sunk ?? 0), size: own ? (c.scale ?? 1) : (c.r * 2 * MM) / 9.8, color: c.value && c.lit ? tint(c.lit) : RUBBER });
         } else if (c.type === 'pedal') {
           this.own.get('unit treadle')?.add({ ...at(c.x, c.y), color: tint(rgb(g.look.body)), move: motion.makeRotationX((0.5 - c.value) * 2 * ROCK) });
         } else if (c.lit) {
