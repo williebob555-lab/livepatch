@@ -643,6 +643,29 @@ Scope, Spectrum, Stereo View and Visualizer (`blocks/scope.rs`, `spectrum.rs`, `
 - What a screen remembers belongs to its kind too. Two workspaces can have different blocks of the same name, and the past of
   one broke the picture of the other.
 
+## Surround
+
+Speakers and Panner (`blocks/speakers.rs`, `panner.rs`, `head.rs`, drawn by `packages/bench/src/surround.ts`).
+
+- **The speakers of a room are the mixes of its block**, in the order of the channels. So they have names, can be added and
+  taken out, and share undo with everything else. Places are in metres from the middle of the room.
+- **A Panner knows the room it plays into.** `compile.rs` follows its cable to the Speakers block and puts where each speaker
+  is into a `Plan` that both threads read, so a dragged speaker needs no new graph. Without such a block it is stereo.
+  It shares a sound by distance, with the same power everywhere, and leaves out subwoofers.
+- **A channel of an 828 Out may be 0, which is nowhere.** The row is then as wide as the room, and a speaker without an output
+  keeps its place in it. If all are 0, there is no endpoint. Without this, one speaker without an output shifted the rest.
+- **The screen's settings make the row.** Picking an output for a speaker adds or changes one 828 Out with one cable, and a
+  second row for headphones. Adding or taking out a speaker, or another arrangement, moves the channels along.
+- **Nearer speakers wait for the farthest** ("Align"), so sound from all arrives together at the seat.
+- **Headphones** hear each speaker through a measured head, with six first reflections. `data/head.bin` comes from subject
+  1003 of IRCAM's LISTEN database, taken from the MIT licensed crate web-audio-api 1.2.0, and `data/head.py` makes it. It is
+  for the right ear, and the left one is its mirror. Nobody's own head was measured, so front and back can be confused.
+- **Headphones cost most of it**: 11.6 % of a core of the cloud container for 8 speakers at 96 kHz, against 2.6 % without them.
+  Filters take eight taps at a time; one at a time cost 26 %.
+- **A parameter passes through the values in between.** The test button's number is a speaker, so on the way to the fifth it
+  played the third. It counts only when it has come to rest.
+- A cable with more than two channels looks like a network cable, and so do its plugs and sockets.
+
 ## Modules of a synthesizer
 
 MIDI In, MIDI Out, MIDI to CV, CV to MIDI, Clock, Arpeggiator, Chord, Piano Roll, Poly Synth, Keyboard, Sequencer, Oscillator, Noise, Filter, Envelope, VCA, LFO, Sample & Hold and Math (`crates/lp-core/src/blocks`, shared

@@ -18,6 +18,7 @@ import { ANY, ROOTS, type Scene } from './modulation.ts';
 import { SKINS, skinOf } from './skins.ts';
 import { CHORDS, controlSettings, GRIDS, INVERSIONS, KEYS, midiClockSettings, midiOutSettings, ORDERS, polySettings, rollSettings } from './midi.ts';
 import { keyboardSettings } from './synth.ts';
+import { buildSpeakers, PANNER, roomOf, SPEAKERS, speakersSettings } from './surround.ts';
 import { VIEWS } from './tuner.ts';
 import { LAYOUTS, SCENES, STYLES } from './views.ts';
 import { buildPortal, buildUnit, isUnit, signalOf } from './unit.ts';
@@ -63,6 +64,8 @@ export const KINDS: Record<string, Kind> = {
   spectrum: { title: 'Spectrum', about: 'How loud the lows, mids and highs are', look: 'lagoon', group: 'Visual', also: 'analyzer analyser frequency fft bars waterfall spectrogram sonogram hertz view visual visualizer visualization display screen pedal eurorack module' },
   'stereo-view': { title: 'Stereo View', about: 'How wide a sound is, and whether both sides go together', look: 'rust', group: 'Visual', also: 'goniometer vectorscope phase correlation mono width balance left right view visual visualizer visualization display screen meter pedal eurorack module' },
   visualizer: { title: 'Visualizer', about: 'Four scenes that dance to the music', look: 'dusk', group: 'Visual', also: 'visual visualization show lights animation picture hills tunnel mercury marbles milkdrop music beat screen pedal eurorack module' },
+  speakers: { title: 'Speakers', about: 'Your room: each speaker in its place with its own output, and all of it on headphones', look: 'slate', group: 'Surround', also: 'surround sound room setup speaker layout arrangement monitor headphones binaural 5.1 7.1 atmos quad subwoofer bass management crossover delay align calibrate test output multi channel dante', build: (...all) => buildSpeakers(...all), settings: (...all) => speakersSettings(...all) },
+  panner: { title: 'Panner', about: 'Puts a sound anywhere in the room, by hand or CV', look: 'amber', group: 'Surround', also: 'surround sound pan position place move room 3d spatial speaker 5.1 7.1 atmos quad xy orbit cv pedal eurorack module' },
   sampler: { title: 'Sampler', about: 'Plays a recording: whole, in slices, or as a cloud', look: 'violet', group: 'Synth', also: 'sample slice chop breakbeat drum loop granular grains cloud texture record wav file stretch one shot pedal eurorack module', settings: (m, id) => samplerSettings(m, id) },
   'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as MIDI, and as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', settings: (m, id) => keyboardSettings(m, id) },
   keyboard: { title: 'Keyboard', about: 'Notes from the mouse or the computer’s keys', look: 'black', group: 'Synth', also: 'piano keys midi play type note button pitch gate cv virtual' },
@@ -337,6 +340,8 @@ export function say(p: Param, value: number): string {
       return value >= 1 ? `${value.toFixed(1)} s` : `${(value * 1000).toFixed(value < 0.01 ? 1 : 0)} ms`;
     case 'ratio':
       return `${value.toFixed(1)}:1`;
+    case 'metres':
+      return `${sign(value)}${value.toFixed(2).replace(/^-0\.00$/, '0.00')} m`;
     case 'percent':
       if (p.id === 'pan') return Math.round(value) === 0 ? 'C' : `${Math.abs(value).toFixed(0)} ${value < 0 ? 'L' : 'R'}`;
       return `${value.toFixed(0)} %`;
@@ -412,6 +417,13 @@ export const deviceOf = (b: Block, devices: Device[]) => {
 };
 export const channelsOf = (b: Block) => (b.config?.['channels'] as number[] | undefined) ?? [1, 2];
 
+/** Channels in a few letters: `1+2`, `3–8`, or how many they are. One that leads nowhere is a 0. */
+export const spelled = (channels: number[]): string => {
+  if (channels.length < 3) return channels.filter(Boolean).join('+');
+  const [first] = channels;
+  return first && channels.every((c, i) => c === first + i) ? `${first}–${channels[channels.length - 1]}` : `${channels.filter(Boolean).length} ch`;
+};
+
 /** The app that an Audio In or an App Mic is plugged straight into, and at which of its channels. Without one
     the block is a device that any app can pick. */
 export const appOf = (b: Block) => (b.config?.['app'] as string | undefined) || null;
@@ -436,6 +448,8 @@ export function wideOf(m: Mirror, jack: string, near: Plugged = plugged(m)): num
   if (!b) return undefined;
   if (b.kind === 'app-in' || b.kind === 'app-out') return appOf(b) ? appChannelsOf(b).length : (b.config?.['channels'] as number | undefined) ?? 2;
   if (b.kind === 'hardware-in' || b.kind === 'hardware-out') return channelsOf(b).length || undefined;
+  if (b.kind === SPEAKERS && port !== 'in') return port === 'phones' ? 2 : b.mixes?.length || undefined;
+  if (b.kind === PANNER && port === 'out') return roomOf(m, id)?.[1].mixes?.length ?? 2;
   const mix = b.mixes?.find((q) => port === `mix.${q.id}/out`);
   if (mix) return mix.channels;
   const strip = b.kind === 'mixer' || isUnit(b.kind) ? port : null;
@@ -797,7 +811,7 @@ function rack(p: Piece, list: [string, Block][], m: Mirror): void {
     const channels = channelsOf(b);
     p.controls.push({ id: `ch ${id}`, type: 'key', x: flip(172), y, r: 18, length: 29, value: 0 });
     p.actions.set(`ch ${id}`, { does: 'settings', block: id });
-    p.words.push(word(p, channels.length ? channels.join('+') : 'pick', flip(172), y, 11, { color: rgb('#ffffff') }));
+    p.words.push(word(p, spelled(channels) || 'pick', flip(172), y, 11, { color: rgb('#ffffff') }));
     p.meters.push({ id, x: input ? 208 : p.w - 208 - 96, y: y - 7, w: 96, h: 14, upright: false });
   });
 }

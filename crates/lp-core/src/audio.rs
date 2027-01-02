@@ -6,7 +6,7 @@
 //! middle of something else.
 
 use crate::cards::{self, Found, Line};
-use crate::compile::Endpoint;
+use crate::compile::{Endpoint, NOWHERE};
 use crate::controls::{Moved, Ringer, ring};
 use crate::files;
 use crate::midi::{self, APPS_PORT, KEYBOARD_PORTS, LET_GO};
@@ -1003,7 +1003,7 @@ impl Audio {
             Endpoint::App { direction, app, channels } => {
                 let Some(node) = self.find(endpoint) else { return Some(format!("{app} is not running, or its sound is off.")) };
                 let there = self.channels(node, *direction).len();
-                let most = channels.iter().max().map_or(0, |c| c + 1);
+                let most = channels.iter().filter(|c| **c != NOWHERE).max().map_or(0, |c| c + 1);
                 let what = if *direction == DeviceDirection::Input { "outputs" } else { "inputs" };
                 return (there > 0 && most > there)
                     .then(|| format!("{app} has {there} {what}, and number {most} is asked for. Its sound driver's settings can give it more."));
@@ -1018,7 +1018,7 @@ impl Audio {
         };
         let there = self.channels(node, *direction).len();
         // A device that has just arrived shows its channels a moment later.
-        let most = channels.iter().max().map_or(0, |c| c + 1);
+        let most = channels.iter().filter(|c| **c != NOWHERE).max().map_or(0, |c| c + 1);
         (there > 0 && most > there)
             .then(|| format!("The device has {there} channels at this rate, and channel {most} is asked for."))
     }

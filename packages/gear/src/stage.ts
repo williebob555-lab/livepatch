@@ -377,7 +377,7 @@ export class Stage {
         this.controls[isSwitched(s.carries) ? 'hex' : 'nut'].add({ ...at(s.x, s.y), size: g.plain ? 0.88 : 1, color: tint(s.carries === 'audio' ? STEEL : SIGNAL[s.carries]) });
       }
       for (const s of g.sockets) if (s.front) (s.midi ? this.midi.mini : this.controls.mini).add({ ...at(s.x, s.y), size: s.midi ? MINI_MIDI : MINI });
-      else (s.net ? this.net.socket : s.midi ? this.midi.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
+      else (s.net || (s.wide ?? 0) > 2 ? this.net.socket : s.midi ? this.midi.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
     }
     for (const [key, one] of this.bodies) {
       if (one.used) one.end();

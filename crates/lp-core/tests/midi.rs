@@ -277,7 +277,7 @@ fn roll(cables: &[&str], params: serde_json::Value, notes: &[[u32; 4]]) -> Bench
         cables,
     );
     let notes: Vec<_> = notes.iter().map(|n| Note::read(&json!(n)).unwrap()).collect();
-    b.effects.paper("r", &b.patch.blocks["r"]).unwrap().set(&notes);
+    b.effects.paper(&b.patch, "r", &b.patch.blocks["r"]).unwrap().set(&notes);
     b
 }
 
@@ -313,7 +313,7 @@ fn a_roll_records() {
     b.play(0.5);
     b.send([0x80, 60, 0]);
     b.play(0.1);
-    let played = b.effects.paper("r", &b.patch.blocks["r"]).unwrap().played();
+    let played = b.effects.paper(&b.patch, "r", &b.patch.blocks["r"]).unwrap().played();
     assert_eq!(played.len(), 1);
     assert_eq!((played[0].key, played[0].start, played[0].velocity), (60, 96, 77), "on the line");
     near(f64::from(played[0].length), 96.0, 2.0);

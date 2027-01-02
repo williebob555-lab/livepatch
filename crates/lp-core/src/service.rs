@@ -8,7 +8,8 @@ use crate::blocks::{keypad::KEYPAD, roll::{MOST_NOTES, NOTES, Note, ROLL}, sampl
 use crate::midi::{KEYBOARD, port_of};
 use crate::blocks::midi_out::{INSTRUMENT, MIDI_OUT};
 use crate::seq::Post;
-use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap, traces};
+use crate::blocks::speakers::SPEAKERS;
+use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, follow_rooms, param_place, readings, tap, traces};
 use crate::document::{self, find_param, problem};
 use crate::kinds::Kinds;
 use crate::server::{Client, FromClient};
@@ -370,7 +371,7 @@ impl Service {
                 Err(why) => Reply::Error { id, error: problem(ProblemCode::Invalid, why) },
             }),
             samples::Told::Loaded { block: id, sample, tape } => {
-                let Some(held) = self.patch.blocks.get(&id).and_then(|block| self.effects.held(&id, block)) else { return };
+                let Some(held) = self.patch.blocks.get(&id).and_then(|block| self.effects.held(&self.patch, &id, block)) else { return };
                 let mut main = held.main();
                 // Somebody can have picked another one meanwhile.
                 if main.sample == sample {
@@ -378,7 +379,7 @@ impl Service {
                 }
             }
             samples::Told::Slipped { block: id } => {
-                if let Some(held) = self.patch.blocks.get(&id).and_then(|block| self.effects.held(&id, block)) {
+                if let Some(held) = self.patch.blocks.get(&id).and_then(|block| self.effects.held(&self.patch, &id, block)) {
                     // What was there before comes back from its file.
                     let mut main = held.main();
                     let room = main.room();
@@ -389,7 +390,7 @@ impl Service {
             }
             samples::Told::Taken { block: id, tape, takes, sample } => {
                 let Some(block) = self.patch.blocks.get(&id) else { return };
-                let Some(held) = self.effects.held(&id, block) else { return };
+                let Some(held) = self.effects.held(&self.patch, &id, block) else { return };
                 let mut main = held.main();
                 if !Arc::ptr_eq(&main.tape, &tape) || tape.takes.load(Relaxed) != takes || tape.recording.load(Relaxed) {
                     return;
@@ -413,7 +414,7 @@ impl Service {
     /// Notes that were played into a Piano Roll since the last look.
     fn look_for_notes(&mut self) {
         let rolls = self.patch.blocks.iter().filter(|(_, block)| block.kind == ROLL);
-        let played: Vec<_> = rolls.filter_map(|(id, block)| Some((id.clone(), self.effects.paper(id, block)?.played(), notes(block)))).filter(|(_, played, _)| !played.is_empty()).collect();
+        let played: Vec<_> = rolls.filter_map(|(id, block)| Some((id.clone(), self.effects.paper(&self.patch, id, block)?.played(), notes(block)))).filter(|(_, played, _)| !played.is_empty()).collect();
         for (id, played, mut all) in played {
             for note in played {
                 // Played again on top, it takes the place of the one before.
@@ -433,7 +434,7 @@ impl Service {
     fn look_for_takes(&mut self) {
         self.look_for_notes();
         for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == SAMPLER) {
-            let Some(held) = self.effects.held(id, block) else { continue };
+            let Some(held) = self.effects.held(&self.patch, id, block) else { continue };
             let mut main = held.main();
             let takes = main.tape.takes.load(Relaxed);
             if takes != main.seen {
@@ -446,12 +447,12 @@ impl Service {
     /// Puts into each Sampler what its config names.
     fn follow_samples(&self) {
         for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == ROLL) {
-            if let Some(paper) = self.effects.paper(id, block) {
+            if let Some(paper) = self.effects.paper(&self.patch, id, block) {
                 paper.set(&notes(block));
             }
         }
         for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == SAMPLER) {
-            let Some(held) = self.effects.held(id, block) else { continue };
+            let Some(held) = self.effects.held(&self.patch, id, block) else { continue };
             let mut main = held.main();
             let cuts: Vec<f32> = block.config.get(CUTS).and_then(|cuts| cuts.as_array()).into_iter().flatten().filter_map(|at| Some(at.as_f64()? as f32)).collect();
             if !main.own.get().map(|(at, _)| at).eq(cuts.iter().copied()) {
@@ -886,6 +887,9 @@ impl Service {
                 if let (Some((node, index)), Some(spec)) = (place, find_param(&self.kinds, block, param)) {
                     let seconds = if spec.unit == Unit::Switch { 0.0 } else { seconds };
                     self.graph.move_param(&node, index, compile::travel(block, param, spec), seconds);
+                }
+                if block.kind == SPEAKERS {
+                    follow_rooms(&self.patch, &self.kinds, &self.effects);
                 }
             }
             Edit::SetAmount { id, .. } | Edit::SetLimits { id, .. } => {

@@ -93,7 +93,7 @@ fn sampler(params: Value, sound: &[[f32; 2]], jacks: &[(&str, &str)]) -> Bench {
     bench
 }
 fn held(bench: &Bench) -> &Held {
-    bench.effects.held("s", &bench.patch.blocks["s"]).unwrap()
+    bench.effects.held(&bench.patch, "s", &bench.patch.blocks["s"]).unwrap()
 }
 fn give(bench: &Bench, sound: &[[f32; 2]]) {
     let mut main = held(bench).main();

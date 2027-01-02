@@ -13,6 +13,7 @@ pub mod eq;
 pub mod filter;
 pub mod gain;
 pub mod gate;
+pub mod head;
 pub mod keyboard;
 pub mod keypad;
 pub mod lfo;
@@ -25,6 +26,7 @@ pub mod mixer;
 pub mod modular;
 pub mod noise;
 pub mod oscillator;
+pub mod panner;
 pub mod parametric;
 pub mod arp;
 pub mod chord;
@@ -57,6 +59,7 @@ mod models;
 pub mod ripples;
 pub mod sto;
 pub mod scope;
+pub mod speakers;
 pub mod spectrum;
 pub mod stereo;
 pub mod visualizer;
@@ -116,6 +119,8 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(stereo::Stereo),
         Box::new(visualizer::Visualizer),
         Box::new(tuner::Tuner),
+        Box::new(speakers::Speakers),
+        Box::new(panner::Panner),
         Box::new(tracker::Tracker),
         Box::new(beat::Beat),
         Box::new(clouds::Clouds),
