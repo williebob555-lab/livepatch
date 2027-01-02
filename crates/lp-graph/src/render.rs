@@ -429,9 +429,9 @@ fn params(
                 now.amount += (target.amount - now.amount) * glide;
                 now.lowest = follow(now.lowest, target.lowest, glide);
                 now.highest = follow(now.highest, target.highest, glide);
+                now.only = target.only;
                 if cv.is_finite() {
-                    let alone = (param.travel + cv * now.amount).max(now.lowest).min(now.highest);
-                    moved += (alone - param.travel) * edge.gain;
+                    moved += (now.moves(param.travel, cv) - param.travel) * edge.gain;
                 }
             }
         }

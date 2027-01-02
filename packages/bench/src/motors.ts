@@ -63,7 +63,7 @@ export class Motors {
   private readonly known = new Map<string, Motor>();
 
   /** Puts every control where its motor has got to. True as long as one is moving. */
-  run(list: Piece[], held: { piece: string; control: string } | null, time: number): boolean {
+  run(list: Piece[], held: { piece: string; control: string }[], time: number): boolean {
     const seen = new Set<string>();
     let moving = false;
     for (const p of list) {
@@ -72,7 +72,7 @@ export class Motors {
         const key = `${p.id} ${c.motor}`;
         seen.add(key);
         const m = this.known.get(key);
-        if (!m || (held?.piece === p.id && held.control === c.id)) {
+        if (!m || held.some((q) => q.piece === p.id && q.control === c.id)) {
           this.known.set(key, { now: c.value, to: c.value, speed: 0, rock: 0, wait: 0, time, own: m?.own ?? ownOf(key) });
           continue;
         }

@@ -176,12 +176,18 @@ export type Action =
   | { does: 'settings'; block?: string }
   /** Something else that a key does. `room` makes room for a piece that gets bigger. */
   | { does: 'view'; go(room: Room): void }
+  /** A knob for something that is no parameter of a block. */
+  | { does: 'hold'; hold: Hold }
   /** On a unit: go inside, choose what one control is for or look at all of them, and other knobs under the screen. */
   | { does: 'enter' }
   | { does: 'ties' }
   | { does: 'tie'; key: string }
   | { does: 'page'; by: number };
 export interface Piece extends Gear {
+  /** It is the tray of this gear, see `tray.ts`, and goes along with it. */
+  of?: Piece;
+  /** Which parameter the CV moves that each control of a tray is for. */
+  trays?: Map<string, { block: string; param: string }>;
   kind: string;
   blocks: string[];
   actions: Map<string, Action>;
@@ -428,7 +434,7 @@ export function pieces(m: Mirror, within: string | null = null): Piece[] {
 /** The gear on all levels: every workspace, and the inside of every custom block. */
 export const allPieces = (m: Mirror): Piece[] => [...new Set(Object.values(m.patch.blocks).map((b) => b.within ?? null))].flatMap((level) => pieces(m, level));
 /** The piece of gear that these blocks are, also when they are not in the patch yet. */
-export function piece(m: Mirror, id: string, blocks: [string, Block][]): Piece {
+export function piece(m: Mirror, id: string, blocks: [string, Block][], bare?: Piece['bare']): Piece {
   const row = (b: Block) => lookOf(b).row ?? 0;
   const list = [...blocks];
   list.sort((a, b) => row(a[1]) - row(b[1]) || (a[0] < b[0] ? -1 : 1));
@@ -438,7 +444,7 @@ export function piece(m: Mirror, id: string, blocks: [string, Block][]): Piece {
   const style = lookOf(b).style ?? {};
   const p: Piece = {
     id, kind: b.kind, look: style.color ? dress(style.color, LOOKS[look].metal) : LOOKS[look], form: 'pedal', x: Math.round(b.at.x), y: Math.round(b.at.y), w: 200, h: 260,
-    controls: [], sockets: [], words: [], meters: [], rules: [], blocks: list.map((q) => q[0]), actions: new Map(), names: new Map(), style, coats: [], parts: new Map(), face: { x: 0, y: 0 },
+    controls: [], sockets: [], words: [], meters: [], rules: [], blocks: list.map((q) => q[0]), actions: new Map(), names: new Map(), style, coats: [], parts: new Map(), face: { x: 0, y: 0 }, ...(bare ? { bare } : {}),
   };
   if (isHardware(b.kind)) rack(p, list, m);
   else if (isApp(b.kind) && list.length > 1) buildInputs(p, list, m);

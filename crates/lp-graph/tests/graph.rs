@@ -1,6 +1,6 @@
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use lp_graph::{CHUNK, Edge, Effect, End, Graph, GraphError, Io, LOOP_CEILING, LOOP_DELAY, Midi, Node, Processor, Renderer, Sway, Values, What, Wiring};
-use lp_protocol::{Curve, Param, Unit};
+use lp_protocol::{Curve, OneWay, Param, Unit};
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
 
@@ -316,16 +316,29 @@ fn cv_moves_a_parameter_and_shows_it() {
     bench.graph.set_sway("mod", Sway::by(-0.5));
     assert!((bench.last()[0] - 0.125).abs() < 1e-4);
     // With limits it stops at them.
-    bench.graph.set_sway("mod", Sway { amount: 1.0, lowest: 0.25, highest: 0.75 });
+    bench.graph.set_sway("mod", Sway { amount: 1.0, lowest: 0.25, highest: 0.75, only: None });
     assert!((bench.last()[0] - 0.375).abs() < 1e-4);
-    bench.graph.set_sway("mod", Sway { amount: -1.0, lowest: 0.25, highest: 0.75 });
+    bench.graph.set_sway("mod", Sway { amount: -1.0, lowest: 0.25, highest: 0.75, only: None });
     assert!((bench.last()[0] - 0.125).abs() < 1e-4);
     // Also the knob itself, as long as the cable is in.
     bench.graph.set_sway("mod", Sway::by(0.0));
     bench.graph.set_param("fx", 0, 1.0);
     assert!((bench.last()[0] - 0.5).abs() < 1e-4);
-    bench.graph.set_sway("mod", Sway { amount: 0.0, lowest: 0.25, highest: 0.75 });
+    bench.graph.set_sway("mod", Sway { amount: 0.0, lowest: 0.25, highest: 0.75, only: None });
     assert!((bench.last()[0] - 0.375).abs() < 1e-4);
+    // Only to one side of the knob, wherever that is turned.
+    let only = |amount, only| Sway { only: Some(only), ..Sway::by(amount) };
+    for knob in [0.5, 0.25] {
+        bench.graph.set_param("fx", 0, knob);
+        for (amount, way, moved) in [(0.5, OneWay::Up, 0.25), (-0.5, OneWay::Up, 0.0), (0.5, OneWay::Down, 0.0), (-0.5, OneWay::Down, -0.25)] {
+            bench.graph.set_sway("mod", only(amount, way));
+            let out = bench.last()[0];
+            assert!((out - (knob + moved) * 0.5).abs() < 1e-4, "{knob} {amount} {way:?}: {out}");
+        }
+    }
+    // A limit on the other side of the knob does not pull it over there.
+    bench.graph.set_sway("mod", Sway { highest: 0.1, ..only(0.5, OneWay::Up) });
+    assert!((bench.last()[0] - 0.125).abs() < 1e-4);
 }
 
 /// An echo: the input, and what comes back through `back` at half the level.

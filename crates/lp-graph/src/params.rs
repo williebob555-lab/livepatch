@@ -1,6 +1,6 @@
 use crate::graph::Sway;
-use lp_protocol::{Curve, Param};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use lp_protocol::{Curve, OneWay, Param};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 #[derive(Debug, Default)]
 pub struct AtomicF32(AtomicU32);
@@ -112,20 +112,35 @@ pub struct SharedSway {
     amount: AtomicF32,
     lowest: AtomicF32,
     highest: AtomicF32,
+    only: AtomicU8,
+}
+
+fn code(only: Option<OneWay>) -> u8 {
+    match only {
+        None => 0,
+        Some(OneWay::Up) => 1,
+        Some(OneWay::Down) => 2,
+    }
 }
 
 impl SharedSway {
     pub fn new(sway: Sway) -> Self {
-        let Sway { amount, lowest, highest } = sway;
-        Self { amount: AtomicF32::new(amount), lowest: AtomicF32::new(lowest), highest: AtomicF32::new(highest) }
+        let Sway { amount, lowest, highest, only } = sway;
+        Self { amount: AtomicF32::new(amount), lowest: AtomicF32::new(lowest), highest: AtomicF32::new(highest), only: AtomicU8::new(code(only)) }
     }
     pub fn load(&self) -> Sway {
-        Sway { amount: self.amount.load(), lowest: self.lowest.load(), highest: self.highest.load() }
+        let only = match self.only.load(Relaxed) {
+            1 => Some(OneWay::Up),
+            2 => Some(OneWay::Down),
+            _ => None,
+        };
+        Sway { amount: self.amount.load(), lowest: self.lowest.load(), highest: self.highest.load(), only }
     }
     pub fn store(&self, sway: Sway) {
         self.amount.store(sway.amount);
         self.lowest.store(sway.lowest);
         self.highest.store(sway.highest);
+        self.only.store(code(sway.only), Relaxed);
     }
 }
 

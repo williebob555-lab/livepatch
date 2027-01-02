@@ -84,6 +84,11 @@ amount?: number,
  */
 lowest?: number, highest?: number, 
 /**
+ * As `amount`: this cable moves the parameter only to one side of where it
+ * is set, and that place moves with the knob. A switch has none.
+ */
+only?: OneWay, 
+/**
  * It is no cable but a wireless module, and this is its channel, from 1 to
  * [`Cable::WIRELESS`]. It is plugged in with one end at most, and that says
  * what it does: in an output it sends, in an input or at a parameter it receives. Everything
@@ -166,7 +171,7 @@ export type Direction = "in" | "out";
  * The only way a patch changes. Every edit has an inverse, which the core
  * returns, so the interface keeps an undo list without knowing the rules.
  */
-export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit": "removeBlock", id: string, } | { "edit": "setWithin", id: string, within: string | null, } | { "edit": "renameBlock", id: string, name: string, } | { "edit": "moveBlock", id: string, at: Point, } | { "edit": "setLook", id: string, look: unknown, } | { "edit": "setConfig", id: string, key: string, value: unknown, } | { "edit": "setParam", id: string, param: string, value: number | null, } | { "edit": "addCable", id: string, cable: Cable, } | { "edit": "removeCable", id: string, } | { "edit": "replug", id: string, from: Source, to: Target, } | { "edit": "setAmount", id: string, amount: number | null, } | { "edit": "setLimits", id: string, lowest: number | null, highest: number | null, } | { "edit": "setWireless", id: string, channel: number, } | { "edit": "addBinding", id: string, binding: Binding, } | { "edit": "removeBinding", id: string, } | { "edit": "addStrip", id: string, strip: Strip, index: number, } | { "edit": "removeStrip", id: string, strip: string, } | { "edit": "renameStrip", id: string, strip: string, name: string, } | { "edit": "moveStrip", id: string, strip: string, index: number, } | { "edit": "routeStrip", id: string, strip: string, mix: string, to: Array<number> | null, } | { "edit": "addMix", id: string, mix: Mix, index: number, } | { "edit": "removeMix", id: string, mix: string, } | { "edit": "renameMix", id: string, mix: string, name: string, } | { "edit": "setMixChannels", id: string, mix: string, channels: number, } | { "edit": "moveMix", id: string, mix: string, index: number, } | { "edit": "addModule", id: string, module: Module, index: number, } | { "edit": "removeModule", id: string, module: string, } | { "edit": "moveModule", id: string, module: string, index: number, };
+export type Edit = { "edit": "addBlock", id: string, block: Block, } | { "edit": "removeBlock", id: string, } | { "edit": "setWithin", id: string, within: string | null, } | { "edit": "renameBlock", id: string, name: string, } | { "edit": "moveBlock", id: string, at: Point, } | { "edit": "setLook", id: string, look: unknown, } | { "edit": "setConfig", id: string, key: string, value: unknown, } | { "edit": "setParam", id: string, param: string, value: number | null, } | { "edit": "addCable", id: string, cable: Cable, } | { "edit": "removeCable", id: string, } | { "edit": "replug", id: string, from: Source, to: Target, } | { "edit": "setAmount", id: string, amount: number | null, } | { "edit": "setLimits", id: string, lowest: number | null, highest: number | null, only?: OneWay, } | { "edit": "setWireless", id: string, channel: number, } | { "edit": "addBinding", id: string, binding: Binding, } | { "edit": "removeBinding", id: string, } | { "edit": "addStrip", id: string, strip: Strip, index: number, } | { "edit": "removeStrip", id: string, strip: string, } | { "edit": "renameStrip", id: string, strip: string, name: string, } | { "edit": "moveStrip", id: string, strip: string, index: number, } | { "edit": "routeStrip", id: string, strip: string, mix: string, to: Array<number> | null, } | { "edit": "addMix", id: string, mix: Mix, index: number, } | { "edit": "removeMix", id: string, mix: string, } | { "edit": "renameMix", id: string, mix: string, name: string, } | { "edit": "setMixChannels", id: string, mix: string, channels: number, } | { "edit": "moveMix", id: string, mix: string, index: number, } | { "edit": "addModule", id: string, module: Module, index: number, } | { "edit": "removeModule", id: string, module: string, } | { "edit": "moveModule", id: string, module: string, index: number, };
 
 /**
  * Sent to every connected interface without being asked for.
@@ -267,6 +272,8 @@ export type Module = { id: string,
  */
 kind: string, };
 
+export type OneWay = "up" | "down";
+
 export type Param = { id: string, title: string, unit: Unit, min: number, max: number, default: number, curve: Curve, 
 /**
  * What stands there in place of the number when it is all the way down, such
@@ -355,7 +362,12 @@ quantum: number | null,
  * The [`Card::id`] of each sound card that LivePatch leaves to the desktop and
  * other apps. It takes all others for itself.
  */
-leave: Array<string>, };
+leave: Array<string>, 
+/**
+ * The system's default output, which is what the volume keys of a keyboard turn,
+ * is always the Audio In that plays.
+ */
+followSound: boolean, };
 
 /**
  * A key that works in every app. There are none without KDE, and without a scene.

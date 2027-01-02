@@ -75,6 +75,8 @@ export interface Word {
   part?: string;
   /** What a double click on it renames. */
   names?: string;
+  /** It is the name of a jack, and only needed where that can be seen. */
+  jack?: true;
 }
 /** A black glass with the levels of some channels behind it. */
 export interface Meter {
@@ -111,6 +113,8 @@ export interface Gear {
   look: Look;
   /** Its shape, when it is not the standard one of its form. */
   outline?: Line;
+  /** Of a console that fills a window: it has no cheeks, its channels are this wide, and its faders this much longer. */
+  bare?: { strip: number; bed: number };
   x: number;
   y: number;
   w: number;
@@ -186,8 +190,10 @@ export interface Form {
 }
 /** How high the panel of a synth module lies. */
 export const MODULE = 26;
+/** How high a tray lies that slides out of gear. It is lower than any, so that it seems to come from under it. */
+export const TRAY = 20;
 /** The kinds of cases there are. Others can be added. */
-export const FORMS = new Map<string, Form>([['pedal', { high: 34 }], ['rack', { high: 30 }], ['module', { high: MODULE }]]);
+export const FORMS = new Map<string, Form>([['pedal', { high: 34 }], ['rack', { high: 30 }], ['tray', { high: TRAY }], ['module', { high: MODULE }]]);
 export const formOf = (g: Gear): Form => FORMS.get(g.form) ?? { high: 30 };
 /** How high a tab at the lower edge of gear is, where CV for its controls goes in. */
 export const TAB = 12;

@@ -8,12 +8,17 @@ let linear = globalThis.localStorage?.getItem(KEPT) === 'true';
 const heard = new Set<() => void>();
 /** Whether levels are written in volts and percent. */
 export const inVolts = (): boolean => linear;
-export function setVolts(on: boolean): void {
+function turn(on: boolean): void {
   if (on === linear) return;
   linear = on;
-  localStorage.setItem(KEPT, String(on));
   for (const hear of heard) hear();
 }
+export function setVolts(on: boolean): void {
+  localStorage.setItem(KEPT, String(on));
+  turn(on);
+}
+// The Mixer's window and the workspace go together.
+globalThis.window?.addEventListener('storage', (e) => e.key === KEPT && turn(e.newValue === 'true'));
 export function onUnits(hear: () => void): () => void {
   heard.add(hear);
   return () => void heard.delete(hear);

@@ -74,8 +74,8 @@ overrides it. Frames are described in `crates/lp-protocol/src/wire.rs`, and
    While a mixer has scenes, the core also has an icon in the tray (`tray.rs`, a
    status notifier item with its menu, plain D-Bus too). The menu lists the scenes
    of every mixer and marks the one that it stands exactly in. "Open LivePatch"
-   goes through `systemd-run --user`, because a child of the core would end
-   together with it. A simulated core shows it only with `LIVEPATCH_TRAY`, and
+   and "Open <mixer> in a window" go through `systemd-run --user`, because a child of
+   the core would end together with it. A simulated core shows it only with `LIVEPATCH_TRAY`, and
    `crates/lp-core/tests/tray.py` tests it.
    A mixer can also follow the calls of apps (`calls.rs`), by the list `follow` in its
    config: the scene for a call in Discord, and the one for afterwards, or else back to
@@ -171,6 +171,19 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   go along. `Bench.openTab` opens a ready patch in a tab of its own, with new ids.
   Undo is one list for all of them and shows the workspace where it changed something, so
   use `Bench.step` and not `Mirror.step`. `packages/bench/tests/workspaces.js` tests this.
+- **A mixer in a window of its own** (`panels/src/mixer-window.ts`). It is the same page with
+  `?mixer=<id>`, or `?mixer=` for the one that was shown last, with a connection to the core of its own, so it
+  works with the workspace closed and has its own undo. The bench draws it with `Only`: one
+  piece, no cables and no jacks. It is for a small touchscreen, so nothing is around it, not even its own cheeks: `spread` makes the
+  channels wider or the faders longer until the face has the shape of the window (`Gear.bare`), and `keepIn` fills the window with it.
+  What a bar would have is behind the Menu key on its face (`windowKeys`, `Only.more`). Fingers after the first one each hold a control of
+  their own (`fingers`), all in one `Mirror.hold`; two on no control zoom (`pinch`); `meant` finds the control next to a finger. Nothing about the
+  bench can be changed there. What the mixer's size changes still makes room on the
+  bench, so `makeWay` looks at the whole level for a moment (`wider`).
+  In the app, `main.cjs` has at most one such window beside the workspace, and neither needs the other.
+  `livepatch-window --mixer[=<id>]` opens it alone, also when the app runs already; `--workspace` adds the
+  other. `packages/bench/tests/mixer-window.js` tests the page (built with `PANELS=1`), and
+  `apps/desktop/test/windows.js` the windows of the real app.
 - **Saved workspaces** (`crates/lp-core/src/saved.rs`, `bench/src/saved.ts`). The core keeps each
   as a file in `saved/` beside `patch.json`. The name of the file is the name of the workspace,
   and its content is a patch with a picture added, so it can be copied to another computer. The
@@ -270,7 +283,20 @@ the range in the catalog, so a new block gets it by itself. The sound does not k
   no neighbour. Its plug has the bands and rings of its jack's width, as the plugs of
   cables have.
 - **CV limits.** `lowest` and `highest` on a cable are the values, in the
-  parameter's own unit, that it may not move the parameter beyond.
+  parameter's own unit, that it may not move the parameter beyond. `only` is `up` or `down`
+  and keeps it to one side of where the parameter is set, which goes along when a hand
+  turns it. That counts before the two limits: with the knob past a limit, such a cable
+  moves nothing. Each cable is limited by itself, so a second one still adds to it.
+- **The tray of CV** (`bench/src/tray.ts`). When CV goes into a knob, fader or switch, a tray
+  slides out of the lower edge of its gear with the jack of that CV, the amount, Min, Max, and
+  Up only and Down only (`only`). Every cable has a cell of its own, and the cells get narrower with
+  the gear. A tray is a piece without blocks (`of` names its owner). Its jack moves into it, so
+  what needs the gear that has the control takes `cv.piece`, not the piece of the socket. Nothing is
+  pushed aside: with something right below, the tray stays in and the old tab is there, until a click on the
+  control takes the tray out over its neighbours (`trayed`). `tests/tray.js` tests this.
+- **Ways to what CV does** (`swayPanel`): a click on a control that CV moves, on its plug or
+  on the name beside that, C over any control, or its menu. A second click closes the panel, so that
+  a double click still sets a control back. `packages/bench/tests/cv-limits.js` tests this.
 - **Wide mixes.** A mix has 1 to 64 channels. `routes` in a strip says to which of
   them each of its channels goes. Without a route it goes straight through. Pan
   works between exactly two channels.
@@ -349,6 +375,34 @@ What was expensive to find:
   card's inputs and outputs for two clocks and resamples all channels of one of
   them: wasted time everywhere, and permanent dropouts on a slow computer.
 - KDE's volume menu hides devices with `node.virtual`, so ours say `false`.
+- **The volume keys follow the sound** (`volume.rs`, the setting `followSound`, on at
+  first). KDE's keys turn the system's default output and nothing else, so that one
+  becomes the Audio In that plays: the one that began last, once it has sounded for 2
+  seconds. When it is silent for 10 seconds while another one plays, that one gets
+  the keys. One that somebody picked by hand keeps them until something begins to play.
+  The level is what arrives at our inputs, divided by the volume of the device, and one
+  that is muted keeps the keys, or nobody could unmute it.
+  - Apps that follow the default output must not move with it. While another device
+    stands in for the one that was picked (`Home`), they are sent to that one with
+    `target.object` in PipeWire's metadata, **by its name and never by its number**.
+    WirePlumber remembers a number for the app for ever, and a name not at all.
+    An app is only sent once it is connected, because WirePlumber says before
+    that where the app was last.
+  - PipeWire 1.6.2 does not always tell a client what is in the metadata for a stream
+    that has just begun (about 1 in 100). Such an app looked as if nobody had sent
+    it anywhere, was sent away, and lost its device for good. So `ask` binds the
+    metadata anew for each new stream, which says all again, before anything is done.
+  - An app that asks for a device by itself needs that too. Once its device is the
+    default, WirePlumber takes this for a wish to follow the default from then on
+    (`linking.follow-default-target`), and the app wandered off with the next change.
+  - `home.json` and the note `put-back-home` give the picked one back after a crash.
+  - Apps with sockets of their own (DAWs) pick the default output by themselves when their
+    driver starts. Without a block that they are plugged into, they get the one that plays.
+- **Apps find their device again after a restart of the core.** One that plays on
+  meanwhile still has the number of the device that is gone, so it fell back to the
+  default output. `call_back` knows the old numbers from `devices.json` in the runtime
+  folder. It waits until the new device is connected: WirePlumber forgets where an app
+  belongs when it is sent to a device that it has not heard of yet (1 in 36 restarts).
 - A card in a split ALSA profile (HiFi) has a whole device beside many small ones.
   Playing into the whole one goes past the volume set on the small one, so it can
   suddenly be louder. LivePatch always plays into the whole one.
@@ -800,6 +854,9 @@ tested without a DAW: PipeASIO's own `asio_loopback.exe` under Wine sends number
 samples and says whether they come back whole and how late. Give Wine a clean
 environment (`env -i`), and look for a core left over from an aborted test first
 (`pgrep -af livepatch-core`): two at once double the sound and shift channels.
+
+`volume.py` plays and pauses apps and looks who gets the volume keys and where every app
+goes. It needs WirePlumber 0.5, as 0.4 has other rules.
 
 `takeover.py` checks the taking of cards. It needs a kernel with `snd-aloop` and a
 WirePlumber of its own, so run it on a virtual computer. There, compare dropouts

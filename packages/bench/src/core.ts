@@ -24,7 +24,7 @@ export class Mirror {
   /** Workspaces that were saved under a name. Null with a core that can't save them yet. */
   saved: SavedWorkspace[] | null = null;
   status: Status | null = null;
-  settings: Settings = { rate: null, quantum: null, leave: [] };
+  settings: Settings = { rate: null, quantum: null, leave: [], followSound: true };
   up = false;
   levels: Float32Array = new Float32Array(0);
   /** How much of the time that it has the sound takes to work out, 0 to 1, over the last second or so. */
@@ -354,7 +354,7 @@ export class Mirror {
     return this.catalog.kinds.find((k) => k.id === id);
   }
 }
-const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit === 'setLook' ? `${e.id} look` : e.edit === 'setConfig' ? `${e.id} config ${e.key}` : e.edit === 'setAmount' ? `${e.id} amount` : e.edit);
+const keyOf = (e: Edit) => (e.edit === 'setParam' ? `${e.id} ${e.param}` : e.edit === 'moveBlock' ? `${e.id} at` : e.edit === 'setLook' ? `${e.id} look` : e.edit === 'setConfig' ? `${e.id} config ${e.key}` : e.edit === 'setAmount' ? `${e.id} amount` : e.edit === 'setLimits' ? `${e.id} limits` : e.edit);
 
 /** How the sound is doing, in a line. */
 export function condition(m: Mirror): { text: string; bad: boolean } {

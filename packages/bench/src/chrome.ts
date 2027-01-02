@@ -99,15 +99,18 @@ export class Chrome {
     pop?.remove();
     if (had) this.canvas.focus();
   }
-  private show(pop: HTMLElement, x?: number, y?: number): void {
+  /** Beside the pointer, `gap` away from it. Without room at its right it goes to the left, so that it never covers what it is about. */
+  private show(pop: HTMLElement, x?: number, y?: number, gap = 0): void {
     this.hide();
     this.pop = pop;
     this.root.append(pop);
     if (x !== undefined && y !== undefined) {
+      const left = x - 2 * gap - pop.offsetWidth;
+      if (gap && left >= 8 && x + pop.offsetWidth + 8 > this.root.clientWidth) x = left;
       pop.style.left = `${Math.max(8, Math.min(this.root.clientWidth - pop.offsetWidth - 8, x))}px`;
       pop.style.top = `${Math.max(this.top + 8, Math.min(this.root.clientHeight - pop.offsetHeight - 8, y))}px`;
     }
-    pop.querySelector<HTMLElement>('button, select')?.focus();
+    (pop.querySelector<HTMLElement>('input[type=range]') ?? pop.querySelector<HTMLElement>('button, select'))?.focus();
   }
   /** The eight blocks. A click puts one in the middle, and a drag puts it where it is let go. */
   blocks(): void {
@@ -192,7 +195,7 @@ export class Chrome {
     });
   }
   panel(x: number, y: number, closed: () => void, ...children: Child[]): void {
-    this.show(el('div', { className: 'lp-pop lp-jack' }, ...children), x, y);
+    this.show(el('div', { className: 'lp-pop lp-jack' }, ...children), x, y, 34);
     this.closed = closed;
   }
   /** Lets a name be typed where it stands. Without a name it goes back to the `usual` one, if there is one. */

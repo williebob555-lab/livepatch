@@ -223,8 +223,8 @@ export function carryOver(m: Mirror, ids: Set<string>, to: string | null, at: (i
       air.push({ channel, jack: a, way: 'sends' });
     }
     if (gets === undefined) {
-      const { amount, lowest, highest } = c;
-      edits.push({ edit: 'addCable', id: newId('w'), cable: { from: loose, to: c.to, wireless: channel, ...(amount !== undefined ? { amount } : {}), ...(lowest !== undefined ? { lowest } : {}), ...(highest !== undefined ? { highest } : {}) } });
+      const { amount, lowest, highest, only } = c;
+      edits.push({ edit: 'addCable', id: newId('w'), cable: { from: loose, to: c.to, wireless: channel, ...(amount !== undefined ? { amount } : {}), ...(lowest !== undefined ? { lowest } : {}), ...(highest !== undefined ? { highest } : {}), ...(only ? { only } : {}) } });
       air.push({ channel, jack: b, way: 'gets' });
     }
   }

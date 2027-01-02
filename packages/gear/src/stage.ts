@@ -692,6 +692,10 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
     shell.translate(0, -0.7, -(w - 1.4) / 2);
     shell.rotateY(-Math.PI / 2);
     still.add(solid(shell, skin, w / 2, 0, h / 2), ...footing(w, h, skin));
+  } else if (g.form === 'tray') {
+    // A drawer: its back edge goes in under the gear that it belongs to, or ends there when it lies above all else.
+    const back = g.round === 0 ? 0 : 6;
+    still.add(solid(shapes.slab(w - 3, h + back, 5, 2.2, 0.8), skin, w / 2, top - 5, (h - back) / 2), solid(shapes.slab(w - 6, h + back - 2, top - 6, 1.6, 0.4), m.dark, w / 2, 1.4, (h - back) / 2));
   } else if (g.form === 'module') {
     // A thin panel over the case that holds it, screwed to a metal rail at each end. A row of them looks like a rack.
     still.add(solid(shapes.slab(w - 0.2, h - 1.2, top - 9.4, 0.6, 0.3), m.dark, w / 2, 1.4, h / 2), solid(shapes.slab(w - 0.7, h - 0.7, 2.6, 0.5, 0.45), skin, w / 2, top - 2.6, h / 2));

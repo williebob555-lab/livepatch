@@ -4,10 +4,13 @@ import type { Core } from '@livepatch/protocol';
 import { Customize } from './customize.ts';
 import { Dock, type Panel } from './dock.ts';
 import { Library, takeDrops } from './library.ts';
+import { mixerButton, openApart } from './mixer-window.ts';
 import { iconButton } from './parts.ts';
 import { Pins } from './pins.ts';
 import { SettingsPanel, watchUpdate } from './settings.ts';
 import { dress } from './style.ts';
+
+export { openMixer } from './mixer-window.ts';
 
 export interface LivePatch {
   readonly bench: Bench;
@@ -22,7 +25,7 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
   const middle = el('div', { className: 'pn-host' });
   const centre = el('div', { className: 'pn-centre' }, middle);
   const tabs = el('div', { className: 'pn-places' });
-  const bench = openBench(middle, core, { tabs, open: (id) => dock.show(id), pin: (id) => pins.toggle(id), isPinned: (id) => pins.has(id) });
+  const bench = openBench(middle, core, { tabs, open: (id) => dock.show(id), pin: (id) => pins.toggle(id), isPinned: (id) => pins.has(id), apart: openApart });
   const pins = new Pins(bench);
   centre.append(pins.element);
   takeDrops(centre, bench);
@@ -48,11 +51,12 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
   });
   const update = el('button', { type: 'button', className: 'pn-button pn-update', textContent: 'Update ready', hidden: true });
   update.onclick = () => dock.show('settings');
+  const apart = mixerButton(bench);
   const stopUpdate = watchUpdate(({ state }) => (update.hidden = state !== 'ready'));
   const bar = el('header', { className: 'pn-bar' },
     el('div', {}, el('span', { className: 'pn-brand', textContent: 'LivePatch' }), iconButton('undo', 'Undo (Ctrl+Z)', () => step(true)), iconButton('redo', 'Redo (Ctrl+Shift+Z)', () => step(false)), iconButton('all', 'Show all (F)', () => bench.fit()), tilt),
     status,
-    el('div', {}, update, ...toggles.map(({ button }) => button)),
+    el('div', {}, update, apart.element, ...toggles.map(({ button }) => button)),
   );
   const area = el('main', { className: 'pn-panels' });
   const root = el('div', { className: 'pn-frame' }, tabs, bar, area);
@@ -93,6 +97,7 @@ export function openLivePatch(host: HTMLElement, core: Core): LivePatch {
   };
   const stop = bench.on((what) => {
     if (what === 'status' || what === 'patch') tell();
+    if (what === 'patch') apart.tell();
     if (what === 'tilt') tilt.ariaPressed = String(bench.tilted);
   });
   return {
