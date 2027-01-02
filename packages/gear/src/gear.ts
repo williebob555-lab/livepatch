@@ -58,7 +58,7 @@ export interface Socket {
   wide?: number;
   /** For a network cable, which carries many channels at once. */
   net?: boolean;
-  /** What goes through it. Without this it has no collar, and its arrow no tag. */
+  /** What goes through it. Without this it has no nut, and its arrow no eye. */
   carries?: Carries;
   /** For a MIDI cable. */
   midi?: boolean;

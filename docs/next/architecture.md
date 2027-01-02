@@ -777,9 +777,10 @@ matters to people only, so `packages/bench/src/signals.ts` works it out from the
 clock or a pitch needs an id that these patterns know (`gate`, `trigger`, `reset`, `clock`, `pitch` and so on), or a line
 in `ONLY`; otherwise it shows as plain CV. Ports that take a pitch are titled "1V/Oct".
 
-- Colors and shapes are in `packages/gear/src/signals.ts`: round for what changes steadily, square for what is only on or
-  off. A jack in a face has a collar, one in a side a small tag, and cables that don't carry sound have sleeves. The cable
-  itself keeps the color of the block it comes from.
+- Colors and shapes are in `packages/gear/src/signals.ts`. A jack in a face has an anodized nut: round for what changes
+  steadily, with six sides for what is only on or off, plain steel for sound. A jack in a side has an arrow in that color
+  in a small dark eye. Cables only have their usual chevrons, which brighten with the signal. Flat collars, and sleeves
+  around cables, were tried first and looked stuck on.
 - The levels frame has two more numbers for each cable at its end when `LevelsLayout.swings` is set: the lowest and the
   highest value since the frame before, NaN while nothing sounds. For MIDI the highest is 1 if there was a message.
 - Each cable has a texel in `Paint.glow`, so lights change without building the cables again. Nested floors have a `Paint`

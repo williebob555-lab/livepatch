@@ -1,5 +1,5 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
-import { DEPTH, dress, faceArea, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, UPRIGHT, COLLAR, isSquare, SIGNAL, TAG, Page, Paint, seatOf, Stage, standing as standsOn, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
+import { DEPTH, dress, faceArea, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, UPRIGHT, EYE, NUT, SIGNAL, Page, Paint, seatOf, Stage, standing as standsOn, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
 import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Jack, type Loose, type Source, type Target } from '@livepatch/protocol';
 import { BODIES, bodyOf, type Body } from './bodies.ts';
 import { Calm } from './calm.ts';
@@ -1046,7 +1046,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const over = hangs(wire);
         // It goes into a Y on it, and comes out again behind that.
         const gaps = forks.get(id)?.map((at): [number, number] => [at, (TEE.body - 4) * (over ? TEE.thin : 1)]) ?? [];
-        for (const path of without(hung(shapeOf(id), id, wire), gaps)) (lit(id) ? front : over ? above : rest).push({ path, color: tone(wire), front: lit(id), thin: over, net: isNet(wire), carries: kindOf(wire), slot: slots.get(id) ?? 0 });
+        for (const path of without(hung(shapeOf(id), id, wire), gaps)) (lit(id) ? front : over ? above : rest).push({ path, color: tone(wire), front: lit(id), thin: over, net: isNet(wire), slot: slots.get(id) ?? 0 });
       }
       paint.cables('cables', rest);
       paint.cables('over', above);
@@ -1460,7 +1460,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const raised = up(p, c.x, c.y);
       for (const q of ghost(c, span, count < 0 ? null : now, color, view.scale)) fresh.push({ ...q, x: p.x + q.x, y: p.y + q.y - raised });
     }
-    // How much goes through each cable: on the sleeves and chevrons of it, and on the collars of its jacks.
+    // How much goes through each cable: on its chevrons, and around its jacks.
     const light = lights.get(paint);
     const bright = new Uint8Array(light?.slots.size ?? 0);
     const jacks = new Map<string, number>();
@@ -1490,16 +1490,16 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
       const kind = q?.socket.carries;
       if (!q || !kind || !level || q.socket.tab || q.socket.free || q.piece.form === 'unit') continue;
       const { piece: p, socket: s } = q;
-      const back = s.front ? 0 : 15 + (s.neck ?? 0);
+      const back = s.front ? 0 : EYE.in + (s.neck ?? 0);
       const [x, y] = [s.x - s.dx * back, s.y - s.dy * back];
       if (covered(p, p.x + x, p.y + y)) continue;
-      const half = s.front ? (isSquare(kind) ? COLLAR.edge - 0.6 : COLLAR.edge) : TAG;
-      const color = SIGNAL[kind].map((v) => v + (1 - v) * 0.25) as [number, number, number];
+      const color = SIGNAL[kind].map((v) => v + (1 - v) * 0.35) as [number, number, number];
       const [raised, lies] = [up(p, x, y), high(p, x, y)];
-      const ring = (r: number, line: number, alpha: number) => fresh.push({ kind: 'ring', x: p.x + x - r, y: p.y + y - r - raised, w: 2 * r, h: 2 * r, r: isSquare(kind) ? Math.max(2, r * 0.28) : r, line, color, alpha: alpha * level, high: lies });
-      // The heads of several plugs in one jack cover its collar.
-      if (s.front && !sharing(jack)) ring((half + COLLAR.hole) / 2, (half - COLLAR.hole) / 2, 0.95);
-      for (const [r, line, alpha] of s.front ? [[1.2, 1, 0.6], [2.8, 1, 0.26], [4.4, 1, 0.1]] as const : [[0.4, 0.9, 0.9], [2, 0.8, 0.35]] as const) ring(half + r, line, alpha);
+      const light = (kind: 'ring' | 'glow', r: number, line: number, alpha: number) => fresh.push({ kind, x: p.x + x - r, y: p.y + y - r - raised, w: 2 * r, h: 2 * r, r, line, color, alpha: alpha * level, high: lies });
+      // It shines from between the jack and its nut, or from the rim of the eye beside a jack in the side.
+      const r = s.front ? NUT.edge - 1.5 : EYE.r;
+      light('ring', r, 0.9, 0.9);
+      light('glow', r, s.front ? 2 : 1.6, 0.45);
     }
     for (const key of shown.keys()) if (!live.has(key)) shown.delete(key);
     // When the sound has stopped, the lamps still fall, and held ones go out.

@@ -4,7 +4,6 @@ import { ShapeUtils, Vector2 } from 'three';
 import { JACK, lift } from './gear.ts';
 import type { Line } from './outline.ts';
 import { MM, type Rgb } from './looks.ts';
-import { CARRIED, SIGNAL, type Carries } from './signals.ts';
 import { program, SIGHT, type Sight, type View } from './stage.ts';
 
 export type Path = [number, number][];
@@ -17,13 +16,12 @@ export interface CableShape {
   thin?: boolean;
   /** A network cable: thicker, with a light stripe along each side. */
   net?: boolean;
-  /** What goes through it. All but sound has sleeves in the color of that. */
-  carries?: Carries;
   /** Where `Paint.glow` has how much goes through it now. */
   slot?: number;
 }
 export interface Mark {
-  kind: 'ring' | 'bar';
+  /** A glow is light around a ring, which fades over `line` to both sides. */
+  kind: 'ring' | 'bar' | 'glow';
   x: number;
   y: number;
   w: number;
@@ -65,31 +63,26 @@ const VIEW = `uniform vec4 view; uniform vec2 size;
 vec4 put(vec2 p){ vec2 q = (p - view.xy) * view.z / size * 2. - 1.; return vec4(q.x, -q.y, 0., 1.); }`;
 const MARK_V = `layout(location=0) in vec2 corner; layout(location=1) in vec4 box; layout(location=2) in vec4 form; layout(location=3) in vec4 color;
 ${VIEW} out vec2 at; flat out vec4 B, F, C; flat out float px;
-void main(){ vec2 h = box.zw * .5 + 3.; at = (corner * 2. - 1.) * h; B = box; F = form; C = color; px = 1. / view.z; float s = sin(form.w), c = cos(form.w); gl_Position = put(box.xy + box.zw * .5 + mat2(c, s, -s, c) * at); }`;
+void main(){ vec2 h = box.zw * .5 + 3. + max(0., -2.5 * form.z); at = (corner * 2. - 1.) * h; B = box; F = form; C = color; px = 1. / view.z; float s = sin(form.w), c = cos(form.w); gl_Position = put(box.xy + box.zw * .5 + mat2(c, s, -s, c) * at); }`;
 const MARK_F = `in vec2 at; flat in vec4 B, F, C; flat in float px; out vec4 o; ${SIGHT}
-void main(){ if (behind(abs(F.x) - 1.)) discard; vec2 q = abs(at) - B.zw * .5 + F.y; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - F.y; if (F.x > 0.) d = abs(d) - max(F.z, px * .8);
+void main(){ if (behind(abs(F.x) - 1.)) discard; vec2 q = abs(at) - B.zw * .5 + F.y; float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - F.y; if (F.z < 0.) { float a = exp(-d * d / (F.z * F.z)) * C.a; o = vec4(C.rgb * a, a); return; } if (F.x > 0.) d = abs(d) - max(F.z, px * .8);
   float a = clamp(.5 - d / px, 0., 1.) * C.a; o = vec4(C.rgb * a, a); }`;
 const CABLE_V = `layout(location=0) in vec4 pos; layout(location=1) in vec4 tone; layout(location=2) in vec4 more;
 ${VIEW} uniform vec2 shift; uniform float grow; uniform sampler2D glow; out vec3 V; flat out vec4 T; out vec2 N; flat out float px, K, G;
 void main(){ K = more.w; int slot = int(tone.a) / 2; G = texelFetch(glow, ivec2(slot % 256, slot / 256), 0).r; float w = max(more.z, 1.7 / view.z) * grow; V = vec3(more.x, more.y, w); T = vec4(tone.rgb, mod(tone.a, 2.)); N = pos.zw; px = 1. / view.z; gl_Position = put(pos.xy + pos.zw * more.y * (w * .5 + px) + shift); }`;
 const CABLE_F = `in vec3 V; flat in vec4 T; in vec2 N; flat in float px, K, G; uniform float shade, high; out vec4 o; ${SIGHT}
 const vec3 L = normalize(vec3(-.46, -.62, .64));
-const vec3 SLEEVE[${CARRIED.length}] = vec3[](${CARRIED.map((c) => `vec3(${SIGNAL[c].map((v) => v.toFixed(3)).join(', ')})`).join(', ')});
 void main(){ if (behind(high)) discard; float r = V.z * .5, d = abs(V.y) * (r + px);
   if (shade > 0.) { float a = (1. - smoothstep(r * .15, r + px, d)) * shade; o = vec4(0., 0., 0., a); return; }
   float y = clamp(V.y * (r + px) / r, -1., 1.); vec3 n = vec3(normalize(N) * y, sqrt(max(1. - y * y, 0.)));
   // Two chevrons every so often, printed on the jacket in the way the sound goes: white, or dark on a pale cable.
   float every = 96., m = mod(V.x, every) - every * .5, k = abs(y) * r * 1.15, chevron = min(abs(m + k), abs(m + 6.4 + k)) - 1.4;
   vec3 ink = dot(T.rgb, vec3(.3, .6, .1)) > .8 ? vec3(.2, .22, .25) : vec3(1.);
-  vec3 b = T.rgb, lit = vec3(0.);
-  // What is no sound has the chevrons on a sleeve, in the color of its jacks.
-  if (K > 2.5) { vec3 tone = SLEEVE[int(K + .5) - 2]; float far = abs(m + 3.2 + .4 * r) - 5.5 - .6 * r, sleeve = clamp(.5 - far / px, 0., 1.);
-    b = mix(b, vec3(.05, .06, .07), clamp(.5 - (far - 1.4) / px, 0., 1.)); b = mix(b, tone * (.62 + .38 * G), sleeve); lit = tone * sleeve * G * .3; ink = vec3(.05, .06, .07); }
   // They are bright while something goes through.
-  b = mix(b, ink, (K > 2.5 ? .92 : mix(.5, 1., G)) * step(abs(y), .72) * clamp(.5 - chevron / px, 0., 1.));
+  vec3 b = mix(T.rgb, ink, mix(.62, 1., G) * step(abs(y), .72) * clamp(.5 - chevron / px, 0., 1.));
   // A network cable has a light stripe along each side, so that it can be told from the others from afar.
-  if (abs(K - 1.) < .5) b = mix(b, ink, .85 * clamp(.5 - (abs(abs(y) - .8) * r - 1.1) / px, 0., 1.));
-  float s = pow(max(dot(n, normalize(L + vec3(0, 0, 1))), 0.), 30.); vec3 c = b * (.32 + .8 * max(dot(n, L), 0.) + T.a * .14) + .32 * s + lit;
+  if (K > .5) b = mix(b, ink, .85 * clamp(.5 - (abs(abs(y) - .8) * r - 1.1) / px, 0., 1.));
+  float s = pow(max(dot(n, normalize(L + vec3(0, 0, 1))), 0.), 30.); vec3 c = b * (.32 + .8 * max(dot(n, L), 0.) + T.a * .14) + .32 * s;
   float a = clamp(.5 + (r - d) / px, 0., 1.); o = vec4(c * a, a); }`;
 /** What cables pass behind: only the depth of it is drawn. */
 const HIDE_V = `layout(location=0) in vec4 pos;
@@ -270,8 +263,8 @@ export class Paint {
     // anything moves, so it is written straight into place.
     const data = new Float32Array(list.reduce((n, { path }) => n + Math.max(0, path.length - 1), 0) * 6 * 12);
     let k = 0;
-    for (const { path, color, front, thin, net, carries = 'audio', slot = 0 } of list) {
-      const kind = net ? 1 : 2 + CARRIED.indexOf(carries);
+    for (const { path, color, front, thin, net, slot = 0 } of list) {
+      const kind = net ? 1 : 0;
       const wide = net ? NET_WIDTH : thin ? THIN_CABLE : CABLE_WIDTH;
       const corner = (x: number, y: number, nx: number, ny: number, far: number, side: number) => {
         data[k] = x;
@@ -312,7 +305,7 @@ export class Paint {
   }
   marks(name: 'screens' | 'levels' | 'marks', list: Mark[]): void {
     const data: number[] = [];
-    for (const m of list) data.push(m.x, m.y, m.w, m.h, (1 + (m.high ?? SKY)) * (m.kind === 'ring' ? 1 : -1), m.r ?? 0, m.line ?? 1, m.turn ?? 0, ...m.color, m.alpha ?? 1);
+    for (const m of list) data.push(m.x, m.y, m.w, m.h, (1 + (m.high ?? SKY)) * (m.kind === 'bar' ? -1 : 1), m.r ?? 0, (m.line ?? 1) * (m.kind === 'glow' ? -1 : 1), m.turn ?? 0, ...m.color, m.alpha ?? 1);
     this.fill(name, data, 3, true);
   }
   /** `live` is for lettering that changes with the sound, so that the rest stays as it is. */
