@@ -4,6 +4,7 @@ import { ShapeUtils, Vector2 } from 'three';
 import { JACK, lift } from './gear.ts';
 import type { Line } from './outline.ts';
 import { MM, type Rgb } from './looks.ts';
+import { Shows, type Show } from './shows.ts';
 import { program, SIGHT, type Sight, type View } from './stage.ts';
 
 export type Path = [number, number][];
@@ -178,6 +179,7 @@ export class Paint {
   private readonly programs: Record<'mark' | 'cable' | 'text' | 'hide', { program: WebGLProgram; at: Map<string, WebGLUniformLocation> }>;
   private readonly corners: WebGLBuffer;
   private readonly letters: Letters;
+  private readonly moving: Shows;
   /** What was written last. When the letters no longer fit they are all drawn anew, elsewhere, and then the other list has to be written again. */
   private readonly written = new Map<'words' | 'live', [Text[], number]>();
 
@@ -196,6 +198,7 @@ export class Paint {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
     this.letters = new Letters(gl);
+    this.moving = new Shows(gl);
   }
 
   private fill(name: List, data: number[] | Float32Array, fields: number, corner: boolean): void {
@@ -281,6 +284,10 @@ export class Paint {
     const data: number[] = [];
     for (const m of list) data.push(m.x, m.y, m.w, m.h, (1 + (m.high ?? SKY)) * (m.kind === 'ring' ? 1 : -1), m.r ?? 0, m.line ?? 1, m.turn ?? 0, ...m.color, m.alpha ?? 1);
     this.fill(name, data, 3, true);
+  }
+  /** Pictures that move with the sound. They lie below the levels and all lettering. */
+  shows(list: Show[]): void {
+    this.moving.set(list);
   }
   /** `live` is for lettering that changes with the sound, so that the rest stays as it is. */
   words(list: Text[], ratio: number, name: 'words' | 'live' = 'words'): void {
@@ -374,6 +381,7 @@ export class Paint {
       gl.drawArrays(gl.TRIANGLES, 0, list.count);
     };
     boxes('screens', 'mark');
+    this.moving.draw(view, w, h, ratio, sight);
     boxes('levels', 'mark');
     boxes('words', 'text');
     boxes('live', 'text');

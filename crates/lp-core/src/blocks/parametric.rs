@@ -4,6 +4,7 @@
 //! While somebody looks it also measures what comes out, for the picture behind the curve, and also where CV has the bands.
 
 use super::eq::Shape;
+use super::spectrum::{Fourier, SILENCE};
 use super::{amplitude, both, is_on, linear, log, pedal, switch};
 use crate::kinds::KindOf;
 use lp_graph::{AtomicF32, CHUNK, Effect, Io, Processor, Value, Values};
@@ -64,8 +65,6 @@ const WHOLE: usize = OUTPUT + 1;
 const COLUMNS: usize = 96;
 /// How often in a second the sound is measured.
 const LOOKS: f32 = 24.0;
-/// Nothing was measured, in decibels.
-const SILENCE: f32 = -120.0;
 /// Whether it works right now, for each band its type or -1, frequency, gain, Q and slope, and then the columns in decibels.
 const TOLD: usize = 1 + BANDS * 5 + COLUMNS;
 
@@ -120,7 +119,7 @@ impl Effect for Eight {
                 memory: vec![[[0.0; 2]; SLOPES]; inputs[0]],
             }),
             told: [[0.0; 5]; BANDS],
-            spectrum: Spectrum::new(rate),
+            spectrum: Fourier::new(rate, COLUMNS, LOOKS),
             watched: Cell::new(0),
             worked: Cell::new(false),
         })
@@ -183,7 +182,7 @@ struct Equalizer {
     rate: f64,
     bands: [Band; BANDS],
     told: [[f32; 5]; BANDS],
-    spectrum: Spectrum,
+    spectrum: Fourier,
     /// For how many more chunks somebody looks. While there is a picture to make it also works when it changes nothing.
     watched: Cell<u32>,
     worked: Cell<bool>,
@@ -312,108 +311,5 @@ impl Processor for Equalizer {
             band.share = 0.0;
         }
         self.spectrum.forget();
-    }
-}
-
-/// How loud each part of the sound is, by a Fourier transform. That is too much for one chunk, so each does one step of it.
-struct Spectrum {
-    rate: f32,
-    heard: Vec<f32>,
-    at: usize,
-    window: Vec<f32>,
-    /// Cosine and sine of each part of a half turn.
-    turns: Vec<(f32, f32)>,
-    parts: Vec<(f32, f32)>,
-    /// How many samples until it measures again, and the next step while it does.
-    rests: usize,
-    step: Option<usize>,
-    columns: [f32; COLUMNS],
-}
-
-impl Spectrum {
-    fn new(rate: f32) -> Self {
-        // About a twelfth of a second, in which the bass is still to be told apart.
-        let size = ((rate / 12.0) as usize).next_power_of_two().clamp(1024, 16_384);
-        let turn = |i: usize, parts: usize| i as f32 * std::f32::consts::TAU / parts as f32;
-        Self {
-            rate,
-            heard: super::memory(size, 0.0),
-            at: 0,
-            window: (0..size).map(|i| 0.5 - 0.5 * turn(i, size).cos()).collect(),
-            turns: (0..size / 2).map(|i| (turn(i, size).cos(), -turn(i, size).sin())).collect(),
-            parts: super::memory(size, (0.0, 0.0)),
-            rests: 0,
-            step: None,
-            columns: [SILENCE; COLUMNS],
-        }
-    }
-
-    fn hear(&mut self, sample: f32) {
-        self.heard[self.at] = if sample.is_finite() { sample } else { 0.0 };
-        self.at = (self.at + 1) % self.heard.len();
-    }
-
-    fn work(&mut self, frames: usize) {
-        self.rests = self.rests.saturating_sub(frames);
-        let size = self.heard.len();
-        let steps = size.trailing_zeros() as usize;
-        match self.step {
-            None if self.rests == 0 => {
-                self.rests = (self.rate / LOOKS) as usize;
-                // In the order that the steps want them: by their number, read from behind.
-                for (i, window) in self.window.iter().enumerate() {
-                    self.parts[i.reverse_bits() >> (usize::BITS as usize - steps)] = (self.heard[(self.at + i) % size] * window, 0.0);
-                }
-                self.step = Some(0);
-            }
-            None => {}
-            Some(step) if step < steps => {
-                let half = 1 << step;
-                for group in self.parts.chunks_exact_mut(2 * half) {
-                    let (low, high) = group.split_at_mut(half);
-                    for ((a, b), (cos, sin)) in low.iter_mut().zip(high).zip(self.turns.iter().step_by(size / 2 / half)) {
-                        let c = (b.0 * cos - b.1 * sin, b.0 * sin + b.1 * cos);
-                        *b = (a.0 - c.0, a.1 - c.1);
-                        *a = (a.0 + c.0, a.1 + c.1);
-                    }
-                }
-                self.step = Some(step + 1);
-            }
-            Some(_) => {
-                self.read();
-                self.step = None;
-            }
-        }
-    }
-
-    fn read(&mut self) {
-        let size = self.parts.len();
-        // A sine of 1 is 0 dB.
-        let power = |i: usize| {
-            let (a, b) = self.parts[i.min(size / 2 - 1)];
-            (a * a + b * b) * (4.0 / size as f32).powi(2)
-        };
-        let (low, ratio) = (FREQUENCIES.0 as f32, (FREQUENCIES.1 / FREQUENCIES.0) as f32);
-        let place = |column: f32| low * ratio.powf(column / COLUMNS as f32) * size as f32 / self.rate;
-        for (i, column) in self.columns.iter_mut().enumerate() {
-            let (from, to) = (place(i as f32), place(i as f32 + 1.0));
-            let (first, last) = (from.ceil() as usize, to.floor() as usize);
-            let most = if first <= last {
-                // With its neighbours, or a part with a single one would jump about.
-                (first.saturating_sub(1)..=last + 1).map(power).fold(0.0, f32::max)
-            } else {
-                // Narrower than what can be told apart: between its neighbours.
-                let middle = (from + to) / 2.0;
-                let part = middle.fract();
-                power(middle as usize) * (1.0 - part) + power(middle as usize + 1) * part
-            };
-            *column = (10.0 * most.max(1e-12).log10()).max(SILENCE);
-        }
-    }
-
-    fn forget(&mut self) {
-        self.heard.fill(0.0);
-        self.columns.fill(SILENCE);
-        (self.rests, self.step) = (0, None);
     }
 }

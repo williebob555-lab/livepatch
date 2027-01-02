@@ -56,6 +56,11 @@ pub mod plaits;
 mod models;
 pub mod ripples;
 pub mod sto;
+pub mod scope;
+pub mod spectrum;
+pub mod stereo;
+pub mod visualizer;
+mod views;
 
 use crate::kinds::KindOf;
 use lp_graph::{Effect, Processor, Value};
@@ -106,6 +111,10 @@ pub fn all() -> Vec<Box<dyn KindOf>> {
         Box::new(vowel::Vowel),
         Box::new(shifter::Shifter),
         Box::new(comb::Comb),
+        Box::new(scope::Scope),
+        Box::new(spectrum::Spectrum),
+        Box::new(stereo::Stereo),
+        Box::new(visualizer::Visualizer),
         Box::new(tuner::Tuner),
         Box::new(tracker::Tracker),
         Box::new(beat::Beat),

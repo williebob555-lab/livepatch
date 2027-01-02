@@ -1,6 +1,6 @@
 # The new LivePatch: architecture
 
-_Last verified: 2027-01-01._
+_Last verified: 2027-01-02._
 
 LivePatch is being rebuilt as a native part of the Linux audio system. This file
 fixes the structure and the boundaries, so that the parts can be built side by
@@ -621,6 +621,27 @@ looks in `packages/bench/src/tuner.ts`, tested by `packages/bench/tests/tuner.js
   was heard as 50.
 - Recordings of 71 single notes, and of phrases, in the middle: electric guitar 16 ms, bass 20 ms, acoustic guitar 36 ms. On the
   acoustic about one note in eight is first heard as another for 15 to 70 ms, because its body sounds before the string does.
+
+## Blocks that only show something
+
+Scope, Spectrum, Stereo View and Visualizer (`blocks/scope.rs`, `spectrum.rs`, `stereo.rs`, `visualizer.rs`, drawn by
+`packages/bench/src/views.ts`). Sound goes through them unchanged.
+
+- **They cost nothing unseen.** `views.rs` has `Watch`: each read of the trace lets the block measure for half a second more.
+  Otherwise it is neutral, and the graph skips it. So there is no measuring without a window.
+- **Measured in the core, drawn in the window.** The trace has the settings with their CV first, then readings, then the
+  picture. The order is at the top of each file, and `views.ts` reads the same. `spectrum.rs` has the `Fourier` that the
+  Parametric EQ uses too. A low column is narrower than what can be told apart, so it is read between two parts. Taking the
+  loudest neighbour instead put a 55 Hz tone three columns too high.
+- **The Scope** starts each picture where A rises through the trigger, between two samples, so a wave stands still. From
+  0.1 s on it moves through instead. It tells no frequency while the waves differ in length, as in a note that glides.
+- **The Visualizer** hears loudness relative to the loudest of the last seconds, so quiet music moves as much as loud music.
+- **Scenes are painted by the graphics card** (`packages/gear/src/shows.ts`): one shader for all, built when the first one is
+  seen. `Scene.show` asks for one. It lies above the screens and below the marks, and what hangs above it is left out.
+- **`Scene.lively`** draws with every picture of the window instead of 30 times in a second. It has to end in silence, and a
+  place outside the view doesn't count. `tests/views.js` checks that each scene comes to rest.
+- What a screen remembers belongs to its kind too. Two workspaces can have different blocks of the same name, and the past of
+  one broke the picture of the other.
 
 ## Modules of a synthesizer
 

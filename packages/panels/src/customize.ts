@@ -124,7 +124,8 @@ function start(root: HTMLElement, bench: Bench): { laid(): void; close(): void }
       });
     });
     paint.marks('screens', p?.drawn ?? []);
-    const screen = p ? still(p, false) : { marks: [], words: [] };
+    const screen = p ? still(p, false) : { marks: [], words: [], shows: [] };
+    paint.shows(screen.shows);
     paint.marks('levels', [...dark, ...screen.marks]);
     paint.words([...(p?.words ?? []), ...screen.words].map((t) => ({ ...t, px: t.size * view.scale })), ratio);
     stage.draw(view, w, h, ratio);
