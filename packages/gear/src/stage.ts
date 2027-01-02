@@ -366,7 +366,7 @@ export class Stage {
       }
       for (const s of g.sockets) if (s.tab) this.controls.tab.add({ x: (g.x + s.x) * MM, y: up, z: (g.y + s.y - 3) * MM });
       for (const s of g.sockets) if (s.front) (s.midi ? this.midi.mini : this.controls.mini).add({ ...at(s.x, s.y), size: MINI });
-      else (s.net ? this.net.socket : s.midi ? this.midi.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
+      else (s.net || (s.wide ?? 0) > 2 ? this.net.socket : s.midi ? this.midi.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
     }
     for (const [key, one] of this.bodies) {
       if (one.used) one.end();

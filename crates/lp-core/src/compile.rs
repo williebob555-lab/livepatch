@@ -4,13 +4,18 @@ use crate::document::{find_param, path};
 use crate::blocks::{clock::CLOCK, display::DISPLAY, keypad::KEYPAD, logic::LOGIC, midi_out::MIDI_OUT, sampler::SAMPLER, sequencer::SEQUENCER};
 use crate::names::Names;
 use crate::samples::Held;
+use crate::blocks::panner::{PANNER, Plan};
 use crate::blocks::roll::Paper;
+use crate::blocks::speakers::SPEAKERS;
 use crate::kinds::{APP_IN, APP_OUT, GROUP, HARDWARE_IN, HARDWARE_OUT, Kinds, group_jack};
 use crate::midi::{APPS, APPS_PORT, NOBODY, KEYBOARD, KEYBOARD_PORTS, MIDI_IN, MIDI_JACK, keyboard_of, port_of};
 use lp_graph::{Edge, Effect, End, Io, Node, Processor, Sway, Values, What, Wiring};
 use lp_protocol::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+
+/// A channel that leads nowhere, for one of a cable that is not plugged in on the device.
+pub const NOWHERE: usize = usize::MAX;
 
 /// Channels that a block shares with the world outside of the patch.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,12 +60,12 @@ impl Default for Effects {
 
 impl Effects {
     /// What the sampler with this id has in it.
-    pub fn held(&self, id: &str, block: &Block) -> Option<&Held> {
-        self.used.get(&main_node(id, block))?.holds()?.downcast_ref()
+    pub fn held(&self, patch: &Patch, id: &str, block: &Block) -> Option<&Held> {
+        self.used.get(&main_node(patch, id, block))?.holds()?.downcast_ref()
     }
     /// The same for a Piano Roll.
-    pub fn paper(&self, id: &str, block: &Block) -> Option<&Paper> {
-        self.used.get(&main_node(id, block))?.holds()?.downcast_ref()
+    pub fn paper(&self, patch: &Patch, id: &str, block: &Block) -> Option<&Paper> {
+        self.used.get(&main_node(patch, id, block))?.holds()?.downcast_ref()
     }
 }
 
@@ -125,7 +130,7 @@ pub fn compile(
         }
         if let Some((_, signal)) = group_jack(&block.kind) {
             let through = if signal == Signal::Midi { &effects.through_midi } else { &through };
-            let node = main_node(id, block);
+            let node = main_node(patch, id, block);
             wiring.nodes.insert(node.clone(), Node { what: What::Effect(through.clone()), params: vec![] });
             nodes_of.insert(id, node);
             continue;
@@ -135,7 +140,7 @@ pub fn compile(
             in_use.insert(node.to_string());
             effects.used.entry(node.to_string()).or_insert_with(new).clone()
         };
-        let main = main_node(id, block);
+        let main = main_node(patch, id, block);
         let entry = code.entry();
         nodes_of.insert(id, main.clone());
         shows |= code.shows();
@@ -207,7 +212,7 @@ pub fn compile(
         }
         let params = main_params(kind, block, entry.as_deref());
         let params = params.iter().map(|(text, spec)| travel(block, text, spec)).collect();
-        let what = What::Effect(effect(&main, &|| code.effect(&block.strips, &block.mixes)));
+        let what = What::Effect(effect(&main, &|| code.effect(&block.strips, speakers_for(patch, id, block))));
         wiring.nodes.insert(main, Node { what, params });
     }
     // Each wireless channel with a sender and a receiver is a node: all of the
@@ -253,6 +258,7 @@ pub fn compile(
         wiring.edges.insert(cable_edge(id), Edge { from, to, may_lag: true });
     }
     effects.used.retain(|key, _| in_use.contains(key));
+    follow_rooms(patch, kinds, effects);
     let awake = awake(&wiring, &endpoints, &sources) || wiring.edges.values().any(|edge| notes.contains(edge.to.node()));
     let direct = direct(patch, &wiring, &endpoints);
     Compiled { wiring, endpoints, titles, direct, keyboards, awake, shows }
@@ -369,7 +375,7 @@ pub fn readings(patch: &Patch, kinds: &Kinds) -> Vec<(Reading, String)> {
     let mut all = Vec::new();
     for (id, block) in &patch.blocks {
         if kinds.get(&block.kind).is_some_and(|k| k.as_module || SAYS.contains(&k.id.as_str())) {
-            all.push((Reading { block: id.clone(), path: String::new() }, main_node(id, block)));
+            all.push((Reading { block: id.clone(), path: String::new() }, main_node(patch, id, block)));
         }
         for strip in &block.strips {
             for module in &block.modules {
@@ -383,8 +389,8 @@ pub fn readings(patch: &Patch, kinds: &Kinds) -> Vec<(Reading, String)> {
 
 /// Every block that has a picture of what it holds, with its node.
 pub fn traces(patch: &Patch, kinds: &Kinds) -> Vec<(Trace, String)> {
-    let of = |block: &Block| kinds.effect(&block.kind).map_or(0, |code| code.effect(&block.strips, &block.mixes).trace());
-    let all = patch.blocks.iter().map(|(id, block)| (Trace { block: id.clone(), count: of(block) as u32 }, main_node(id, block)));
+    let of = |id: &str, block: &Block| kinds.effect(&block.kind).map_or(0, |code| code.effect(&block.strips, speakers_for(patch, id, block)).trace());
+    let all = patch.blocks.iter().map(|(id, block)| (Trace { block: id.clone(), count: of(id, block) as u32 }, main_node(patch, id, block)));
     all.filter(|(trace, _)| trace.count > 0).collect()
 }
 
@@ -404,11 +410,16 @@ fn module_node(id: &str, strip: &str, module: &Module) -> String {
 /// order, it is another node with parameters of its own, and the graph fades
 /// between the two. A muted microphone then stays muted all the way. The same
 /// goes for the channels of a mix, and for where a strip goes in it.
-fn main_node(id: &str, block: &Block) -> String {
+fn main_node(patch: &Patch, id: &str, block: &Block) -> String {
     let kind = &block.kind;
     // With another keyboard it begins anew, so that no key of the one before stays down.
     if [MIDI_IN, CLOCK].contains(&kind.as_str()) {
         return format!("{id} {kind} {}", keyboard_of(block));
+    }
+    // With other speakers it has another number of channels.
+    if let Some((room, speakers)) = room_of(patch, id, block) {
+        let speakers: Vec<_> = speakers.mixes.iter().map(|m| m.id.as_str()).collect();
+        return format!("{id} {kind} {room} [{}]", speakers.join(" "));
     }
     if block.strips.is_empty() && block.mixes.is_empty() {
         return format!("{id} {kind}");
@@ -418,6 +429,42 @@ fn main_node(id: &str, block: &Block) -> String {
     let strips: Vec<_> = block.strips.iter().map(strip).collect();
     let mixes: Vec<_> = block.mixes.iter().map(mix).collect();
     format!("{id} {kind} [{}][{}]", strips.join(" "), mixes.join(" "))
+}
+
+/// The Speakers that a Panner plays on: those that its cable leads to, or else the first ones.
+pub fn room_of<'a>(patch: &'a Patch, id: &str, block: &Block) -> Option<(&'a BlockId, &'a Block)> {
+    if block.kind != PANNER {
+        return None;
+    }
+    let speakers = |id: &BlockId| patch.blocks.get_key_value(id).filter(|(_, block)| block.kind == SPEAKERS);
+    let mut out = patch.cables.values().filter(|c| c.from.jack().is_some_and(|jack| jack.block == id));
+    out.find_map(|c| speakers(&c.to.block()?.into())).or_else(|| patch.blocks.iter().find(|(_, block)| block.kind == SPEAKERS))
+}
+
+/// The mixes that the code of a block is for: its own, or the speakers that it plays on.
+fn speakers_for<'a>(patch: &'a Patch, id: &str, block: &'a Block) -> &'a [Mix] {
+    room_of(patch, id, block).map_or(&block.mixes, |(_, room)| &room.mixes)
+}
+
+/// Tells every Panner where its speakers are.
+pub fn follow_rooms(patch: &Patch, kinds: &Kinds, effects: &Effects) {
+    for (id, block) in patch.blocks.iter().filter(|(_, block)| block.kind == PANNER) {
+        let Some((_, room)) = room_of(patch, id, block) else { continue };
+        let plan = effects.used.get(&main_node(patch, id, block)).and_then(|effect| effect.holds()?.downcast_ref::<Plan>());
+        let Some(plan) = plan else { continue };
+        let value = |path: &str| {
+            let value = room.params.get(path).copied().or_else(|| find_param(kinds, room, path).map(|p| p.default));
+            value.unwrap_or_default() as f32
+        };
+        for (to, name) in plan.room.iter().zip(["width", "depth", "height", "ear"]) {
+            to.store(value(name));
+        }
+        for (to, mix) in plan.speakers.iter().zip(&room.mixes) {
+            for (to, name) in to.iter().zip(["x", "y", "z", "sub"]) {
+                to.store(value(&format!("mix.{}/{name}", mix.id)));
+            }
+        }
+    }
 }
 
 /// The path of every parameter of a block's main node, in the order of
@@ -456,7 +503,7 @@ pub fn param_place(patch: &Patch, kinds: &Kinds, id: &str, text: &str) -> Option
         return Some((strip_node(id, block, strip), index));
     }
     let index = main_params(kind, block, entry.as_deref()).iter().position(|(path, _)| path == text)?;
-    Some((main_node(id, block), index))
+    Some((main_node(patch, id, block), index))
 }
 
 /// How far a parameter is turned.
@@ -546,8 +593,12 @@ fn endpoint(block: &Block, own_name: Option<String>) -> Option<Endpoint> {
             Endpoint::Own { direction, name, channels: channels.clamp(1, 8) as usize }
         }
         None => {
-            let channels = list("channels");
-            if channels.is_empty() {
+            let places = config("channels").and_then(|v| v.as_array()).map(|list| {
+                let places = list.iter().filter_map(|v| v.as_u64()).map(|c| if c == 0 { NOWHERE } else { c as usize - 1 });
+                places.take(lp_graph::MAX_CHANNELS).collect::<Vec<_>>()
+            });
+            let channels = places.unwrap_or(vec![0, 1]);
+            if channels.iter().all(|c| *c == NOWHERE) {
                 return None;
             }
             let device = config("device").and_then(|v| v.as_str()).unwrap_or_default().into();

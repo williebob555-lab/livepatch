@@ -4,7 +4,7 @@ import { jackName, nextJack, unused } from './blocks.ts';
 import { channelsIn, oneMore } from './inputs.ts';
 import { el } from './chrome.ts';
 import { newId, type Mirror } from './core.ts';
-import { appChannelsOf, appOf, channelsOf, deviceOf, isHardware, KINDS, lookOf, unitOf, valueOf } from './gear.ts';
+import { appChannelsOf, appOf, channelsOf, deviceOf, isHardware, KINDS, lookOf, spelled, unitOf, valueOf } from './gear.ts';
 import { portName } from './ports.ts';
 
 export interface Settings {
@@ -37,7 +37,7 @@ export function blockSettings(m: Mirror, id: string, room: Room = () => [], jack
 /** What has the keyboard, in the window that this element is in: a panel can be in one of its own. */
 const focused = (element: Element) => element.ownerDocument.activeElement;
 /** The keyboard stays with what it was on, or goes to the nearest thing left. */
-function fill(element: Element, children: HTMLElement[]): void {
+export function fill(element: Element, children: HTMLElement[]): void {
   const all = () => [...element.querySelectorAll<HTMLElement>('button, select, input')].filter((e) => !(e as HTMLButtonElement).disabled);
   const old = all();
   const busy = focused(element);
@@ -49,7 +49,7 @@ function fill(element: Element, children: HTMLElement[]): void {
   (now.find((e) => name && e.ariaLabel === name) ?? now[Math.min(at, now.length - 1)])?.focus();
 }
 /** One line: a name to type, and a way to take it out. */
-function line(name: string, hint: string, called: string, rename: (name: string) => void, remove: (() => void) | null, ...more: HTMLElement[]): HTMLElement {
+export function line(name: string, hint: string, called: string, rename: (name: string) => void, remove: (() => void) | null, ...more: HTMLElement[]): HTMLElement {
   const field = el('input', { value: name, placeholder: hint, maxLength: 60, ariaLabel: `Name of ${called}`, spellcheck: false });
   field.onkeydown = (e) => {
     e.stopPropagation();
@@ -67,7 +67,7 @@ function line(name: string, hint: string, called: string, rename: (name: string)
   return el('div', { className: 'lp-line' }, field, ...more, out);
 }
 /** How many there are, with less and more. */
-function count(title: string, n: number, less: (() => void) | null, more: (() => void) | null): HTMLElement {
+export function count(title: string, n: number, less: (() => void) | null, more: (() => void) | null): HTMLElement {
   const [minus, plus] = [el('button', { textContent: '−', ariaLabel: `One less: ${title}`, disabled: !less }), el('button', { textContent: '+', ariaLabel: `One more: ${title}`, disabled: !more })];
   minus.onclick = () => less?.();
   plus.onclick = () => more?.();
@@ -116,13 +116,14 @@ const hardware = (m: Mirror, unit: string, kind: string, room: Room, jack?: stri
     const remove = (id: string) => void m.edit([{ edit: 'removeBlock', id }]);
     const rows = all.flatMap(([id, jack]) => {
       const now = channelsOf(jack);
-      const which = el('button', { className: 'lp-which', textContent: now.join('+') || 'Pick', title: portName(device, now) ?? '', ariaLabel: `Channels of ${jack.name}`, ariaExpanded: String(chosen === id) });
+      const which = el('button', { className: 'lp-which', textContent: spelled(now) || 'Pick', title: portName(device, now) ?? '', ariaLabel: `Channels of ${jack.name}`, ariaExpanded: String(chosen === id) });
       which.onclick = () => {
         chosen = chosen === id ? null : id;
         fill(which.closest('.lp-set')!, show());
       };
       const row = line(jack.name, jack.name, jack.name, (name) => name && void m.edit([{ edit: 'renameBlock', id, name }]), all.length > 1 ? () => remove(id) : null, which);
-      return chosen === id ? [row, channels(m, id, jack, device, input)] : [row];
+      if (chosen !== id) return [row];
+      return [row, now.length > 2 ? el('small', { textContent: 'Each of its channels is a speaker. Pick their outputs in the settings of the Speakers block.' }) : channels(m, id, jack, device, input)];
     });
     return [el('label', {}, 'Device', devices), count(input ? 'Inputs in use' : 'Outputs in use', all.length, all.length > 1 ? () => remove(last[0]) : null, add), ...rows];
   };

@@ -14,6 +14,7 @@ import { rings, type Box } from './screens.ts';
 import { buildSampler } from './sampler.ts';
 import { buildSequencer } from './sequencer.ts';
 import { buildModule, PANELS } from './synth.ts';
+import { buildPanner } from './surround.ts';
 import { buildTracker } from './tracker.ts';
 import { buildTuner } from './tuner.ts';
 import { buildScope, buildSpectrum, buildStereo, buildVisualizer } from './views.ts';
@@ -196,6 +197,7 @@ export const BODIES: Record<string, Body[]> = {
   ...Object.fromEntries(Object.entries({ curves: buildCurves, chance: buildChance, dice: buildDice, quantizer: buildQuantizer, xy: buildXy }).map(([kind, build]) => [kind, [module((...all) => build(...all)), pedal((...all) => build(...all, true))]])),
   ...Object.fromEntries(Object.entries({ 'midi-cv': buildMidiCv, 'cv-midi': buildCvMidi, 'midi-out': buildMidiOut, clock: buildClock, arp: buildArp, chord: buildChord, roll: buildRoll }).map(([kind, build]) => [kind, [module((...all) => build(...all)), pedal((...all) => build(...all, true))]])),
   ...Object.fromEntries(Object.entries({ scope: buildScope, spectrum: buildSpectrum, 'stereo-view': buildStereo, visualizer: buildVisualizer }).map(([kind, build]) => [kind, [module((...all) => build(...all)), pedal((...all) => build(...all, true))]])),
+  panner: [module((...all) => buildPanner(...all)), pedal((...all) => buildPanner(...all, true))],
   poly: [module((...all) => buildPoly(...all)), pedal((...all) => buildPoly(...all, true))],
   sequencer: [module((...all) => buildSequencer(...all)), pedal((...all) => buildSequencer(...all, true))],
 };

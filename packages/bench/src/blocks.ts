@@ -4,6 +4,7 @@ import { newId, type Mirror } from './core.ts';
 import { channelsOf, isHardware, KINDS, mainDevice, type Look } from './gear.ts';
 import { portName } from './ports.ts';
 import { FIRST_SKIN } from './skins.ts';
+import { arrange, SPEAKERS } from './surround.ts';
 import { isUnit } from './unit.ts';
 
 /** A name that no block has yet, except the one with the id `self`. */
@@ -38,5 +39,6 @@ export function fresh(m: Mirror, kind: string, id: string): Block {
   const block: Block = { kind, name: unused(m, KINDS[kind]!.title), at };
   if (kind === 'app-in' || kind === 'app-out') block.config = { channels: 2 };
   if (kind === 'mixer') Object.assign(block, { strips: [1, 2].map(() => ({ id: newId('s'), name: '' })), mixes: [{ id: 'main', name: 'Main', channels: 2 }], params: { 'mix.main/solo': 1 } });
+  if (kind === SPEAKERS) Object.assign(block, arrange(m, 'Stereo'));
   return block;
 }

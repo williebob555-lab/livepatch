@@ -75,6 +75,9 @@ export const LOOKS = {
   lagoon: { body: '#1f5f9e', metal: false, ink: WHITE, soft: rgb('#cbe5fb'), knob: 'black', cable: rgb('#5cc8ff') },
   rust: { body: '#a8501c', metal: false, ink: WHITE, soft: rgb('#ffe1c8'), knob: 'black', cable: rgb('#ffb54a') },
   dusk: { body: '#4a2d8f', metal: false, ink: WHITE, soft: rgb('#ddd0ff'), knob: 'black', cable: rgb('#ff6ad5') },
+  // The room, and what goes around in it.
+  slate: { body: '#33424c', metal: true, ink: WHITE, soft: rgb('#c6d5de'), knob: 'black', cable: rgb('#54e0b0') },
+  amber: { body: '#f2a31b', metal: false, ink: DARK, soft: rgb('#4a3206'), knob: 'black', cable: rgb('#ffb638') },
   // Panels after real modules. All are pale, so their cables tell them apart.
   maths: { body: '#dfe0dd', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ffd34a') },
   sto: { body: '#d3d5d4', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ff9f5a') },
