@@ -60,7 +60,7 @@ struct Swinging {
 }
 
 /// What rounds a step of height 2 upwards at phase 0. `t` is the phase, `step` what it moves in a sample.
-fn blep(t: f32, step: f32) -> f32 {
+pub fn blep(t: f32, step: f32) -> f32 {
     if t < step {
         let x = t / step - 1.0;
         -x * x
@@ -73,7 +73,7 @@ fn blep(t: f32, step: f32) -> f32 {
 }
 
 /// What rounds a bend at phase 0, where the slope grows by 1 for each sample.
-fn blamp(t: f32, step: f32) -> f32 {
+pub fn blamp(t: f32, step: f32) -> f32 {
     let x = if t < step { 1.0 - t / step } else if t > 1.0 - step { 1.0 + (t - 1.0) / step } else { return 0.0 };
     x * x * x / 6.0
 }

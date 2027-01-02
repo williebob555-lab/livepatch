@@ -235,6 +235,8 @@ export const FADER = 118;
 const dimmed = (c: Rgb): Rgb => c.map((v) => 0.07 + v * 0.1) as Rgb;
 /** A 3.5 mm jack and its plug, against a 6.3 mm one. */
 const MINI = STACK.small;
+/** A MIDI socket in a face, small enough for the collar around it to show. */
+const MINI_MIDI = MINI * 0.82;
 /** Only its depth counts. */
 const PLAIN = new THREE.MeshBasicMaterial();
 const RUBBER = new THREE.Color('#2c3034');
@@ -254,6 +256,7 @@ export class Stage {
   private readonly plugged: Record<-1 | 0 | 1, Lot>[];
   /** The heads of plugs that share a jack, by their bands and in a face, and the Y of cables. */
   private readonly shares: { heads: Lot[]; small: Lot; neck: Lot; tees: Record<-1 | 1, Lot> };
+  private readonly midi: { socket: Lot; mini: Lot; upright: Lot; plugs: Record<-1 | 0 | 1, Lot> };
   private readonly net: { socket: Lot; plugs: Record<-1 | 0 | 1, Lot> };
   private changed = true;
   private drawn = '';
@@ -302,14 +305,19 @@ export class Stage {
       upright: new Lot(shapes.straightPlug('#ffffff', 1), 400, true),
       socket: new Lot(turned(shapes.socket(true), 'z', -Math.PI / 2), 240),
     };
-    const angled = (side: -1 | 1, wide: number) => {
+    const angled = (side: -1 | 1, plug: THREE.Object3D) => {
       const one = new THREE.Group();
-      const plug = shapes.anglePlug('#ffffff', wide);
       plug.rotation.y = (side * Math.PI) / 2;
       one.add(plug);
       return new Lot(turned(one, 'x', Math.PI / 2), 400, true);
     };
-    this.plugged = [1, 2, 3].map((wide) => ({ [-1]: angled(-1, wide), 0: new Lot(turned(shapes.straightPlug('#ffffff', wide), 'x', Math.PI / 2), 400, true), 1: angled(1, wide) }));
+    this.plugged = [1, 2, 3].map((wide) => ({ [-1]: angled(-1, shapes.anglePlug('#ffffff', wide)), 0: new Lot(turned(shapes.straightPlug('#ffffff', wide), 'x', Math.PI / 2), 400, true), 1: angled(1, shapes.anglePlug('#ffffff', wide)) }));
+    this.midi = {
+      socket: new Lot(turned(shapes.midiSocket(), 'z', -Math.PI / 2), 80),
+      mini: new Lot(shapes.midiSocket(), 80),
+      upright: new Lot(shapes.midiPlug('#ffffff'), 80, true),
+      plugs: { [-1]: angled(-1, shapes.midiAnglePlug('#ffffff')), 0: new Lot(turned(shapes.midiPlug('#ffffff'), 'x', Math.PI / 2), 80, true), 1: angled(1, shapes.midiAnglePlug('#ffffff')) },
+    };
     const network = (one: THREE.Object3D) => new Lot(turned(one, 'x', Math.PI / 2), 40, true);
     this.net = { socket: new Lot(turned(shapes.netSocket(), 'z', -Math.PI / 2), 80), plugs: { [-1]: network(shapes.netAnglePlug('#ffffff', -1)), 0: network(shapes.netPlug('#ffffff')), 1: network(shapes.netAnglePlug('#ffffff', 1)) } };
     const tee = (side: -1 | 1) => new Lot(shapes.tee('#ffffff', TEE.turn, TEE.leg * MM, side), 200, true);
@@ -320,14 +328,14 @@ export class Stage {
       tees: { [-1]: tee(-1), 1: tee(1) },
     };
     for (const [form, { parts }] of FORMS) for (const [name, q] of Object.entries(parts ?? {})) this.own.set(`${form} ${name}`, new Lot(q.make(), q.most, q.tinted));
-    for (const lot of [...Object.values(this.controls), ...this.own.values(), ...this.plugged.flatMap((q) => Object.values(q)), this.net.socket, ...Object.values(this.net.plugs), ...this.lotsOfShares()]) this.scene.add(lot.group);
+    for (const lot of [...Object.values(this.controls), ...this.own.values(), ...this.plugged.flatMap((q) => Object.values(q)), this.net.socket, ...Object.values(this.net.plugs), this.midi.socket, this.midi.mini, this.midi.upright, ...Object.values(this.midi.plugs), ...this.lotsOfShares()]) this.scene.add(lot.group);
   }
 
   /** A pedal can have the parts of a synth module, such as piano keys. */
   private readonly model = (g: Gear, name: string) => this.own.get(`${g.form} ${name}`) ?? (g.form === 'pedal' ? this.own.get(`module ${name}`) : undefined);
   /** What is `lifted` is in the hand, and hangs above the others. */
   gear(list: Gear[], lifted: ReadonlySet<string> = new Set()): void {
-    const lots = [...Object.values(this.controls), ...this.own.values(), this.net.socket].filter((lot) => lot !== this.controls.upright);
+    const lots = [...Object.values(this.controls), ...this.own.values(), this.net.socket, this.midi.socket, this.midi.mini].filter((lot) => lot !== this.controls.upright);
     for (const lot of lots) lot.begin();
     for (const one of this.bodies.values()) one.begin();
     for (const g of list) {
@@ -363,8 +371,8 @@ export class Stage {
       }
       for (const s of g.sockets) if (s.tab) this.controls.tab.add({ x: (g.x + s.x) * MM, y: up, z: (g.y + s.y - 3) * MM });
       for (const s of g.sockets) if (s.front && !s.tab && s.carries) this.controls[isSquare(s.carries) ? 'square' : 'collar'].add({ ...at(s.x, s.y), color: tint(blend(SIGNAL[s.carries], [0, 0, 0], 0.24)) });
-      for (const s of g.sockets) if (s.front) this.controls.mini.add({ ...at(s.x, s.y), size: MINI });
-      else (s.net ? this.net.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
+      for (const s of g.sockets) if (s.front) (s.midi ? this.midi.mini : this.controls.mini).add({ ...at(s.x, s.y), size: s.midi ? MINI_MIDI : MINI });
+      else (s.net ? this.net.socket : s.midi ? this.midi.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
     }
     for (const [key, one] of this.bodies) {
       if (one.used) one.end();
@@ -384,7 +392,7 @@ export class Stage {
     if (key === this.plugs_) return;
     this.plugs_ = key;
     this.plugList = list;
-    const lots = [this.controls.upright, ...this.plugged.flatMap((q) => Object.values(q)), ...Object.values(this.net.plugs), ...this.lotsOfShares()];
+    const lots = [this.controls.upright, ...this.plugged.flatMap((q) => Object.values(q)), ...Object.values(this.net.plugs), this.midi.upright, ...Object.values(this.midi.plugs), ...this.lotsOfShares()];
     for (const lot of lots) lot.begin();
     for (const p of list) if (p.tee) this.shares.tees[p.tee.side].add({ x: p.x * MM, y: p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), size: p.tee.thin ? TEE.thin : 1, color: tint(p.color) });
     else if (p.stack) {
@@ -395,8 +403,8 @@ export class Stage {
       if (p.front) this.shares.small.add({ ...place, y: p.high + level * STACK.high * MINI, size: MINI });
       else this.shares.heads[bands(p.wide) - 1]!.add({ ...place, y: JACK + p.high - STACK.arm + level * STACK.high });
       if (root) this.shares.neck.add({ x: root.x * MM, y: JACK + p.high, z: root.y * MM, turn: Math.atan2(root.dx, root.dy) });
-    } else if (p.front) this.controls.upright.add({ x: p.x * MM, y: p.high, z: p.y * MM, size: MINI, color: tint(p.color) });
-    else (p.net ? this.net.plugs : this.plugged[bands(p.wide) - 1]!)[p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
+    } else if (p.front) (p.midi ? this.midi.upright : this.controls.upright).add({ x: p.x * MM, y: p.high, z: p.y * MM, size: p.midi ? MINI_MIDI : MINI, color: tint(p.color) });
+    else (p.net ? this.net.plugs : p.midi ? this.midi.plugs : this.plugged[bands(p.wide) - 1]!)[p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
     for (const lot of lots) lot.end();
     this.changed = true;
   }

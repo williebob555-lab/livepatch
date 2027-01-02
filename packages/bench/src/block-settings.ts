@@ -75,7 +75,7 @@ function count(title: string, n: number, less: (() => void) | null, more: (() =>
 }
 
 /** What the clock in the jack of a Delay is. */
-export const clockSettings = (m: Mirror, id: string) => (): HTMLElement[] => {
+export const clockSettings = (m: Mirror, id: string, says = 'With a cable in its Clock jack, the echoes follow that clock, and the Time knob becomes Note. T is a triplet, D is dotted.') => (): HTMLElement[] => {
   const b = m.patch.blocks[id];
   const spec = m.kind(b?.kind ?? '')?.params.find((q) => q.id === 'pulses');
   if (!b || !spec) return [];
@@ -85,7 +85,7 @@ export const clockSettings = (m: Mirror, id: string) => (): HTMLElement[] => {
   const list = el('select', { ariaLabel: 'Clock' }, ...usual.sort(([a], [c]) => a - c).map(([n, text]) => el('option', { value: String(n), textContent: text })));
   list.value = String(now);
   list.onchange = () => void m.edit([{ edit: 'setParam', id, param: 'pulses', value: +list.value === spec.default ? null : +list.value }]);
-  return [el('label', {}, 'Clock ticks', list), el('small', { textContent: 'With a cable in its Clock jack, the echoes follow that clock, and the Time knob becomes Note. T is a triplet, D is dotted.' })];
+  return [el('label', {}, 'Clock ticks', list), el('small', { textContent: says })];
 };
 
 /** The jacks that are in use, each with its channels. */

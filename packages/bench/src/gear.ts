@@ -16,9 +16,10 @@ import { CUTS, MODES, samplerSettings } from './sampler.ts';
 import { GATES } from './logic.ts';
 import { ANY, ROOTS, type Scene } from './modulation.ts';
 import { SKINS, skinOf } from './skins.ts';
+import { CHORDS, controlSettings, GRIDS, INVERSIONS, KEYS, midiClockSettings, midiOutSettings, ORDERS, polySettings, rollSettings } from './midi.ts';
 import { keyboardSettings } from './synth.ts';
 import { VIEWS } from './tuner.ts';
-import { buildPortal, buildUnit, isUnit } from './unit.ts';
+import { buildPortal, buildUnit, isUnit, signalOf } from './unit.ts';
 import { carries } from './signals.ts';
 import { inVolts, linearly } from './units.ts';
 import { buildPack, channelsOnAir, WIRELESS } from './wireless.ts';
@@ -58,8 +59,16 @@ export const KINDS: Record<string, Kind> = {
   comb: { title: 'Comb', about: 'Rings at one note, like a string or a pipe', look: 'olive', group: 'Effects', also: 'comb filter resonator string pluck karplus strong flanger tune metallic mangle pedal eurorack module' },
   tuner: { title: 'Tuner', about: 'Which note it is, and how far off', look: 'navy', group: 'Effects', also: 'tune tuning pitch note cents hertz strobe needle chromatic guitar bass string a4 440 frequency cv mute pedal eurorack module' },
   sampler: { title: 'Sampler', about: 'Plays a recording: whole, in slices, or as a cloud', look: 'violet', group: 'Synth', also: 'sample slice chop breakbeat drum loop granular grains cloud texture record wav file stretch one shot pedal eurorack module', settings: (m, id) => samplerSettings(m, id) },
-  'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', settings: (m, id) => keyboardSettings(m, id) },
+  'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as MIDI, and as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', settings: (m, id) => keyboardSettings(m, id) },
   keyboard: { title: 'Keyboard', about: 'Notes from the mouse or the computer’s keys', look: 'black', group: 'Synth', also: 'piano keys midi play type note button pitch gate cv virtual' },
+  poly: { title: 'Poly Synth', about: 'Plays whole chords from a MIDI cable', look: 'coral', group: 'Synth', also: 'polyphonic synthesizer midi chords keys pad brass strings bass pluck organ voices unison subtractive instrument pedal eurorack module', settings: (m, id) => polySettings(m, id) },
+  'midi-cv': { title: 'MIDI to CV', about: 'Every part of a MIDI cable, as CV for any knob', look: 'teal', group: 'MIDI', also: 'convert split pitch gate velocity bend mod wheel pressure aftertouch control change cc controller knob keyboard module pedal eurorack', settings: (m, id) => controlSettings(m, id) },
+  'cv-midi': { title: 'CV to MIDI', about: 'Turns pitch and gate into MIDI notes', look: 'teal', group: 'MIDI', also: 'convert pitch tracker sequencer gate velocity note midi out guitar bass module pedal eurorack' },
+  'midi-out': { title: 'MIDI Out', about: 'Plays an instrument, or Ableton', look: 'teal', group: 'MIDI', also: 'hardware synth instrument drum machine daw ableton live app send usb port module pedal eurorack', settings: (m, id) => midiOutSettings(m, id) },
+  clock: { title: 'Clock', about: 'One tempo for everything, its own or Ableton’s', look: 'cobalt', group: 'MIDI', also: 'tempo bpm sync midi clock ableton live daw follow lead transport start stop master reset beat metronome module pedal eurorack', settings: (m, id) => midiClockSettings(m, id) },
+  arp: { title: 'Arpeggiator', about: 'Plays the notes of a chord one by one', look: 'cherry', group: 'MIDI', also: 'arp arpeggio up down random hold latch chord midi notes tempo clock module pedal eurorack' },
+  chord: { title: 'Chord', about: 'Makes a chord of every key', look: 'aqua', group: 'MIDI', also: 'chords major minor seventh harmony harmonizer key scale strum inversion midi notes module pedal eurorack' },
+  roll: { title: 'Piano Roll', about: 'Draw notes, or record them, and they go round', look: 'ultra', group: 'MIDI', also: 'sequencer midi clip pattern melody chords notes draw record loop ableton clock module pedal eurorack', settings: (m, id) => rollSettings(m, id) },
   oscillator: { title: 'Oscillator', about: 'A tone in four shapes', look: 'yellow', group: 'Synth', also: 'vco osc sine saw pulse square triangle tone sound source' },
   filter: { title: 'Filter', about: 'Takes away the highs, and can sing', look: 'indigo', group: 'Synth', also: 'vcf ladder low pass resonance cutoff moog' },
   envelope: { title: 'Envelope', about: 'How a note begins and ends', look: 'magenta', group: 'Synth', also: 'adsr attack decay sustain release eg gate cv' },
@@ -337,6 +346,16 @@ export function say(p: Param, value: number): string {
       if (p.id === 'vowel') return between(value);
       if (p.id === 'throat') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} st`;
       if (p.id === 'note') return ECHOES[Math.round(value)]?.[0] ?? '';
+      if (p.id === 'shape') return between4(value);
+      if (p.id === 'second') return `${Math.round(value) > 0 ? '+' : ''}${Math.round(value) || 0} st`;
+      if (p.id === 'detune') return `${value.toFixed(0)} ct`;
+      if (p.id === 'voices') return String(Math.round(value));
+      if (p.id === 'order') return ORDERS[Math.round(value)] ?? '';
+      if (p.id === 'grid') return GRIDS[Math.round(value)]?.[0] ?? '';
+      if (p.id === 'chord') return CHORDS[Math.round(value)]?.[0] ?? '';
+      if (p.id === 'inversion') return INVERSIONS[Math.round(value)] ?? '';
+      if (p.id === 'key') return KEYS[Math.round(value)] ?? '';
+      if (/^(channel|octaves|bars|loudness|number\d)$/.test(p.id)) return String(Math.round(value));
       if (p.id === 'pulses') return `${Math.round(value)} a beat`;
       if (p.id === 'pitch') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} st`;
       if (/^(rate|wave|scale|cv)\d$/.test(p.id)) return ({ rate: RATES, wave: WAVES, scale: SCALES, cv: GOALS })[p.id.slice(0, -1)]?.[Math.round(value)] ?? '';
@@ -363,6 +382,9 @@ export function say(p: Param, value: number): string {
       return digits(value);
   }
 }
+const SHAPES = ['Sine', 'Triangle', 'Saw', 'Pulse'];
+/** A shape, or the two that it is between. */
+const between4 = (value: number) => (Math.abs(value - Math.round(value)) < 0.05 ? SHAPES[Math.round(value)]! : `${SHAPES[Math.floor(value)]!.slice(0, 3)}–${SHAPES[Math.ceil(value)]!.slice(0, 3)}`);
 export const valueOf = (b: Block, path: string, spec: Param) => b.params?.[path] ?? spec.default;
 
 /** The 828's whole device in one direction, or the system's default when there is no 828. */
@@ -414,6 +436,13 @@ export function wideOf(m: Mirror, jack: string, near: Plugged = plugged(m)): num
   return wide || undefined;
 }
 
+/** Whether MIDI goes through this jack, `block:port`. A jack of a custom block is a portal inside it. */
+export function isMidiJack(m: Mirror, jack: string): boolean {
+  const [block, port] = [jack.slice(0, jack.indexOf(':')), jack.slice(jack.indexOf(':') + 1)];
+  const portal = [m.patch.blocks[port], m.patch.blocks[block]].find((b) => b?.kind === 'group-in' || b?.kind === 'group-out');
+  return (portal ? signalOf(portal) : m.kind(m.patch.blocks[block]?.kind ?? '')?.ports.find((q) => q.id === port)?.signal) === 'midi';
+}
+
 /** Every piece of gear on the bench, or inside one group. */
 export function pieces(m: Mirror, within: string | null = null): Piece[] {
   const units = new Map<string, [string, Block][]>();
@@ -426,7 +455,7 @@ export function pieces(m: Mirror, within: string | null = null): Piece[] {
   const near = plugged(m);
   for (const s of all.flatMap((p) => p.sockets)) {
     if (s.net) continue;
-    s.wide = wideOf(m, s.id, near);
+    if (!s.midi) s.wide = wideOf(m, s.id, near);
     s.carries = carries(m, s.id);
   }
   return all;
@@ -455,6 +484,7 @@ export function piece(m: Mirror, id: string, blocks: [string, Block][], bare?: P
     p.coats.push({ id: 'body', title: 'Case', usual: LOOKS[look].body });
     if (p.controls.some((c) => c.type === 'knob' && !c.model)) p.coats.push({ id: 'controls', title: 'Knobs', usual: '#25282d' });
   }
+  for (const s of p.sockets) if (!s.net && isMidiJack(m, s.id)) s.midi = true;
   if (style.colors?.['controls']) p.coat = rgb(style.colors['controls']);
   finish(p);
   return p;

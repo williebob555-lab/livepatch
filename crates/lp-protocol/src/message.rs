@@ -110,6 +110,8 @@ pub enum Answer {
         #[serde(default)]
         keyboards: Vec<Keyboard>,
         #[serde(default)]
+        instruments: Vec<Keyboard>,
+        #[serde(default)]
         saved: Vec<SavedWorkspace>,
         status: Status,
         layout: LevelsLayout,
@@ -195,6 +197,8 @@ pub enum Event {
     Shortcuts { shortcuts: Vec<Shortcut> },
     /// Everything that sends MIDI, sorted by name.
     Keyboards { keyboards: Vec<Keyboard> },
+    /// Everything that a MIDI Out can send to, sorted by its id, which goes into the `instrument` setting of the block.
+    Instruments { instruments: Vec<Keyboard> },
     /// Only for a window that has asked with [`Command::Learn`]. `value` is where
     /// the control stands, from 0 to 1.
     Moved { control: Control, value: f64 },

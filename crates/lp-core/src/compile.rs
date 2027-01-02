@@ -1,11 +1,12 @@
 //! From the patch to what the graph computes and which devices it needs.
 
 use crate::document::{find_param, path};
-use crate::blocks::{display::DISPLAY, keypad::KEYPAD, logic::LOGIC, sampler::SAMPLER, sequencer::SEQUENCER};
+use crate::blocks::{clock::CLOCK, display::DISPLAY, keypad::KEYPAD, logic::LOGIC, midi_out::MIDI_OUT, sampler::SAMPLER, sequencer::SEQUENCER};
 use crate::names::Names;
 use crate::samples::Held;
+use crate::blocks::roll::Paper;
 use crate::kinds::{APP_IN, APP_OUT, GROUP, HARDWARE_IN, HARDWARE_OUT, Kinds, group_jack};
-use crate::midi::{KEYBOARD, KEYBOARD_PORTS, MIDI_IN, MIDI_JACK, keyboard_of, port_of};
+use crate::midi::{APPS, APPS_PORT, NOBODY, KEYBOARD, KEYBOARD_PORTS, MIDI_IN, MIDI_JACK, keyboard_of, port_of};
 use lp_graph::{Edge, Effect, End, Io, Node, Processor, Sway, Values, What, Wiring};
 use lp_protocol::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -57,6 +58,10 @@ impl Effects {
     pub fn held(&self, id: &str, block: &Block) -> Option<&Held> {
         self.used.get(&main_node(id, block))?.holds()?.downcast_ref()
     }
+    /// The same for a Piano Roll.
+    pub fn paper(&self, id: &str, block: &Block) -> Option<&Paper> {
+        self.used.get(&main_node(id, block))?.holds()?.downcast_ref()
+    }
 }
 
 #[derive(Default)]
@@ -95,6 +100,8 @@ pub fn compile(
     let mut in_use: BTreeSet<String> = BTreeSet::new();
     let mut keyboards: Vec<String> = Vec::new();
     let mut sources = BTreeSet::new();
+    // Notes go to an instrument also when nothing sounds here.
+    let mut notes = BTreeSet::new();
     let mut shows = false;
     let own = own_names(patch);
     let through = effects.through.clone();
@@ -135,6 +142,12 @@ pub fn compile(
         if code.sounds_alone() {
             sources.insert(main.clone());
         }
+        if block.kind == MIDI_OUT {
+            let port = format!("{id} port");
+            wiring.nodes.insert(port.clone(), Node { what: What::MidiOut { port: port_of(id) }, params: vec![] });
+            wiring.edges.insert(format!("port of {id}"), Edge { from: (main.clone(), 0), to: End::Midi(port.clone(), 0), may_lag: false });
+            notes.insert(main.clone());
+        }
         let mut listens = |port: usize, from: String| {
             wiring.nodes.insert(from.clone(), Node { what: What::MidiIn { port }, params: vec![] });
             wiring.edges.insert(format!("keys of {id}"), Edge { from: (from, 0), to: End::Midi(main.clone(), 0), may_lag: false });
@@ -143,8 +156,12 @@ pub fn compile(
             listens(port_of(id), format!("{id} keys"));
         }
         let cabled = |c: &Cable| matches!(&c.to, Target::Jack(jack) if jack.block == *id && jack.port == MIDI_JACK) && c.from.jack().is_some();
-        if block.kind == MIDI_IN && !patch.cables.values().any(cabled) {
-            let wanted = keyboard_of(block);
+        // A clock follows an app, as long as nobody chose anything else.
+        let wanted = if block.kind == CLOCK && !block.config.contains_key("keyboard") { APPS } else { keyboard_of(block) };
+        if ![MIDI_IN, CLOCK].contains(&block.kind.as_str()) || wanted == NOBODY || patch.cables.values().any(cabled) {
+        } else if wanted == APPS {
+            listens(APPS_PORT, format!("{id} apps"));
+        } else {
             let port = keyboards.iter().position(|k| k == wanted).unwrap_or(keyboards.len());
             if port < KEYBOARD_PORTS {
                 if port == keyboards.len() {
@@ -236,7 +253,7 @@ pub fn compile(
         wiring.edges.insert(cable_edge(id), Edge { from, to, may_lag: true });
     }
     effects.used.retain(|key, _| in_use.contains(key));
-    let awake = awake(&wiring, &endpoints, &sources);
+    let awake = awake(&wiring, &endpoints, &sources) || wiring.edges.values().any(|edge| notes.contains(edge.to.node()));
     let direct = direct(patch, &wiring, &endpoints);
     Compiled { wiring, endpoints, titles, direct, keyboards, awake, shows }
 }
@@ -390,7 +407,7 @@ fn module_node(id: &str, strip: &str, module: &Module) -> String {
 fn main_node(id: &str, block: &Block) -> String {
     let kind = &block.kind;
     // With another keyboard it begins anew, so that no key of the one before stays down.
-    if kind == MIDI_IN {
+    if [MIDI_IN, CLOCK].contains(&kind.as_str()) {
         return format!("{id} {kind} {}", keyboard_of(block));
     }
     if block.strips.is_empty() && block.mixes.is_empty() {

@@ -8,12 +8,12 @@ import { fitted, foot, GLASS_INK, heading, key, KINDS, knob, part, sides, valueO
 import type { Box } from './screens.ts';
 import { HIGH, jacksOf, line, moduleName } from './synth.ts';
 
-const [WHITE, GLASS, GRID, MIDDLE, DIM, GREY]: [Rgb, Rgb, Rgb, Rgb, Rgb, Rgb] = [[1, 1, 1], rgb('#0b0d10'), rgb('#1d242b'), rgb('#3a444e'), rgb('#56616c'), rgb('#87919b')];
-const held = (v: number, low = 0, high = 1) => Math.max(low, Math.min(high, v));
-const bar = (x: number, y: number, w: number, h: number, color: Rgb, alpha = 1, r = 0): Mark => ({ kind: 'bar', x, y, w, h, color, alpha, r });
-const dot = (x: number, y: number, r: number, color: Rgb, alpha = 1): Mark => bar(x - r, y - r, 2 * r, 2 * r, color, alpha, r);
+export const [WHITE, GLASS, GRID, MIDDLE, DIM, GREY]: [Rgb, Rgb, Rgb, Rgb, Rgb, Rgb] = [[1, 1, 1], rgb('#0b0d10'), rgb('#1d242b'), rgb('#3a444e'), rgb('#56616c'), rgb('#87919b')];
+export const held = (v: number, low = 0, high = 1) => Math.max(low, Math.min(high, v));
+export const bar = (x: number, y: number, w: number, h: number, color: Rgb, alpha = 1, r = 0): Mark => ({ kind: 'bar', x, y, w, h, color, alpha, r });
+export const dot = (x: number, y: number, r: number, color: Rgb, alpha = 1): Mark => bar(x - r, y - r, 2 * r, 2 * r, color, alpha, r);
 
-type Print = Omit<Word, 'part' | 'names'>;
+export type Print = Omit<Word, 'part' | 'names'>;
 /** A picture that goes on by itself, see `Piece.moving`. */
 export interface Scene {
   marks: Mark[];
@@ -22,7 +22,7 @@ export interface Scene {
   look: string;
 }
 
-interface Plan {
+export interface Plan {
   w: number;
   h: number;
   pane: Box;
@@ -36,7 +36,7 @@ interface Plan {
   most?: number;
 }
 /** One block on its face. */
-class Face {
+export class Face {
   readonly params: Param[];
   constructor(readonly p: Piece, readonly id: string, readonly b: Block, readonly m: Mirror) {
     this.params = m.kind(b.kind)?.params ?? [];
@@ -112,7 +112,7 @@ class Face {
   }
 }
 /** The colour, nearer to white. */
-const pale = (c: Rgb, share = 0.5): Rgb => c.map((v) => v + (1 - v) * share) as Rgb;
+export const pale = (c: Rgb, share = 0.5): Rgb => c.map((v) => v + (1 - v) * share) as Rgb;
 
 // --------------------------------------------------------------------- XY Pad
 /** Where the sources stand, right and up, as in `xy.rs`. */

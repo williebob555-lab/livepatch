@@ -216,6 +216,29 @@ export function netAnglePlug(tint, side) {
   arm.rotation.z = -side * Math.PI / 2; arm.position.y = 9; end.position.y = 19; end.scale.set(1.15, 1, 1.15); arm.add(shell, end);
   all.add(mesh(slab(17.5, 17.5, 17.6, 3.6, 1), m.silver), arm, mesh(lathe([[0, -9], [7, -9], [7, 0]], 32), m.dark)); return all;
 }
+/* The MIDI connector: five pins in half a circle, in a round metal sleeve with a notch. */
+const pins = (r) => [0, 1, 2, 3, 4].map((k) => { const a = k * Math.PI / 4; return [r * Math.cos(a), -r * Math.sin(a)]; });
+/** As wide as a quarter-inch jack, so that it stands wherever that does. */
+export function midiSocket() {
+  const m = materials(), all = new THREE.Group();
+  all.add(mesh(once('m1', () => lathe([[9.6, 0], [9.6, 1.4], [9.1, 2], [7.7, 2], [7.3, 1.6], [7.3, .2]], 52)), m.nickel), mesh(once('m2', () => lathe([[0, 0], [7.4, 0]].reverse().map(([x]) => [x, .7]), 44)), m.rubber));
+  for (const [x, z] of pins(4.3)) all.add(mesh(once('m3', () => lathe([[1.35, 0], [1.3, .35], [.75, .4]], 18)), m.gold, x, .7, z + 1), mesh(once('m4', () => lathe([[.8, .1], [0, .1]], 14)), m.recess, x, .75, z + 1));
+  all.add(mesh(once('m5', () => new THREE.BoxGeometry(2.6, .9, 1.4)), m.nickel, 0, 1.1, 6.6)); return all;
+}
+const midiContact = (m) => {
+  const all = new THREE.Group(); all.add(mesh(once('m6', () => lathe([[6.3, -9], [6.7, -8.6], [6.7, 0]], 40)), m.nickel), mesh(once('m7', () => lathe([[0, -8], [6.3, -8]], 36)), m.recess));
+  for (const [x, z] of pins(4.3)) all.add(mesh(once('m8', () => lathe([[0, -9], [.7, -8.6], [.7, 0]], 12)), m.gold, x, 0, z + 1)); return all;
+};
+/** Thicker than the plug of a jack, moulded, with grooves for the fingers. It lies like `straightPlug`. */
+export function midiPlug(tint) {
+  const m = materials(), all = new THREE.Group(), end = relief(m, tint, 1); end.position.y = 26; end.scale.set(1.08, 1, 1.08);
+  all.add(midiContact(m), end, mesh(once('m9', () => { const at = [[0, 0], [8.4, 0], [9, .7], [9, 8]]; for (let k = 0; k < 4; k++) { const y = 9 + k * 3; at.push([8.2, y], [8.2, y + 1.2], [9, y + 1.9], [9, y + 3]); } at.push([9, 22], [7.8, 26]); return lathe(at, 48); }), m.dark)); return all;
+}
+export function midiAnglePlug(tint) {
+  const m = materials(), all = new THREE.Group(), end = relief(m, tint, 1), arm = new THREE.Group(); arm.rotation.x = Math.PI / 2; arm.position.y = 8.6; end.position.y = 19; end.scale.set(1.08, 1, 1.08);
+  all.add(midiContact(m), arm, mesh(once('ma', () => lathe([[0, 0], [8.8, 0], [9.4, .7], [9.4, 14.4], [8.6, 15.8], [0, 16]], 52)), m.dark));
+  arm.add(mesh(once('mb', () => lathe([[0, 0], [7.6, 0], [7.6, 9], [8, 10], [8, 17], [7.6, 19]], 44)), m.dark), end); return all;
+}
 /** Merges what stands still, so that it costs one draw for each material. */
 export function merged(group) {
   const by = new Map(); group.updateMatrixWorld(true); const back = group.matrixWorld.clone().invert();

@@ -18,6 +18,13 @@ pub fn keyboard_of(block: &Block) -> &str {
 /// A keyboard on the bench, which is played with [`lp_protocol::Command::Play`].
 pub const KEYBOARD: &str = "keyboard";
 
+/// What apps play into LivePatch, as the `keyboard` of a block. It is no port of our node, see [`crate::seq`].
+pub const APPS: &str = "livepatch:apps";
+/// The port of the graph for it.
+pub const APPS_PORT: usize = usize::MAX >> 1;
+/// A Clock with this `keyboard` listens to nobody.
+pub const NOBODY: &str = "livepatch:nobody";
+
 /// The port of the graph where a keyboard on the bench is heard. It depends on
 /// nothing but the block, so its keys stay down when others come and go.
 pub fn port_of(block: &str) -> usize {
@@ -64,9 +71,15 @@ pub fn read(buffer: &[u8], mut each: impl FnMut(Midi)) {
     }
 }
 
-/// Only what belongs to a channel. Clock and long messages have no use yet.
-fn bytes(data: &[u8]) -> Option<[u8; 3]> {
+/// What belongs to a channel, and a clock: its ticks, where it starts and stops, and the place in the song.
+pub fn bytes(data: &[u8]) -> Option<[u8; 3]> {
     let &status = data.first()?;
+    if matches!(status, 0xF8 | 0xFA | 0xFB | 0xFC) {
+        return Some([status, 0, 0]);
+    }
+    if status == 0xF2 {
+        return Some([status, *data.get(1)?, *data.get(2)?]);
+    }
     let second = data.get(2).copied().unwrap_or(0);
     (0x80..0xF0).contains(&status).then_some([status, *data.get(1)?, second])
 }
@@ -76,8 +89,8 @@ fn packet(data: &[u8]) -> Option<[u8; 3]> {
     let first = word(0)?;
     let [_, status, a, b] = first.to_be_bytes();
     match first >> 28 {
-        // MIDI 1 in a packet.
-        2 => bytes(&[status, a, b]),
+        // MIDI 1 in a packet, for the whole device or for a channel.
+        1 | 2 => bytes(&[status, a, b]),
         // MIDI 2, with finer values than we use.
         4 => {
             let value = word(1)?;
@@ -128,8 +141,10 @@ mod tests {
 
     #[test]
     fn reads_what_a_keyboard_sends() {
-        let old = sequence(&[(3, 2, &[0x90, 60, 100]), (9, 2, &[0xF8]), (9, 2, &[0x80, 60, 0])]);
-        assert_eq!(heard(&old), [(3, [0x90, 60, 100]), (9, [0x80, 60, 0])]);
+        let old = sequence(&[(3, 2, &[0x90, 60, 100]), (9, 2, &[0xFE]), (9, 2, &[0xF8]), (9, 2, &[0x80, 60, 0])]);
+        assert_eq!(heard(&old), [(3, [0x90, 60, 100]), (9, [0xF8, 0, 0]), (9, [0x80, 60, 0])]);
+        let clock = sequence(&[(1, 4, &words(&[0x10FA_0000])), (2, 4, &words(&[0x10F2_1002])), (3, 4, &words(&[0x10FE_0000]))]);
+        assert_eq!(heard(&clock), [(1, [0xFA, 0, 0]), (2, [0xF2, 0x10, 2])]);
         let new = sequence(&[(5, 4, &words(&[0x2090_3C64])), (6, 4, &words(&[0x40E0_0000, 0x8000_0000])), (7, 4, &words(&[0x4090_3C00, 0]))]);
         assert_eq!(heard(&new), [(5, [0x90, 60, 100]), (6, [0xE0, 0, 64]), (7, [0x90, 60, 1])]);
     }
