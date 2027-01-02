@@ -1,7 +1,8 @@
 //! Notes from a keyboard, as CV for one voice.
 //!
 //! The newest key that is still down is the one that sounds. With nothing in its
-//! MIDI jack, the wiring connects that to the keyboard that is chosen.
+//! MIDI jack, the wiring connects that to the keyboard that is chosen. All that it
+//! hears also leaves it as MIDI, so that chords stay whole.
 
 use super::modular::{VOLT, effect, module, port};
 use super::{linear, lowest};
@@ -24,7 +25,7 @@ const MIDDLE: u8 = 60;
 impl KindOf for MidiIn {
     fn kind(&self) -> Kind {
         let out = |id: &str, title: &str| port(id, title, Direction::Out, Signal::Cv);
-        module("midi-in", "MIDI In", vec![port("midi", "MIDI", Direction::In, Signal::Midi), out("pitch", "1V/Oct"), out("gate", "Gate"), out("velocity", "Velocity"), out("mod", "Mod")], vec![
+        module("midi-in", "MIDI In", vec![port("midi", "MIDI", Direction::In, Signal::Midi), out("pitch", "1V/Oct"), out("gate", "Gate"), out("velocity", "Velocity"), out("mod", "Mod"), port("notes", "MIDI", Direction::Out, Signal::Midi)], vec![
             glide(),
         ])
     }
@@ -162,6 +163,7 @@ impl Processor for Voice {
             at = next;
             if let Some(message) = message {
                 self.hear(message.bytes, glide > 0.0);
+                outputs.send(0, *message);
             }
         }
     }

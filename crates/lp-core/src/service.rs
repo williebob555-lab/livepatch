@@ -4,8 +4,10 @@
 use crate::audio::{self, Audio, Simulation, MOST_PORTS, Meter, PATIENCE, Sound, Tell, Want};
 use crate::calls::{self, Away, Calls};
 use crate::cards::{Cards, Found};
-use crate::blocks::{keypad::KEYPAD, sampler::{BY_HAND, CUTS, SAMPLE, SAMPLER}};
+use crate::blocks::{keypad::KEYPAD, roll::{MOST_NOTES, NOTES, Note, ROLL}, sampler::{BY_HAND, CUTS, SAMPLE, SAMPLER}};
 use crate::midi::{KEYBOARD, port_of};
+use crate::blocks::midi_out::{INSTRUMENT, MIDI_OUT};
+use crate::seq::Post;
 use crate::compile::{self, Compiled, Effects, Endpoint, cable_edge, compile, param_place, readings, tap, traces};
 use crate::document::{self, find_param, problem};
 use crate::kinds::Kinds;
@@ -34,6 +36,8 @@ pub enum Message {
     Sample(samples::Told),
     /// Something was moved on a MIDI controller.
     Controls,
+    /// Other instruments are there now.
+    Instruments,
     /// The system wants the core to end.
     End,
 }
@@ -119,6 +123,9 @@ pub struct Service {
     listen: Due,
     stop_metering: Due,
     keyboards: Vec<Keyboard>,
+    /// MIDI for apps and instruments, and what of them is there.
+    post: Option<Post>,
+    instruments: Vec<Keyboard>,
     /// Keys of keyboards on the bench that are down, with the window that holds them.
     down: BTreeMap<(BlockId, u8), u64>,
     controls: Controls,
@@ -147,10 +154,11 @@ const FADE_POLL: Duration = Duration::from_millis(3);
 
 impl Service {
     #[allow(clippy::too_many_arguments, reason = "called once, at the start")]
-    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell, samples: samples::Tell, cards: Option<Cards>, shortcuts: Option<Shortcuts>, tray: Option<Tray>) -> Self {
+    pub fn new(kinds: Kinds, folder: Option<PathBuf>, main: MainLoopRc, tell: Tell, samples: samples::Tell, cards: Option<Cards>, shortcuts: Option<Shortcuts>, tray: Option<Tray>, other_instruments: impl Fn() + Send + 'static) -> Self {
         let simulation = std::env::var_os("LIVEPATCH_SIMULATE").map(|_| Simulation::default());
         let (graph, renderer) = Graph::new(48_000);
-        let (sound, meter, moved) = Sound::new(renderer);
+        let (sound, meter, moved, outside) = Sound::new(renderer);
+        let post = simulation.is_none().then(|| Post::start(outside, other_instruments)).and_then(|started| started.inspect_err(|why| eprintln!("No MIDI for apps and instruments: {why}")).ok());
         let mut service = Self {
             kinds,
             patch: Patch::default(),
@@ -175,6 +183,8 @@ impl Service {
             calls: Calls::default(),
             new_rules: false,
             keyboards: Vec::new(),
+            instruments: if simulation.is_some() { Simulation::instruments() } else { Vec::new() },
+            post,
             down: BTreeMap::new(),
             controls: Controls::new(moved),
             learner: None,
@@ -284,6 +294,13 @@ impl Service {
             }
             Message::Tray(tray::Chosen { mixer, scene }) => self.recall_here(&mixer, &scene),
             Message::Controls => self.moved(),
+            Message::Instruments => {
+                let now = self.post.as_ref().map(Post::instruments).unwrap_or_default();
+                if now != self.instruments {
+                    self.instruments = now.clone();
+                    self.broadcast(Event::Instruments { instruments: now });
+                }
+            }
             Message::End => self.end(),
         }
         let watched = self.windows.values().any(|w| w.greeted);
@@ -391,8 +408,28 @@ impl Service {
         }
     }
 
+    /// Notes that were played into a Piano Roll since the last look.
+    fn look_for_notes(&mut self) {
+        let rolls = self.patch.blocks.iter().filter(|(_, block)| block.kind == ROLL);
+        let played: Vec<_> = rolls.filter_map(|(id, block)| Some((id.clone(), self.effects.paper(id, block)?.played(), notes(block)))).filter(|(_, played, _)| !played.is_empty()).collect();
+        for (id, played, mut all) in played {
+            for note in played {
+                // Played again on top, it takes the place of the one before.
+                all.retain(|other| (other.key, other.start) != (note.key, note.start));
+                all.push(note);
+            }
+            // A full sheet loses what was there first.
+            all.drain(..all.len().saturating_sub(MOST_NOTES));
+            let value = all.iter().map(Note::write).collect();
+            if let Err(why) = self.edit(vec![Edit::SetConfig { id, key: NOTES.into(), value }], None) {
+                eprintln!("{}", why.message);
+            }
+        }
+    }
+
     /// Recordings that were finished since the last look.
     fn look_for_takes(&mut self) {
+        self.look_for_notes();
         for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == SAMPLER) {
             let Some(held) = self.effects.held(id, block) else { continue };
             let mut main = held.main();
@@ -406,6 +443,11 @@ impl Service {
 
     /// Puts into each Sampler what its config names.
     fn follow_samples(&self) {
+        for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == ROLL) {
+            if let Some(paper) = self.effects.paper(id, block) {
+                paper.set(&notes(block));
+            }
+        }
         for (id, block) in self.patch.blocks.iter().filter(|(_, block)| block.kind == SAMPLER) {
             let Some(held) = self.effects.held(id, block) else { continue };
             let mut main = held.main();
@@ -530,6 +572,7 @@ impl Service {
             apps: self.apps.clone(),
             programs: self.programs.clone(),
             keyboards: self.keyboards.clone(),
+            instruments: self.instruments.clone(),
             saved: self.saved_folder().map(|folder| saved::list(&folder)).unwrap_or_default(),
             shortcuts: self.shortcuts(),
             status: self.status.clone(),
@@ -879,9 +922,17 @@ impl Service {
         self.compiled = compiled;
         self.new_layout(&channels);
         self.follow_samples();
+        self.lead_midi();
         self.want_audio();
         self.poll.within(FADE_POLL);
         Ok(())
+    }
+
+    /// Tells where each MIDI Out leads.
+    fn lead_midi(&mut self) {
+        let Some(post) = &mut self.post else { return };
+        let outs = self.patch.blocks.iter().filter(|(_, block)| block.kind == MIDI_OUT);
+        post.lead(outs.map(|(id, block)| (port_of(id), block.config.get(INSTRUMENT).and_then(|v| v.as_str()).unwrap_or_default().to_string())).collect());
     }
 
     fn new_layout(&mut self, channels: &lp_graph::Layout) {
@@ -1206,8 +1257,13 @@ fn possible(settings: &Settings) -> bool {
 }
 
 /// Whether the graph or the devices may be others afterwards.
+/// What is drawn on a Piano Roll.
+fn notes(block: &Block) -> Vec<Note> {
+    block.config.get(NOTES).and_then(|notes| notes.as_array()).into_iter().flatten().filter_map(Note::read).collect()
+}
+
 fn changes_structure(edit: &Edit) -> bool {
-    !matches!(edit, Edit::SetConfig { key, .. } if key == CUTS) && !matches!(
+    !matches!(edit, Edit::SetConfig { key, .. } if key == CUTS || key == NOTES) && !matches!(
         edit,
         Edit::SetParam { .. }
             | Edit::SetAmount { .. }

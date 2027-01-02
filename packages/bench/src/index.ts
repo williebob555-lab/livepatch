@@ -11,7 +11,7 @@ import { amountFor, around as ringOf, controlFor, cvInto, cvJack, cvOf, cvPanel,
 import { blockSettings, hasSettings, type Room, type Settings } from './block-settings.ts';
 import { caught, freed, notch, twoWay } from './detent.ts';
 import { between, filling, inward, nearness, outward, shownBy, threshold, towards, whole, type Rect } from './dive.ts';
-import { hasRows, isHardware, KINDS, knows, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Hold, type Piece } from './gear.ts';
+import { hasRows, isHardware, isMidiJack, KINDS, knows, lookOf, nameOf, piece, pieces, say, titleOf, unitOf, valueOf, width, type Action, type End, type Hold, type Piece } from './gear.ts';
 import { carry as overNetwork, channelsIn, combine, isApp, MOST_INPUTS, pull, single, strands, trunkOf, type Some } from './inputs.ts';
 import { bind, bindingsOf, learnPanel, type Hear } from './learn.ts';
 import { disarm, mixerMenu, spread, windowKeys } from './mixer.ts';
@@ -904,6 +904,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   const wide = (id: string, wire: Wire) => mirror.wide.get(id) ?? ('jack' in wire.from ? sockets.get(wire.from.jack)?.socket.wide : undefined) ?? 1;
   const isNet = (wire: Wire) => [wire.from, wire.to].some((s) => 'jack' in s && !!sockets.get(s.jack)?.socket.net);
+  const isMidiCable = (wire: Wire) => [wire.from, wire.to].some((s) => 'jack' in s && !!sockets.get(s.jack)?.socket.midi);
   const tone = (wire: Wire) => {
     const from = 'jack' in wire.from ? sockets.get(wire.from.jack) : null;
     // What it moves can't be seen now.
@@ -1014,10 +1015,10 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
           if (jack) taken.add(jack);
           const high = jack && lifted.has(sockets.get(jack)?.piece.id ?? '') ? 14 : 0;
           if (e.front) {
-            plugs.push({ x: e.x, y: e.y + (e.stack ? riseOf(e.stack.level, true) : 0), dx: e.dx, dy: e.dy, front: true, ...(e.stack ? { stack: { level: e.stack.level } } : {}), turn: 0, wide: 1, color: tone(wire), high: highOf(jack!) + high });
+            plugs.push({ x: e.x, y: e.y + (e.stack ? riseOf(e.stack.level, true) : 0), dx: e.dx, dy: e.dy, front: true, ...(e.stack ? { stack: { level: e.stack.level } } : {}), turn: 0, wide: 1, midi: isMidiCable(wire), color: tone(wire), high: highOf(jack!) + high });
             continue;
           }
-          plugs.push({ x: e.x, y: e.y + (e.stack ? riseOf(e.stack.level) : 0), dx: e.dx, dy: e.dy, ...(e.stack ? { stack: { level: e.stack.level, ...(e.stack.level ? {} : { root: e.stack.root }) } } : {}), turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), net: isNet(wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
+          plugs.push({ x: e.x, y: e.y + (e.stack ? riseOf(e.stack.level) : 0), dx: e.dx, dy: e.dy, ...(e.stack ? { stack: { level: e.stack.level, ...(e.stack.level ? {} : { root: e.stack.root }) } } : {}), turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), net: isNet(wire), midi: isMidiCable(wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
             high: jack ? high : view.lean ? 0 : hand?.type === 'cable' && hand.id === id && hand.side === side ? 14 : -8,
           });
         }
@@ -2900,10 +2901,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   const pullModule = (p: Piece): Pulled => pulling(plugPack(mirror, p.id, settle({ x: Math.round(p.x), y: Math.round(p.y) }, []) as Loose, false));
   /** A module that is not on a jack lies across. */
   const lying = { w: PACK.long, h: PACK.wide };
-  const isMidi = (jack: string) => {
-    const [block, port] = [jack.slice(0, jack.indexOf(':')), jack.slice(jack.indexOf(':') + 1)];
-    return mirror.kind(mirror.patch.blocks[block]?.kind ?? '')?.ports.find((q) => q.id === port)?.signal === 'midi';
-  };
+  const isMidi = (jack: string) => isMidiJack(mirror, jack);
   function jackNear(p: Point, side: Side): string | null {
     let best: string | null = null;
     const wire = hand?.type === 'cable' ? hand.wire : null;

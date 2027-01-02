@@ -104,7 +104,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         move |told| put(Message::Sample(told))
     });
     let samples = Arc::new(move |told| drop(sender.send(told)));
-    let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell, samples, cards, shortcuts, tray);
+    let (sender, receiver) = pw::channel::channel();
+    let _instruments_receiver = receiver.attach(main.loop_(), {
+        let put = put.clone();
+        move |()| put(Message::Instruments)
+    });
+    let mut service = Service::new(Kinds::standard(), files::state(), main.clone(), tell, samples, cards, shortcuts, tray, move || _ = sender.send(()));
 
     let bell = service.bell();
     let _controls = {

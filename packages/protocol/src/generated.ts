@@ -3,7 +3,7 @@
 
 export const PROTOCOL = 3;
 
-export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, cards: Array<Card>, apps: Array<Device>, programs: Array<Program>, shortcuts: Array<Shortcut>, keyboards: Array<Keyboard>, saved: Array<SavedWorkspace>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "opened", patch: Patch, leftOut: Array<string>, picture: string | null, } | { "answer": "sampled", sample: string, } | { "answer": "done" };
+export type Answer = { "answer": "welcome", protocol: number, catalog: Catalog, patch: Patch, revision: number, settings: Settings, devices: Array<Device>, cards: Array<Card>, apps: Array<Device>, programs: Array<Program>, shortcuts: Array<Shortcut>, keyboards: Array<Keyboard>, instruments: Array<Keyboard>, saved: Array<SavedWorkspace>, status: Status, layout: LevelsLayout, } | { "answer": "edited", revision: number, undo: Array<Edit>, } | { "answer": "loaded", revision: number, leftOut: Array<string>, } | { "answer": "opened", patch: Patch, leftOut: Array<string>, picture: string | null, } | { "answer": "sampled", sample: string, } | { "answer": "done" };
 
 /**
  * A knob, key or pad of a MIDI controller that turns a parameter. A key or pad
@@ -180,7 +180,7 @@ export type Event = { "event": "edited", revision: number, edits: Array<Edit>, p
 /**
  * How long the parameters are on their way, see [`Command::Edit`].
  */
-seconds?: number, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "saved", saved: Array<SavedWorkspace>, } | { "event": "devices", devices: Array<Device>, } | { "event": "cards", cards: Array<Card>, } | { "event": "apps", apps: Array<Device>, } | { "event": "programs", programs: Array<Program>, } | { "event": "shortcuts", shortcuts: Array<Shortcut>, } | { "event": "keyboards", keyboards: Array<Keyboard>, } | { "event": "moved", control: Control, value: number, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
+seconds?: number, } | { "event": "loaded", revision: number, patch: Patch, } | { "event": "settings", settings: Settings, } | { "event": "saved", saved: Array<SavedWorkspace>, } | { "event": "devices", devices: Array<Device>, } | { "event": "cards", cards: Array<Card>, } | { "event": "apps", apps: Array<Device>, } | { "event": "programs", programs: Array<Program>, } | { "event": "shortcuts", shortcuts: Array<Shortcut>, } | { "event": "keyboards", keyboards: Array<Keyboard>, } | { "event": "instruments", instruments: Array<Keyboard>, } | { "event": "moved", control: Control, value: number, } | { "event": "status", status: Status, } | { "event": "layout", layout: LevelsLayout, };
 
 export type Jack = { block: string, 
 /**

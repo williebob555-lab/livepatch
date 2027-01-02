@@ -57,6 +57,8 @@ export interface Socket {
   wide?: number;
   /** For a network cable, which carries many channels at once. */
   net?: boolean;
+  /** For a MIDI cable. */
+  midi?: boolean;
 }
 export interface Word {
   text: string;
@@ -159,6 +161,8 @@ export interface Plug {
   wide: number;
   /** The plug of a network cable. */
   net?: boolean;
+  /** The plug of a MIDI cable. */
+  midi?: boolean;
   /** One of several in a jack, counted from the lowest, which has the jack at `root`. `dx` and `dy` are the way of its cable. */
   stack?: { level: number; root?: { x: number; y: number; dx: number; dy: number } };
   /** No plug, but the Y on another cable that this one begins or ends at. `dx` and `dy` are the way along that cable, and it

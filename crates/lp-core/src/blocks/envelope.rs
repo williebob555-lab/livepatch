@@ -12,8 +12,8 @@ pub struct Envelope;
 const TIMES: (f64, f64) = (0.001, 10.0);
 /// It aims this far past the end of each way, so that it bends like a capacitor
 /// and still arrives in the time on the knob.
-const PAST_TOP: f32 = 0.3;
-const PAST_END: f32 = 0.01;
+pub const PAST_TOP: f32 = 0.3;
+pub const PAST_END: f32 = 0.01;
 
 const ATTACK: usize = 0;
 const DECAY: usize = 1;
@@ -47,7 +47,7 @@ struct Rising {
 
 /// The share of the way to its aim that is left after a sample, for a way of
 /// `seconds` over a distance of 1 that aims `past` it.
-fn left(seconds: f32, rate: f32, past: f32) -> f32 {
+pub fn left(seconds: f32, rate: f32, past: f32) -> f32 {
     ((past / (1.0 + past)).ln() / (seconds * rate)).exp()
 }
 
