@@ -100,6 +100,7 @@ pub enum Unit {
     Seconds,
     Percent,
     Ratio,
+    Metres,
     /// 0 is off, anything from 0.5 is on.
     Switch,
 }

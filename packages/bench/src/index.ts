@@ -904,6 +904,8 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
   }
   const wide = (id: string, wire: Wire) => mirror.wide.get(id) ?? ('jack' in wire.from ? sockets.get(wire.from.jack)?.socket.wide : undefined) ?? 1;
   const isNet = (wire: Wire) => [wire.from, wire.to].some((s) => 'jack' in s && !!sockets.get(s.jack)?.socket.net);
+  /** What carries more than a left and a right looks like a network cable, as Dante does. It is one cable all the way. */
+  const isTrunk = (id: string, wire: Wire) => isNet(wire) || wide(id, wire) > 2;
   const isMidiCable = (wire: Wire) => [wire.from, wire.to].some((s) => 'jack' in s && !!sockets.get(s.jack)?.socket.midi);
   const tone = (wire: Wire) => {
     const from = 'jack' in wire.from ? sockets.get(wire.from.jack) : null;
@@ -1018,7 +1020,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
             plugs.push({ x: e.x, y: e.y + (e.stack ? riseOf(e.stack.level, true) : 0), dx: e.dx, dy: e.dy, front: true, ...(e.stack ? { stack: { level: e.stack.level } } : {}), turn: 0, wide: 1, midi: isMidiCable(wire), color: tone(wire), high: highOf(jack!) + high });
             continue;
           }
-          plugs.push({ x: e.x, y: e.y + (e.stack ? riseOf(e.stack.level) : 0), dx: e.dx, dy: e.dy, ...(e.stack ? { stack: { level: e.stack.level, ...(e.stack.level ? {} : { root: e.stack.root }) } } : {}), turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), net: isNet(wire), midi: isMidiCable(wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
+          plugs.push({ x: e.x, y: e.y + (e.stack ? riseOf(e.stack.level) : 0), dx: e.dx, dy: e.dy, ...(e.stack ? { stack: { level: e.stack.level, ...(e.stack.level ? {} : { root: e.stack.root }) } } : {}), turn: jack ? layer.turn(jack) : 0, wide: wide(id, wire), net: isTrunk(id, wire), midi: isMidiCable(wire), color: tone(wire), // A loose one lies on the bench. While the camera leans it stays with its cable instead.
             high: jack ? high : view.lean ? 0 : hand?.type === 'cable' && hand.id === id && hand.side === side ? 14 : -8,
           });
         }
@@ -1039,7 +1041,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
         const over = hangs(wire);
         // It goes into a Y on it, and comes out again behind that.
         const gaps = forks.get(id)?.map((at): [number, number] => [at, (TEE.body - 4) * (over ? TEE.thin : 1)]) ?? [];
-        for (const path of without(hung(shapeOf(id), id, wire), gaps)) (lit(id) ? front : over ? above : rest).push({ path, color: tone(wire), front: lit(id), thin: over, net: isNet(wire) });
+        for (const path of without(hung(shapeOf(id), id, wire), gaps)) (lit(id) ? front : over ? above : rest).push({ path, color: tone(wire), front: lit(id), thin: over, net: isTrunk(id, wire) });
       }
       paint.cables('cables', rest);
       paint.cables('over', above);

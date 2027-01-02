@@ -447,4 +447,4 @@ export type Target = Jack | { block: string, param: string, } | Loose;
  */
 export type Trace = { block: string, count: number, };
 
-export type Unit = "none" | "decibels" | "hertz" | "seconds" | "percent" | "ratio" | "switch";
+export type Unit = "none" | "decibels" | "hertz" | "seconds" | "percent" | "ratio" | "metres" | "switch";
