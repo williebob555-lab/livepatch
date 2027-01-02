@@ -1,7 +1,7 @@
 /* What moves other things: the XY Pad, Curves, Chance, Dice and the Quantizer. Each is a Eurorack module or a pedal with the
    same face. What their screens show besides the settings comes from the core (`Trace`), in the order of `trace` in
    crates/lp-core/src/blocks. The sums are those of the core, so a change there belongs here too. */
-import { rgb, type Mark, type Rgb, type Word } from '@livepatch/gear';
+import { rgb, type Mark, type Rgb, type Show, type Word } from '@livepatch/gear';
 import type { Block, Edit, Param } from '@livepatch/protocol';
 import type { Mirror } from './core.ts';
 import { fitted, foot, GLASS_INK, heading, key, KINDS, knob, part, sides, valueOf, word, type Hold, type Piece } from './gear.ts';
@@ -18,6 +18,10 @@ export type Print = Omit<Word, 'part' | 'names'>;
 export interface Scene {
   marks: Mark[];
   words: Print[];
+  /** Painted by the graphics card, below the marks. Its place counts from the corner of the box too. */
+  show?: Omit<Show, 'id' | 'high' | 'over'>;
+  /** It moves between what the core tells, so it is drawn with every picture of the window. */
+  lively?: boolean;
   past: unknown;
   look: string;
 }
