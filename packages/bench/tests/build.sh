@@ -21,9 +21,11 @@ import { connect } from '@livepatch/protocol';
 const core = connect(); (window as any).core = core; (window as any).bench = openBench(document.body, core);
 P
 if [ -n "$PANELS" ]; then cat > "$work/main.ts" <<'P'
-import { openLivePatch } from '@livepatch/panels';
+import { openLivePatch, openMixer } from '@livepatch/panels';
 import { connect } from '@livepatch/protocol';
-const lp = openLivePatch(document.body, connect()); Object.assign(window, { lp, bench: lp.bench });
+// As apps/desktop/page.ts does it.
+const mixer = new URLSearchParams(location.search).get('mixer');
+const lp = mixer === null ? openLivePatch(document.body, connect()) : openMixer(document.body, connect(), mixer); Object.assign(window, { lp, bench: lp.bench });
 P
 fi
 (cd "$work" && NODE_PATH="$work/node_modules" node_modules/.bin/esbuild main.ts --bundle --format=esm --loader:.woff2=binary --loader:.css=text --loader:.webp=dataurl --alias:@livepatch/bench=./tb/src/index.ts --outfile=app.js --log-level=warning)

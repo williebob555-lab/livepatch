@@ -27,24 +27,32 @@ const REST = 470;
 const EDGE = 6;
 const STEP = 3;
 
-/** The face seen from the side: how far from the back in units, and how high in millimetres. Modules make the surface
-    longer by `more`. */
-const faceOf = (more: number): [number, number][] => [
+/** How much longer the parts are than usual: the surface by `more`, for rows of modules, and the bed with the faders by `bed`. */
+interface Longer {
+  more: number;
+  bed: number;
+}
+/** The face seen from the side: how far from the back in units, and how high in millimetres. */
+const faceOf = ({ more, bed }: Longer): [number, number][] => [
   [0, 80],
   [LIP, 80],
   [BRIDGE - STEP, 56],
   [BRIDGE, 45],
   [SURFACE + more - STEP, 36],
   [SURFACE + more, 28],
-  [REST + more - STEP, 25],
-  [REST + more, 33],
-  [DEPTH + more, 33],
+  [REST + more + bed - STEP, 25],
+  [REST + more + bed, 33],
+  [DEPTH + more + bed, 33],
 ];
-/** How much longer a console is than one without modules. */
-const moreOf = (g: { h: number }) => g.h - DEPTH;
+const longer = ({ h, bare }: Pick<Gear, 'h' | 'bare'>): Longer => {
+  const bed = bare?.bed ?? 0;
+  return { more: h - DEPTH - bed, bed };
+};
+/** The part of a console without cheeks that is its face: all but the rest for the hands. */
+export const faceArea = (g: Pick<Gear, 'w' | 'h'>) => ({ x: CHEEK, y: 3, w: g.w - 2 * CHEEK, h: g.h - DEPTH + REST - STEP - 4 });
 /** Height of the face at a depth, and how far it leans to the front there. */
-export function consoleAt(y: number, more = 0): { high: number; tilt: number } {
-  const face = faceOf(more);
+export function consoleAt(y: number, by: Longer): { high: number; tilt: number } {
+  const face = faceOf(by);
   let i = 1;
   while (i < face.length - 1 && y > face[i]![0]) i++;
   const [y0, h0] = face[i - 1]!;
@@ -68,8 +76,8 @@ function slice(line: [number, number][], wide: number, edge: number): THREE.Buff
   return toCreasedNormals(g, 0.45);
 }
 /** Lies on the face at this depth. */
-function seated<T extends THREE.Object3D>(one: T, more: number, x: number, y: number, up = 0): T {
-  const { high, tilt } = consoleAt(y, more);
+function seated<T extends THREE.Object3D>(one: T, by: Longer, x: number, y: number, up = 0): T {
+  const { high, tilt } = consoleAt(y, by);
   one.position.set(x * MM, high + Math.cos(tilt) * up, y * MM + Math.sin(tilt) * up);
   one.rotation.x = tilt;
   return one;
@@ -105,7 +113,7 @@ const CHANNEL = new THREE.MeshStandardMaterial();
 const MIXES = new THREE.MeshStandardMaterial();
 const solids = new Map<string, THREE.Mesh[]>();
 function solid(g: Gear): THREE.Mesh[] {
-  const key = JSON.stringify([g.w, g.h, g.panes, g.controls.map((c) => c.type === 'fader' && [c.x, c.y, c.length])]);
+  const key = JSON.stringify([g.w, g.h, g.bare, g.panes, g.controls.map((c) => c.type === 'fader' && [c.x, c.y, c.length])]);
   let made = solids.get(key);
   if (!made) {
     made = build(g);
@@ -130,11 +138,13 @@ export function consoleBody(g: Gear, skin: THREE.Material): THREE.Object3D {
 function build(g: Gear): THREE.Mesh[] {
   const m = shapes.materials();
   const still = new THREE.Group();
-  const more = moreOf(g);
-  const face = faceOf(more);
-  const [surface, rest, depth] = [SURFACE + more, REST + more, DEPTH + more];
+  const by = longer(g);
+  const { more } = by;
+  const face = faceOf(by);
+  const [surface, rest, depth] = [SURFACE + more, REST + more + by.bed, g.h];
+  const each = g.bare?.strip ?? STRIP;
   const end = g.w - CHEEK - MAIN;
-  const count = Math.round((end - CHEEK) / STRIP);
+  const count = Math.round((end - CHEEK) / each);
 
   // What is seen in the grooves and below everything.
   const base = face.map(([y, high]): [number, number] => [Math.max(3, Math.min(depth - 3, y)), high - 4]);
@@ -146,7 +156,7 @@ function build(g: Gear): THREE.Mesh[] {
     const gap = 1.7;
     still.add(mesh(slice([[1, 5], [1, face[0]![1]], ...upper.slice(1), [rest - STEP, 5]], wide * MM - gap, 0.7), main ? MIXES : CHANNEL, x * MM + gap / 2));
   };
-  for (let i = 0; i < count; i++) strip(CHEEK + STRIP * i, STRIP, false);
+  for (let i = 0; i < count; i++) strip(CHEEK + each * i, each, false);
   strip(end, MAIN, true);
 
   // Air goes out through the back of the mixes, in two rows of slots.
@@ -165,20 +175,20 @@ function build(g: Gear): THREE.Mesh[] {
   const long = Array.from({ length: Math.floor(more / 100) }, (_, i, all = Math.floor(more / 100) + 1): [number, number] => [BRIDGE + 40 + ((surface - BRIDGE - 50) * (i + 1)) / all, 57 - (10 * (i + 1)) / all]);
   const top = new THREE.SplineCurve([[-3, 78], [2, 86], [LIP + 8, 87], [BRIDGE - 20, 73], [BRIDGE + 40, 57], ...long, [surface - 10, 47], [surface + 80, 41], [rest - 20, 37.5], [depth - 9, 35.5], [depth, 31], [depth + 4, 16]].map(([y, high]) => new THREE.Vector2(y, high)));
   const cheek: [number, number][] = [[-1, 3], [-3, 6], ...top.getPoints(90 + 10 * long.length).map((q): [number, number] => [q.x, q.y]), [depth + 3, 3]];
-  for (const x of [0, g.w - CHEEK]) still.add(mesh(slice(cheek, CHEEK * MM, 1.6), FRAME, x * MM));
+  if (!g.bare) for (const x of [0, g.w - CHEEK]) still.add(mesh(slice(cheek, CHEEK * MM, 1.6), FRAME, x * MM));
 
   // Glass on the bridge in a frame, a plate for each name, and a slot below each fader.
   for (const q of g.panes ?? []) {
     const [w, h] = [q.w * MM, q.h * MM];
     const [x, y] = [q.x + q.w / 2, q.y + q.h / 2];
-    still.add(seated(mesh(shapes.slab(w, h, 1.7, 2, 0.7, [shapes.hole(0, 0, w - 4, h - 4, 1)] as never[]), m.gloss), more, x, y), seated(mesh(shapes.slab(w - 3.4, h - 3.4, 0.4, 1, 0.1), glass), more, x, y));
+    still.add(seated(mesh(shapes.slab(w, h, 1.7, 2, 0.7, [shapes.hole(0, 0, w - 4, h - 4, 1)] as never[]), m.gloss), by, x, y), seated(mesh(shapes.slab(w - 3.4, h - 3.4, 0.4, 1, 0.1), glass), by, x, y));
   }
   for (const c of g.controls) {
     if (c.type !== 'fader') continue;
     const long = (c.length + 22) * MM;
     still.add(
-      seated(mesh(shapes.slab(7, long + 3, 0.9, 3, 0.4, [shapes.hole(0, 0, 3, long, 1.5)] as never[]), m.gloss), more, c.x, c.y),
-      seated(mesh(new THREE.PlaneGeometry(3.4, long).rotateX(-Math.PI / 2), dark), more, c.x, c.y, 0.12),
+      seated(mesh(shapes.slab(7, long + 3, 0.9, 3, 0.4, [shapes.hole(0, 0, 3, long, 1.5)] as never[]), m.gloss), by, c.x, c.y),
+      seated(mesh(new THREE.PlaneGeometry(3.4, long).rotateX(-Math.PI / 2), dark), by, c.x, c.y, 0.12),
     );
   }
   return shapes.merged(still).children.slice() as THREE.Mesh[];
@@ -190,10 +200,11 @@ function scales(g: Gear): THREE.Object3D[] {
   const css = (c: Rgb) => `rgb(${c.map((v) => Math.round(v * 255)).join(' ')})`;
   const [strong, soft] = [css(inkOn(panel)), css(softOn(panel))];
   const made: THREE.Object3D[] = [];
-  const more = moreOf(g);
-  for (const [from, to] of [[BRIDGE, SURFACE + more - STEP], [SURFACE + more, REST + more - STEP]] as const) {
+  const by = longer(g);
+  const { more } = by;
+  for (const [from, to] of [[BRIDGE, SURFACE + more - STEP], [SURFACE + more, REST + more + by.bed - STEP]] as const) {
     const middle = (from + to) / 2;
-    const { tilt } = consoleAt(middle, more);
+    const { tilt } = consoleAt(middle, by);
     const [w, h] = [g.w * MM, (to - from) * MM];
     const sharp = Math.min(9, 4000 / w, Math.sqrt(9e6 / (w * h)));
     const own = g.controls.filter((c) => c.y > from && c.y < to);
@@ -250,7 +261,7 @@ function scales(g: Gear): THREE.Object3D[] {
     );
     for (const [one, up] of [[under, 0.05], [print, 0.1]] as const) {
       one.scale.z = 1 / Math.cos(tilt);
-      made.push(seated(one, more, g.w / 2, middle, up));
+      made.push(seated(one, by, g.w / 2, middle, up));
     }
   }
   return made;
@@ -380,9 +391,9 @@ function mini(): Moving {
 /** The whole form, for the stage. `most` is how many of a part there can be on the bench. */
 export const CONSOLE: Form = {
   high: 45,
-  tall: faceOf(0)[0]![1],
+  tall: faceOf({ more: 0, bed: 0 })[0]![1],
   body: consoleBody,
-  at: (g, _, y) => consoleAt(y, moreOf(g)),
+  at: (g, _, y) => consoleAt(y, longer(g)),
   parts: {
     dial: { make: dial, most: 200, tinted: true },
     cap: { make: cap, most: 200, tinted: true },
