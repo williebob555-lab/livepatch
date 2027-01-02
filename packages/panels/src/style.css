@@ -154,6 +154,62 @@
   box-shadow: var(--recess);
 }
 
+/* A mixer in a window of its own */
+.pn-toggle.pn-apart {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.pn-toggle.pn-apart svg {
+  width: 1rem;
+  height: 1rem;
+}
+.pn-alone {
+  flex: 1;
+  min-height: 0;
+}
+.pn-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  gap: var(--space-4);
+  place-content: center;
+  justify-items: center;
+  font-size: var(--text-lg);
+}
+.pn-none[hidden] {
+  display: none;
+}
+.pn-trouble {
+  position: absolute;
+  z-index: 3;
+  top: 6px;
+  left: 50%;
+  max-width: 90%;
+  padding: 4px 14px;
+  border-radius: 99px;
+  background: #5a1712ee;
+  color: #ffe2dc;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.pn-trouble[hidden] {
+  display: none;
+}
+.pn-mixer-window .lp-pop {
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  box-sizing: border-box;
+}
+.pn-mixer-window[data-finger] .lp-pop :is(button, select, input:not([type='checkbox'])) {
+  min-height: 42px;
+  font-size: 15px;
+}
+.pn-mixer-window[data-finger] .lp-pop input[type='checkbox'] {
+  width: 24px;
+  height: 24px;
+}
+
 /* Controls */
 .pn-button {
   display: inline-flex;

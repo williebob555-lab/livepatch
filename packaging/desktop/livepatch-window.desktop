@@ -7,3 +7,8 @@ Icon=livepatch-window
 Terminal=false
 Categories=AudioVideo;Audio;Mixer;
 StartupWMClass=livepatch-window
+Actions=Mixer;
+
+[Desktop Action Mixer]
+Name=Open the Mixer
+Exec=livepatch-window --mixer
