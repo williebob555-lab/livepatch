@@ -70,6 +70,11 @@ export const LOOKS = {
   blush: { body: '#ee9fb4', metal: false, ink: DARK, soft: rgb('#5a2434'), knob: 'black', cable: rgb('#ff6a9a') },
   plum: { body: '#5d2468', metal: true, ink: WHITE, soft: rgb('#efd0f6'), knob: 'black', cable: rgb('#e07cf5') },
   sage: { body: '#86d9b4', metal: false, ink: DARK, soft: rgb('#14493a'), knob: 'black', cable: rgb('#7ff0c0') },
+  // Those that only show something. Each has the color of what is on its screen, but deeper.
+  fern: { body: '#1f7a5c', metal: false, ink: WHITE, soft: rgb('#c8f2e0'), knob: 'black', cable: rgb('#62e6a7') },
+  lagoon: { body: '#1f5f9e', metal: false, ink: WHITE, soft: rgb('#cbe5fb'), knob: 'black', cable: rgb('#5cc8ff') },
+  rust: { body: '#a8501c', metal: false, ink: WHITE, soft: rgb('#ffe1c8'), knob: 'black', cable: rgb('#ffb54a') },
+  dusk: { body: '#4a2d8f', metal: false, ink: WHITE, soft: rgb('#ddd0ff'), knob: 'black', cable: rgb('#ff6ad5') },
   // Panels after real modules. All are pale, so their cables tell them apart.
   maths: { body: '#dfe0dd', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ffd34a') },
   sto: { body: '#d3d5d4', metal: false, ink: DARK, soft: rgb('#4a5157'), knob: 'black', cable: rgb('#ff9f5a') },

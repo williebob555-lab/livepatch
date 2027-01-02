@@ -301,6 +301,7 @@ function photograph(mirror: Mirror, kinds: string[], into: Map<string, string>):
     stage.gear([p]);
     paint.marks('screens', p.drawn ?? []);
     const screen = still(p, true);
+    paint.shows(screen.shows);
     paint.marks('levels', [...p.meters.map((m): Mark => ({ kind: 'bar', x: m.x, y: m.y, w: m.w, h: m.h, r: 1, color: [0.16, 0.19, 0.21] })), ...screen.marks]);
     paint.words([...p.words, ...screen.words].map((t) => ({ ...t, px: t.size * scale })), RATIO);
     stage.draw(view, W, H, RATIO);

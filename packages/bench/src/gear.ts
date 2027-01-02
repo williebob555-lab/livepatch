@@ -1,6 +1,6 @@
 /* What each block looks like. Everything about its controls comes from the core's catalog. */
 import { isPlace } from './workspaces.ts';
-import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Mark, type Rgb, type ShapePoint, type Socket, type Word } from '@livepatch/gear';
+import { dress, edge, formOf, GRID, holds, LOOKS, rgb, trace, type Area, type Gear, type Line, type LookName, type Mark, type Rgb, type ShapePoint, type Show, type Socket, type Word } from '@livepatch/gear';
 import { toTravel, type Block, type Device, type Kind as CoreKind, type Edit, type Param, type Source, type Target } from '@livepatch/protocol';
 import { clockSettings, inputSettings, type Room } from './block-settings.ts';
 import type { Mirror } from './core.ts';
@@ -19,6 +19,7 @@ import { SKINS, skinOf } from './skins.ts';
 import { CHORDS, controlSettings, GRIDS, INVERSIONS, KEYS, midiClockSettings, midiOutSettings, ORDERS, polySettings, rollSettings } from './midi.ts';
 import { keyboardSettings } from './synth.ts';
 import { VIEWS } from './tuner.ts';
+import { LAYOUTS, SCENES, STYLES } from './views.ts';
 import { buildPortal, buildUnit, isUnit, signalOf } from './unit.ts';
 import { buildPack, channelsOnAir, WIRELESS } from './wireless.ts';
 
@@ -56,6 +57,10 @@ export const KINDS: Record<string, Kind> = {
   shifter: { title: 'Frequency Shifter', about: 'Moves every tone by the same hertz, up or down', look: 'mint', group: 'Effects', also: 'bode shift hertz ring modulator bell metallic detune barber pole phaser mangle pedal eurorack module' },
   comb: { title: 'Comb', about: 'Rings at one note, like a string or a pipe', look: 'olive', group: 'Effects', also: 'comb filter resonator string pluck karplus strong flanger tune metallic mangle pedal eurorack module' },
   tuner: { title: 'Tuner', about: 'Which note it is, and how far off', look: 'navy', group: 'Effects', also: 'tune tuning pitch note cents hertz strobe needle chromatic guitar bass string a4 440 frequency cv mute pedal eurorack module' },
+  scope: { title: 'Scope', about: 'Draws the wave of any sound or CV, and of a second one', look: 'fern', group: 'Visual', also: 'oscilloscope waveform wave volts trigger lissajous xy view visual visualizer visualization analyzer display screen meter lfo envelope pedal eurorack module' },
+  spectrum: { title: 'Spectrum', about: 'How loud the lows, mids and highs are', look: 'lagoon', group: 'Visual', also: 'analyzer analyser frequency fft bars waterfall spectrogram sonogram hertz view visual visualizer visualization display screen pedal eurorack module' },
+  'stereo-view': { title: 'Stereo View', about: 'How wide a sound is, and whether both sides go together', look: 'rust', group: 'Visual', also: 'goniometer vectorscope phase correlation mono width balance left right view visual visualizer visualization display screen meter pedal eurorack module' },
+  visualizer: { title: 'Visualizer', about: 'Four scenes that dance to the music', look: 'dusk', group: 'Visual', also: 'visual visualization show lights animation picture hills tunnel mercury marbles milkdrop music beat screen pedal eurorack module' },
   sampler: { title: 'Sampler', about: 'Plays a recording: whole, in slices, or as a cloud', look: 'violet', group: 'Synth', also: 'sample slice chop breakbeat drum loop granular grains cloud texture record wav file stretch one shot pedal eurorack module', settings: (m, id) => samplerSettings(m, id) },
   'midi-in': { title: 'MIDI In', about: 'Notes from a keyboard, as MIDI, and as pitch and gate', look: 'teal', group: 'Synth', also: 'keyboard keys keystep controller cv gate pitch note velocity', settings: (m, id) => keyboardSettings(m, id) },
   keyboard: { title: 'Keyboard', about: 'Notes from the mouse or the computer’s keys', look: 'black', group: 'Synth', also: 'piano keys midi play type note button pitch gate cv virtual' },
@@ -267,11 +272,11 @@ export function gripsOf(screen: Screen, box: Box, block: string, b: Block, param
   }));
 }
 /** What moves by itself on a piece, as it looks at one moment: at rest, or while it hears its sample. */
-export function still({ moving }: Piece, sounds: boolean): { marks: Mark[]; words: Word[] } {
-  if (!moving) return { marks: [], words: [] };
-  const { marks, words } = moving.draw(sounds ? moving.sample : undefined, 0, undefined);
+export function still({ moving }: Piece, sounds: boolean): { marks: Mark[]; words: Word[]; shows: Show[] } {
+  if (!moving) return { marks: [], words: [], shows: [] };
+  const { marks, words, show } = moving.draw(sounds ? moving.sample : undefined, 0, undefined);
   const there = <T extends { x: number; y: number }>(q: T): T => ({ ...q, x: q.x + moving.x, y: q.y + moving.y });
-  return { marks: marks.map(there), words: words.map(there) };
+  return { marks: marks.map(there), words: words.map(there), shows: show ? [{ ...there(show), id: 'still' }] : [] };
 }
 export interface End {
   x: number;
@@ -361,6 +366,13 @@ export function say(p: Param, value: number): string {
       if (/^type\d$/.test(p.id)) return TYPES[Math.round(value)] ?? '';
       if (/^slope\d$/.test(p.id)) return SLOPES[Math.round(value)] ?? '';
       if (/^q\d$/.test(p.id)) return value.toFixed(value < 10 ? 2 : 1);
+      if (p.id === 'layout') return LAYOUTS[Math.round(value)] ?? '';
+      if (p.id === 'style') return STYLES[Math.round(value)] ?? '';
+      if (p.id === 'scene') return SCENES[Math.round(value)] ?? '';
+      if (/^range[AB]$/.test(p.id)) return `±${value.toFixed(value < 1 ? 2 : 1)} V`;
+      if (p.id === 'trigger') return `${sign(value)}${digits(value).replace('-0.0', '0.0')} V`;
+      if (p.id === 'range' || p.id === 'zoom') return `${value.toFixed(0)} dB`;
+      if (p.id === 'tilt') return `${value.toFixed(1)} dB/oct`;
       if (p.id === 'type') return GATES[Math.round(value)] ?? '';
       if (p.id === 'view') return VIEWS[Math.round(value)] ?? '';
       if (p.id === 'tolerance') return `±${value.toFixed(1)} ct`;

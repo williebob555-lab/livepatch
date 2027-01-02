@@ -1,5 +1,5 @@
 /* The workspace: what is on the bench, and the hands that change it. It draws only when something changed. */
-import { DEPTH, dress, faceArea, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, UPRIGHT, Page, Paint, seatOf, Stage, standing as standsOn, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
+import { DEPTH, dress, faceArea, formOf, Glass, GRID, CAP, JACK, LOOKS, MM, inside, lift, PACK, PLUG, RAISED, riseOf, STACK, TEE, UPRIGHT, Page, Paint, seatOf, Stage, standing as standsOn, rgb, type CableShape, type Control, type Mark, type Meter, type Path, type Plug, type Show, type Sight, type Socket, type Text, type View } from '@livepatch/gear';
 import { fromTravel, toTravel, type Block, type Cable, type Core, type Edit, type Jack, type Loose, type Source, type Target } from '@livepatch/protocol';
 import { BODIES, bodyOf, type Body } from './bodies.ts';
 import { Calm } from './calm.ts';
@@ -1379,21 +1379,36 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     }
     // Pictures that go on by themselves, and what stands beside them.
     const says: Text[] = [];
+    const shows: Show[] = [];
+    let lively = false;
     for (const p of list) {
       if (!p.moving) continue;
       const { x, y, w, h, block, draw } = p.moving;
       const key = `${p.id} moving`;
-      const before = shown.get(key)?.past as { past: unknown; look: string } | undefined;
-      const { marks, words, past, look } = draw(mirror.levels.length ? mirror.trace(block) : undefined, time / 1000, before?.past);
+      const { kind } = mirror.patch.blocks[block] ?? {};
+      const was = shown.get(key)?.past as { past: unknown; look: string; kind?: string; goes?: boolean } | undefined;
+      // Another block may have had this name, in another workspace or before an undo. Its past is none of ours.
+      const before = was?.kind === kind ? was : undefined;
+      const { marks, words, past, look, show, lively: goes } = draw(mirror.levels.length ? mirror.trace(block) : undefined, time / 1000, before?.past);
       if (before?.look !== look) changed = true;
       live.add(key);
-      shown.set(key, { lamps: 0, level: 0, peak: 0, since: 0, clipped: 0, past: { past, look } });
+      shown.set(key, { lamps: 0, level: 0, peak: 0, since: 0, clipped: 0, past: { past, look, kind, goes } });
       const raised = up(p, x + w / 2, y + h / 2);
       const lies = high(p, x + w / 2, y + h / 2);
       const [left, top] = [p.x + x, p.y + y];
       for (const q of marks) if (!covered(p, left + q.x + q.w / 2, top + q.y + q.h / 2)) fresh.push({ ...q, x: left + q.x, y: top + q.y - raised, high: lies });
       for (const q of words) if (!covered(p, left + q.x, top + q.y) && inView(left + q.x, top + q.y, q.size)) says.push({ ...q, x: left + q.x, y: top + q.y - raised, high: lies, px: q.size * view.scale * shorter(p, x + w / 2, y + h / 2) });
+      if (show) {
+        const place = { x: left + show.x, y: top + show.y - raised, w: show.w, h: show.h };
+        // What is held hangs above it, and trays that were taken out.
+        const over = [...inHand(), ...list.filter((q) => trayed.has(q.id))].filter((q) => q.id !== p.id && q.id !== ownerOf(p.id) && q.x < place.x + place.w && q.x + q.w > place.x && q.y < place.y + place.h && q.y + q.h > place.y);
+        shows.push({ ...show, ...place, id: p.id, high: lies, over });
+        const [right, bottom] = [view.x + canvas.clientWidth / view.scale, view.y + canvas.clientHeight / view.scale];
+        if (goes && place.x < right && place.x + place.w > view.x && place.y < bottom && place.y + place.h > view.y) lively = true;
+      }
     }
+    // Once in every picture of the window, for as long as it can be seen.
+    if (lively) touch();
     // How far CV moves each control, and where it has it now.
     for (const [jack, { cv }] of sockets) {
       const c = cv?.control;
@@ -1424,6 +1439,7 @@ function start(host: HTMLElement, core: Core, outside: Bench, news: (what: News)
     if (!changed && lamps.length === fresh.length) return;
     lamps = fresh;
     paint.marks('levels', lamps);
+    paint.shows(shows);
     paint.words(says, ratio, 'live');
   }
 
