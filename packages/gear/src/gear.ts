@@ -3,6 +3,7 @@ import type { Material, Object3D } from 'three';
 import { MM, type Look, type Rgb } from './looks.ts';
 import type { Line } from './outline.ts';
 import type { Mark } from './paint.ts';
+import type { Carries } from './signals.ts';
 
 export interface Control {
   /** Unique within its gear. */
@@ -57,6 +58,8 @@ export interface Socket {
   wide?: number;
   /** For a network cable, which carries many channels at once. */
   net?: boolean;
+  /** What goes through it. Without this it has no nut, and its arrow no eye. */
+  carries?: Carries;
   /** For a MIDI cable. */
   midi?: boolean;
 }

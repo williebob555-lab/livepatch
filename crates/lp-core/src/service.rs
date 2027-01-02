@@ -62,6 +62,8 @@ struct Window {
     greeted: bool,
     /// Highest levels since it asked the last time.
     peaks: Vec<f32>,
+    /// Lowest and highest sample of each cable since then.
+    swings: Vec<(f32, f32)>,
 }
 
 /// Channels of our node that an endpoint has.
@@ -275,7 +277,7 @@ impl Service {
         match message {
             Message::Audio(event) => self.audio_event(event),
             Message::Client(FromClient::Joined(id, client)) => {
-                self.windows.insert(id, Window { client, greeted: false, peaks: Vec::new() });
+                self.windows.insert(id, Window { client, greeted: false, peaks: Vec::new(), swings: Vec::new() });
             }
             Message::Client(FromClient::Left(id)) => {
                 self.windows.remove(&id);
@@ -598,12 +600,17 @@ impl Service {
             peaks.extend(self.graph.take_peaks(&tap(&meter.block, &meter.path)));
             peaks.resize(before + meter.channels as usize, 0.0);
         }
+        const STILL: (f32, f32) = (f32::INFINITY, f32::NEG_INFINITY);
+        let swings: Vec<_> = self.layout.cables.iter().map(|c| self.graph.take_swing(&cable_edge(&c.cable)).unwrap_or(STILL)).collect();
         for window in self.windows.values_mut() {
+            window.swings.resize(swings.len(), STILL);
+            window.swings.iter_mut().zip(&swings).for_each(|(had, new)| *had = (had.0.min(new.0), had.1.max(new.1)));
             window.peaks.resize(peaks.len(), 0.0);
             window.peaks.iter_mut().zip(&peaks).for_each(|(had, new)| *had = had.max(*new));
         }
         let Some(window) = self.windows.get_mut(&from) else { return };
         let mut numbers = std::mem::take(&mut window.peaks);
+        let swings = std::mem::take(&mut window.swings);
         numbers.extend(self.readings.iter().map(|node| self.graph.reading(node)));
         numbers.extend(self.layout.params.iter().map(|place| {
             param_place(&self.patch, &self.kinds, &place.block, &place.param)
@@ -614,6 +621,7 @@ impl Service {
             numbers.extend(self.graph.trace(node));
             numbers.resize(before + trace.count as usize, 0.0);
         }
+        numbers.extend(swings.into_iter().flat_map(|(low, high)| if low <= high { [low, high] } else { [f32::NAN; 2] }));
         let load = if self.running { self.meter.load() } else { 0.0 };
         let mut content = self.layout.id.to_le_bytes().to_vec();
         content.extend_from_slice(&load.to_le_bytes());
@@ -940,7 +948,7 @@ impl Service {
     }
 
     fn new_layout(&mut self, channels: &lp_graph::Layout) {
-        let mut layout = LevelsLayout { id: self.layout.id, ..Default::default() };
+        let mut layout = LevelsLayout { id: self.layout.id, swings: true, ..Default::default() };
         for (id, cable) in &self.patch.cables {
             if let Some(wire) = channels.get(&cable_edge(id)) {
                 let channels = wire.channels as u32;
@@ -968,7 +976,10 @@ impl Service {
         if layout != self.layout {
             layout.id += 1;
             self.layout = layout.clone();
-            self.windows.values_mut().for_each(|w| w.peaks.clear());
+            self.windows.values_mut().for_each(|w| {
+                w.peaks.clear();
+                w.swings.clear();
+            });
             self.broadcast(Event::Layout { layout });
         }
     }

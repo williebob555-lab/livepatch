@@ -16,6 +16,7 @@ export * from './gear.ts';
 export * from './looks.ts';
 export * from './outline.ts';
 export * from './paint.ts';
+export * from './signals.ts';
 export { BALLS, ROWS, SHOWS, type Show } from './shows.ts';
 export { BLACK_KEY, KEY_BED, SINK, WHITE_KEY } from './piano.ts';
 export { FADER, RAISED, Stage, standing, type Sight, type View } from './stage.ts';

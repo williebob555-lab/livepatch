@@ -9,6 +9,7 @@ import { screenOf } from './screens.ts';
 import { changed, fold, foldedIn, offered, put, shortOf } from './modules.ts';
 import { TRAVEL_SECONDS } from './motors.ts';
 import { drop, follow, followsOf, guess, MOST_SCENES, recall, safeIn, scenesOf, stands, store, swap } from './scenes.ts';
+import { inVolts } from './units.ts';
 import { senderOf } from './wireless.ts';
 import { fitted, gripsOf, KINDS, lookOf, say, socket, valueOf, word, type Piece } from './gear.ts';
 
@@ -27,6 +28,11 @@ const SOLO = rgb('#ffd02e');
 const SCALE = [10, 5, 0, -5, -10, -20, -30, -50];
 /** Marks on the meters, and where they stand: finer at the top, where it matters. */
 const METER = [[0, 1], [-6, 0.86], [-12, 0.72], [-18, 0.58], [-24, 0.45], [-36, 0.25], [-50, 0.08], [-60, 0]] as const;
+/** The same marks in volts. */
+const meterMark = (d: number) => (inVolts() ? (d ? String(+(10 * 10 ** (d / 20)).toFixed(d < -30 ? 2 : 1)) : '10 V') : String(-d));
+/** Marks beside a fader and around a gain knob, in percent. */
+const SHARES = [300, 200, 100, 50, 25, 10, 3, 1];
+const toDb = (percent: number) => 20 * Math.log10(percent / 100);
 /** Marks around a gain knob. */
 const GAIN = [-24, -12, 0, 12, 24];
 const LIT = rgb('#f1f4f7');
@@ -84,7 +90,7 @@ export const stripName = (m: Mirror, block: string, b: Block, i: number): string
   const s = b.strips![i]!;
   return s.name || source(m, block, s.id)?.name || `Channel ${i + 1}`;
 };
-const decibels = (s: Param, value: number) => say(s, value).replace(/ dB$/, '').replace('-', '−');
+const decibels = (s: Param, value: number) => say(s, value).replace('-', '−') + (s.lowest !== null && value <= s.min && !inVolts() ? ' dB' : '');
 
 export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
   const kind = m.kind('mixer');
@@ -125,11 +131,12 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
 
   const fader = (path: string, s: Param | undefined, x: number) => {
     if (!s) return;
-    const marks = SCALE.map((v) => toTravel(s, v));
+    const scale = inVolts() ? SHARES.map(toDb) : SCALE;
+    const marks = scale.map((v) => toTravel(s, v));
     p.controls.push({ id: path, type: 'fader', model: 'cap', motor: `fader ${x}`, x, y: middle, r: 13, length: throws, value: toTravel(s, valueOf(b, path, s)), lit: readable(color, coat, 2), marks: [...marks, 0] });
     p.actions.set(path, { does: 'param', block: id, param: path, spec: s });
-    [...SCALE, -Infinity].forEach((v, i) => {
-      p.words.push(word(p, v === -Infinity ? '∞' : String(Math.abs(v)), x + 20, middle + (0.5 - (marks[i] ?? 0)) * throws, 8.5, { align: 'left', color: v === 0 ? STRONG : SOFT }));
+    [...scale, -Infinity].forEach((v, i) => {
+      p.words.push(word(p, inVolts() ? String(SHARES[i] ?? 0) : v === -Infinity ? '∞' : String(Math.abs(v)), x + 20, middle + (0.5 - (marks[i] ?? 0)) * throws, 8.5, { align: 'left', color: v === 0 ? STRONG : SOFT }));
     });
   };
   const knob = (path: string, s: Param | undefined, x: number, y: number, r: number, model?: string, around?: number[]) => {
@@ -140,7 +147,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
       // The outer two make room for the value below the knob.
       const a = ((2 * i) / (around.length - 1) - 1) * 2.36;
       const low = Math.abs(a) > 2;
-      p.words.push(word(p, v > 0 ? `+${v}` : String(v).replace('-', '−'), x + Math.sin(a) * (r + (low ? 23 : 16.5)), y - Math.cos(a) * (r + (low ? 9 : 13)), 8, { color: v ? SOFT : STRONG }));
+      p.words.push(word(p, inVolts() ? String(Math.round(+(100 * 10 ** (v / 20)).toPrecision(2))) : v > 0 ? `+${v}` : String(v).replace('-', '−'), x + Math.sin(a) * (r + (low ? 23 : 16.5)), y - Math.cos(a) * (r + (low ? 9 : 13)), 8, { color: v ? SOFT : STRONG }));
     });
     p.actions.set(path, { does: 'param', block: id, param: path, spec: s });
     // The label makes way for the value once somebody has turned the knob.
@@ -169,7 +176,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     }
     p.panes!.push({ x: x - 34, y: 22, w: 68, h: 94 });
     p.meters.push({ id: `strip.${s.id}`, x: x - 7, y: 38, w: 34, h: 74, upright: true, step: 3.7, scale: METER, clip: { x: x - 7, y: 28, w: 34, h: 5.5 } });
-    for (const [mark, share] of METER.slice(0, -1)) p.words.push(word(p, String(-mark), x - 14, 38 + 74 * (1 - share), 8.5, { align: 'right', color: mark ? MARK : WHITE }));
+    for (const [mark, share] of METER.slice(0, -1)) p.words.push(word(p, meterMark(mark), x - 14, 38 + 74 * (1 - share), 8.5, { align: 'right', color: mark ? MARK : WHITE }));
 
     const params = kind?.strip?.params;
     knob(`${path}gain`, find(params, 'gain'), x, 156, 15, 'dial', GAIN);
@@ -206,7 +213,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     if (mix && send) {
       const level = `${path}mix.${mix.id}/level`;
       fader(level, send, x + 7);
-      p.words.push(word(p, `${decibels(send, valueOf(b, level, send))} dB`, x, 259 + more, 8.5, { color: INK }));
+      p.words.push(word(p, decibels(send, valueOf(b, level, send)), x, 259 + more, 8.5, { color: INK }));
     }
     key(`${path}solo`, find(params, 'solo'), 'S', x - 22, beside(300), SOLO);
     key(`${path}mute`, find(params, 'mute'), 'M', x - 22, beside(330), MUTE);
@@ -230,7 +237,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
   const row = 74 / Math.max(3, mixes.length);
   const [from, long] = [main + 84, 148];
   // One scale for all mixes, below the last.
-  for (const [mark, share] of METER.slice(0, -1)) p.words.push(word(p, String(-mark), from + long * share, 35 + row * mixes.length, 8.5, { color: mark ? MARK : WHITE }));
+  for (const [mark, share] of METER.slice(0, -1)) p.words.push(word(p, meterMark(mark), from + long * share, 35 + row * mixes.length, 8.5, { color: mark ? MARK : WHITE }));
   mixes.forEach((q, i) => {
     p.names.set(`mix ${q.id}`, { block: id, mix: q.id });
     const y = 27 + row * (i + 0.5);
@@ -320,7 +327,7 @@ export function buildMixer(p: Piece, id: string, b: Block, m: Mirror): void {
     fader(path, s, main + 46);
     p.plates!.push({ model: 'plate', x: main + 49, y: 251 + more, color });
     p.words.push(fitted(word(p, mix.name, main + 49, 245 + more, 11.5, { names: `mix ${mix.id}`, color: INK }), 62, 8));
-    if (s) p.words.push(word(p, `${decibels(s, valueOf(b, path, s))} dB`, main + 49, 259 + more, 8.5, { color: INK }));
+    if (s) p.words.push(word(p, decibels(s, valueOf(b, path, s)), main + 49, 259 + more, 8.5, { color: INK }));
   }
   p.names.set('name', { block: id });
   p.words.push(fitted(word(p, b.name, CHEEK + 12, 484 + more + bed, 16, { color: p.look.ink, font: 'heavy', align: 'left', names: 'name' }), p.w - 80, 12));

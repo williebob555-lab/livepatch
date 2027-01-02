@@ -814,6 +814,27 @@ window is open, and sleeps again when the last one closes.
   `crates/lp-core/tests/calculator.rs` tries all 200 sums of two digits, and
   `packages/panels/tests/preset.js` opens it in the window. It is also the big patch to measure with.
 
+## Kinds of signal, and how much goes through
+
+To the core a cable carries samples or MIDI, and nothing else. What a jack is *for* (sound, CV, 1V/oct, gate, clock, MIDI)
+matters to people only, so `packages/bench/src/signals.ts` works it out from the port's id. A new port that is a gate, a
+clock or a pitch needs an id that these patterns know (`gate`, `trigger`, `reset`, `clock`, `pitch` and so on), or a line
+in `ONLY`; otherwise it shows as plain CV. Ports that take a pitch are titled "1V/Oct".
+
+- Colors and shapes are in `packages/gear/src/signals.ts`. A jack in a face has an anodized nut: round for what changes
+  steadily, with six sides for what is only on or off, plain steel for sound. A jack in a side has an arrow in that color
+  in a small dark eye. Cables only have their usual chevrons, which brighten with the signal. Flat collars, and sleeves
+  around cables, were tried first and looked stuck on.
+- The levels frame has two more numbers for each cable at its end when `LevelsLayout.swings` is set: the lowest and the
+  highest value since the frame before, NaN while nothing sounds. For MIDI the highest is 1 if there was a message.
+- Each cable has a texel in `Paint.glow`, so lights change without building the cables again. Nested floors have a `Paint`
+  each, so the places in it are kept per `Paint`.
+- The card at the pointer never takes the mouse, and hides while something is dragged or a menu is open.
+
+Levels in volts and percent (`units.ts`) are another way to write the same decibels. The core, the patch and the places of
+knobs know nothing of it. What compares with the sound is a voltage (0 dB is 10 V), and what turns it up or down is a
+share (0 dB is 100 %). Anything new that prints decibels has to ask `inVolts()`.
+
 ## Drawing big patches
 
 - Bodies with the same look are one `Bodies` in `stage.ts`: made once, and drawn together

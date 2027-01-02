@@ -1,4 +1,4 @@
-use crate::params::{AtomicF32, Way};
+use crate::params::{AtomicF32, Swing, Way};
 use crate::plan::{Amount, Late, Plan, PlanEdge, PlanNode, Work};
 use crate::processor::{Io, Midi, Place, push};
 use crate::{CHUNK, FADE_SECONDS, LOOP_CEILING, LOOP_DELAY};
@@ -172,7 +172,7 @@ unsafe fn chunk(
         arrive(memory, &edges[edge], n);
     }
     for node in nodes {
-        collect_midi(node, midi);
+        collect_midi(node, midi, metering);
         for (place, range) in node.inputs.iter().zip(&node.input_edges) {
             for channel in 0..place.width {
                 memory[place.at + channel * CHUNK..][..n].fill(0.0);
@@ -333,7 +333,7 @@ fn depart(memory: &[f32], late: &mut Late, n: usize) {
 }
 
 /// Everything that arrives at a node's MIDI jacks in this chunk.
-fn collect_midi(node: &mut PlanNode, midi: &mut [Vec<Midi>]) {
+fn collect_midi(node: &mut PlanNode, midi: &mut [Vec<Midi>], metering: bool) {
     let places = &mut node.midi;
     for jack in &mut midi[places.inputs.start..places.outputs.end] {
         jack.clear();
@@ -346,11 +346,14 @@ fn collect_midi(node: &mut PlanNode, midi: &mut [Vec<Midi>]) {
             }
         }
     }
-    for &(from, to) in &places.edges {
+    for &(from, to, ref swing) in &places.edges {
         // What a node gets comes from nodes before it.
         let (before, here) = midi.split_at_mut(places.inputs.start);
         for &message in &before[from] {
             push(&mut here[to - places.inputs.start], message);
+        }
+        if metering && !before[from].is_empty() {
+            swing.add(0.0, 1.0);
         }
     }
 }
@@ -360,6 +363,7 @@ fn mix(memory: &mut [f32], edge: &mut PlanEdge, to: Place, n: usize, fade: f32, 
     let from = edge.from;
     if metering {
         measure(memory, edge.from, &edge.meter, n);
+        sway(memory, edge.from, &edge.swing, n);
     }
     let start = edge.gain;
     fade_on(edge, fade);
@@ -415,6 +419,7 @@ fn params(
         for edge in &mut edges[param.edges.clone()] {
             if metering {
                 measure(memory, edge.from, &edge.meter, n);
+                sway(memory, edge.from, &edge.swing, n);
             }
             fade_on(edge, fade);
             // A wide CV cable steers with its first channel.
@@ -452,6 +457,15 @@ fn measure(memory: &[f32], from: Place, meters: &[AtomicF32], n: usize) {
         if peak > meter.load() {
             AtomicF32::store(meter, peak);
         }
+    }
+}
+
+/// How far the sound in a cable goes to both sides, in any of its channels.
+fn sway(memory: &[f32], from: Place, swing: &Swing, n: usize) {
+    for channel in 0..from.width {
+        let samples = &memory[from.at + channel * CHUNK..][..n];
+        let (low, high) = samples.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), &s| (low.min(s), high.max(s)));
+        swing.add(low, high);
     }
 }
 

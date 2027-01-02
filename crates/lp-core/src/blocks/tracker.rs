@@ -92,7 +92,7 @@ const TOLD: usize = 5;
 impl KindOf for Tracker {
     fn kind(&self) -> Kind {
         let cv = |id: &str, title: &str| port(id, title, Direction::Out, Signal::Cv);
-        module(TRACKER, "Pitch Tracker", vec![port("in", "In", Direction::In, Signal::Audio), cv("pitch", "Pitch"), cv("gate", "Gate"), cv("level", "Level")], vec![
+        module(TRACKER, "Pitch Tracker", vec![port("in", "In", Direction::In, Signal::Audio), cv("pitch", "1V/Oct"), cv("gate", "Gate"), cv("level", "Level")], vec![
             linear("gain", "Gain", Unit::Decibels, GAINS, 12.0),
             log("threshold", "Gate at", Unit::None, THRESHOLDS, 0.4),
             log("lowest", "Lowest", Unit::Hertz, LOWEST, 30.0),

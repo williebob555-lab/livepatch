@@ -53,7 +53,7 @@ export function buildTray(m: Mirror, p: Piece, row: Seat[]): Piece {
     if (n >= columns) t.rules.push([x0 + 9, y0, x0 + cell.w - 9, y0]);
     const at = ([x, y]: [number, number]): [number, number] => [x0 + x, y0 + y];
     const spec = specOf(m, place);
-    if (first) t.sockets.push({ ...socket(cvJack(place), ...at(cell.jack), 0, 0, false), front: true });
+    if (first) t.sockets.push({ ...socket(cvJack(place), ...at(cell.jack), 0, 0, false), front: true, carries: 'cv' });
     const from = cable ? sourceText(m, cable[1]) : '';
     t.words.push(fitted(word(t, `${first ? targetName(m, place) : '+'}${from && (cell.w >= MIDDLE.w || !first) ? ` ← ${from}` : ''}`, x0 + 9, y0 + 11, 8.5, { align: 'left' }), cell.w - 16, 6.5));
     if (cable && spec) controls(m, t, place, spec, cable, cell, at);

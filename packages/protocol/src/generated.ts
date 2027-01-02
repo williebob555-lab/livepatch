@@ -223,13 +223,20 @@ mix: MixKind | null, };
 /**
  * The order of the numbers in a frame of levels: a peak for every channel of
  * every cable and of every meter, then the readings, then for every parameter
- * where it stands now with its CV, as travel from 0 to 1, and last the traces.
+ * where it stands now with its CV, as travel from 0 to 1, then the traces, and last
+ * the swings.
  */
 export type LevelsLayout = { id: number, cables: Array<CableChannels>, meters: Array<Meter>, readings: Array<Reading>, 
 /**
  * Only parameters that a CV cable moves.
  */
-params: Array<ParamPlace>, traces: Array<Trace>, };
+params: Array<ParamPlace>, traces: Array<Trace>, 
+/**
+ * Whether two numbers for each of `cables` follow: the lowest and the highest sample
+ * since the last frame, in any of its channels and with the sign. NaN while nothing
+ * sounds. A MIDI cable has 0 and 1 when something went through it, and else NaN.
+ */
+swings: boolean, };
 
 /**
  * The end of a cable that is not plugged in.

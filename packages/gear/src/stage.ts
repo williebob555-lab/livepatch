@@ -5,8 +5,9 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import type { Gear, Plug } from './gear.ts';
 import { formOf, FORMS, JACK, ROUND, seatOf, TAB } from './gear.ts';
 import { coated } from './console.ts';
-import { inkOn, MM, rgb, STACK, TEE, type Look, type Rgb } from './looks.ts';
+import { blend, inkOn, MM, rgb, STACK, TEE, type Look, type Rgb } from './looks.ts';
 import * as shapes from './shapes.ts';
+import { EYE, isSwitched, NUT, PLATE, SIGNAL } from './signals.ts';
 import { ROCK } from './unit.ts';
 
 /** How far away the camera stands, and how far it sees, in millimetres. */
@@ -234,6 +235,9 @@ export const FADER = 118;
 const dimmed = (c: Rgb): Rgb => c.map((v) => 0.07 + v * 0.1) as Rgb;
 /** A 3.5 mm jack and its plug, against a 6.3 mm one. */
 const MINI = STACK.small;
+/** A MIDI socket in a face, small enough for the nut around it to show. */
+const MINI_MIDI = MINI * 0.76;
+const STEEL = rgb('#a9afb6');
 /** Only its depth counts. */
 const PLAIN = new THREE.MeshBasicMaterial();
 const RUBBER = new THREE.Color('#2c3034');
@@ -246,7 +250,7 @@ export class Stage {
   private readonly lamp: THREE.DirectionalLight;
   private readonly bodies = new Map<string, Bodies>();
   private readonly skins = new Map<string, THREE.Material>();
-  private readonly controls: Record<'black' | 'white' | 'fader' | 'key' | 'foot' | 'lamp' | 'socket' | 'mini' | 'tab' | 'upright', Lot>;
+  private readonly controls: Record<'black' | 'white' | 'fader' | 'key' | 'foot' | 'lamp' | 'socket' | 'mini' | 'nut' | 'hex' | 'tab' | 'upright', Lot>;
   /** The parts that forms bring along, by form and name. */
   private readonly own = new Map<string, Lot>();
   /** By the bands on them, and then by the way they turn. */
@@ -296,6 +300,8 @@ export class Stage {
       foot: new Lot(shapes.footSwitch(), 60),
       lamp: new Lot(shapes.lamp('#ff9a2e'), 60),
       mini: new Lot(shapes.socket(false), 600),
+      nut: new Lot(nut(0), 600, true),
+      hex: new Lot(nut(6), 600, true),
       tab: new Lot(solid(shapes.slab(11, 13, TAB, 2.6, 0.7), shapes.materials().shell), 300),
       upright: new Lot(shapes.straightPlug('#ffffff', 1), 400, true),
       socket: new Lot(turned(shapes.socket(true), 'z', -Math.PI / 2), 240),
@@ -365,7 +371,12 @@ export class Stage {
         }
       }
       for (const s of g.sockets) if (s.tab) this.controls.tab.add({ x: (g.x + s.x) * MM, y: up, z: (g.y + s.y - 3) * MM });
-      for (const s of g.sockets) if (s.front) (s.midi ? this.midi.mini : this.controls.mini).add({ ...at(s.x, s.y), size: MINI });
+      for (const s of g.sockets) {
+        if (!s.front || s.tab || !s.carries) continue;
+        // On modules after real ones the jacks are closer together.
+        this.controls[isSwitched(s.carries) ? 'hex' : 'nut'].add({ ...at(s.x, s.y), size: g.plain ? 0.88 : 1, color: tint(s.carries === 'audio' ? STEEL : SIGNAL[s.carries]) });
+      }
+      for (const s of g.sockets) if (s.front) (s.midi ? this.midi.mini : this.controls.mini).add({ ...at(s.x, s.y), size: s.midi ? MINI_MIDI : MINI });
       else (s.net || (s.wide ?? 0) > 2 ? this.net.socket : s.midi ? this.midi.socket : this.controls.socket).add({ x: (g.x + s.x) * MM, y: (s.high ?? JACK) + up, z: (g.y + s.y) * MM, turn: Math.atan2(-s.dy, s.dx) });
     }
     for (const [key, one] of this.bodies) {
@@ -397,7 +408,7 @@ export class Stage {
       if (p.front) this.shares.small.add({ ...place, y: p.high + level * STACK.high * MINI, size: MINI });
       else this.shares.heads[bands(p.wide) - 1]!.add({ ...place, y: JACK + p.high - STACK.arm + level * STACK.high });
       if (root) this.shares.neck.add({ x: root.x * MM, y: JACK + p.high, z: root.y * MM, turn: Math.atan2(root.dx, root.dy) });
-    } else if (p.front) (p.midi ? this.midi.upright : this.controls.upright).add({ x: p.x * MM, y: p.high, z: p.y * MM, size: MINI, color: tint(p.color) });
+    } else if (p.front) (p.midi ? this.midi.upright : this.controls.upright).add({ x: p.x * MM, y: p.high, z: p.y * MM, size: p.midi ? MINI_MIDI : MINI, color: tint(p.color) });
     else (p.net ? this.net.plugs : p.midi ? this.midi.plugs : this.plugged[bands(p.wide) - 1]!)[p.turn].add({ x: p.x * MM, y: JACK + p.high, z: p.y * MM, turn: Math.atan2(p.dx, p.dy), color: tint(p.color) });
     for (const lot of lots) lot.end();
     this.changed = true;
@@ -634,6 +645,18 @@ const footing = (w: number, h: number, skin: THREE.Material) => {
   return [solid(shapes.slab(w - 0.8, h - 0.8, 2.8, 0.8, 0.3), skin, w / 2, 2, h / 2), solid(shapes.slab(w - 1, h - 1, 1.8, 0.8, 0.1), rubber, w / 2, 4.7, h / 2), solid(shapes.slab(w - 6, h - 6, 3, 2, 0.5), rubber, w / 2, 0, h / 2)];
 };
 
+/** The nut that holds a jack in a face, turned from aluminium, with its edges broken. */
+function nut(sides: number): THREE.Group {
+  const [edge, hole, high] = [NUT.edge * MM, NUT.hole * MM, 1.25];
+  const shape = new THREE.Shape();
+  if (sides) for (let i = 0; i < sides; i++) shape[i ? 'lineTo' : 'moveTo'](1.07 * edge * Math.cos((i * 2 * Math.PI) / sides), 1.07 * edge * Math.sin((i * 2 * Math.PI) / sides));
+  else shape.absarc(0, 0, edge, 0, 2 * Math.PI, false);
+  shape.holes.push(new THREE.Path().absarc(0, 0, hole, 0, 2 * Math.PI, true));
+  const made = new THREE.ExtrudeGeometry(shape, { depth: high - 0.35, bevelEnabled: true, bevelThickness: 0.35, bevelSize: 0.32, bevelOffset: -0.32, bevelSegments: 2, curveSegments: 32 });
+  made.rotateX(-Math.PI / 2);
+  return new THREE.Group().add(solid(made, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.34, metalness: 0.72 }), 0, 0, 0));
+}
+
 /** What does not move on a piece of gear: its case, the glass of its meters, and its print. */
 function body(g: Gear, skin: THREE.Material): THREE.Group {
   const w = g.w * MM;
@@ -760,26 +783,36 @@ function body(g: Gear, skin: THREE.Material): THREE.Group {
       for (const s of g.sockets) {
         if (!s.front || !s.output || g.plain) continue;
         pen.beginPath();
-        pen.roundRect(s.x - 16.5, s.y - 22, 33, 30.5, 4);
+        pen.roundRect(s.x - PLATE.half, s.y - PLATE.above, 2 * PLATE.half, PLATE.above + PLATE.below, 4);
         pen.fill();
       }
       for (const s of g.sockets) {
         if (s.front) continue;
         // An arrow at every socket: which way the sound goes. Before it as many bars as the plug has bands.
-        const back = 15 + (s.neck ?? 0);
+        const back = EYE.in + (s.neck ?? 0);
         for (let i = 0; i < (s.wide ? bands(s.wide) : 0); i++) {
-          const near = (s.neck ?? 0) + 3.1 + 3.4 * i;
+          const near = (s.neck ?? 0) + 3.1 + 2.9 * i;
           const [bx, by] = [s.x - s.dx * near, s.y - s.dy * near];
           pen.fillRect(bx - (s.dx ? 0.9 : 5), by - (s.dx ? 5 : 0.9), s.dx ? 1.8 : 10, s.dx ? 10 : 1.8);
         }
         const [ox, oy] = [s.x - s.dx * back, s.y - s.dy * back];
         const k = s.output ? 1 : -1;
-        const [ux, uy] = [s.dx * k * 4, s.dy * k * 4];
+        const size = s.carries ? 2.6 : 4;
+        const [ux, uy] = [s.dx * k * size, s.dy * k * size];
+        if (s.carries) {
+          // It is in an eye of dark glass, in the color of what goes through.
+          pen.fillStyle = 'rgb(16 18 21)';
+          pen.beginPath();
+          pen.arc(ox, oy, EYE.r, 0, 2 * Math.PI);
+          pen.fill();
+          pen.fillStyle = `rgb(${SIGNAL[s.carries].map((v) => Math.round(v * 255)).join(' ')})`;
+        }
         pen.beginPath();
         pen.moveTo(ox + ux, oy + uy);
         pen.lineTo(ox - ux - uy * 1.1, oy - uy + ux * 1.1);
         pen.lineTo(ox - ux + uy * 1.1, oy - uy - ux * 1.1);
         pen.fill();
+        pen.fillStyle = `rgb(${ink})`;
       }
     },
     { sharp: 9 },
